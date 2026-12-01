@@ -356,6 +356,9 @@ describe("compose rendering", () => {
     // application usually runs one web container, so the mark must not outlast
     // the lookup refresh that drops a stopped container anyway.
     expect(gateway.match(/fail_duration [0-9a-z]+/g)).toEqual(["fail_duration 1s"]);
+    // Replacing the gateway closes its port until the old one exits, and by default
+    // Caddy waits for open event streams, which never end, until Docker kills it.
+    expect(gateway).toContain("{\\n  grace_period 1s\\n  servers {\\n    trusted_proxies static 0.0.0.0/0 ::/0");
     expect(document).toContain("XFF_DEPTH: \"2\"");
   });
 
@@ -371,7 +374,7 @@ describe("compose rendering", () => {
     );
     const web = document.split("example-app-web:")[1]?.split("example-app-gateway:")[0] ?? "";
     const gateway = document.split("example-app-gateway:")[1] ?? "";
-    expect(gateway).toContain("trusted_proxies static 10.0.0.0/8");
+    expect(gateway).toContain("{\\n  grace_period 1s\\n  servers {\\n    trusted_proxies static 10.0.0.0/8");
     expect(gateway).toContain("header_up X-Forwarded-For {client_ip}");
     expect(document).toContain("XFF_DEPTH: \"1\"");
   });
