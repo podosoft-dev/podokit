@@ -1,5 +1,11 @@
 # @podosoft/podokit
 
+## 1.9.7
+
+### Patch Changes
+
+- [#336](https://github.com/podosoft-dev/podokit/pull/336) [`36209d6`](https://github.com/podosoft-dev/podokit/commit/36209d664846ab627606fed44b4b22429e99d046) Thanks [@korone00](https://github.com/korone00)! - Provide accessible Lucide icons for popup actions, select choices, and dialog titles in generated fullstack apps.
+
 ## 1.9.6
 
 ### Patch Changes
