@@ -428,6 +428,16 @@ function gatewayDefinition(profile: DockerComposeProfileV1, image: string): stri
   // fails to dial, which Caddy retries on another one for any method, and the
   // passive check keeps it out until the next refresh drops it.
   //
+  // Keep that check as short as the refresh. Caddy counts any failed round trip
+  // against the container, not only a failed dial: a request with a body whose
+  // first attempt failed is retried with an already closed body, so the healthy
+  // container is marked down too. While any request is still open (an event
+  // stream, a WebSocket) Caddy keeps that mark, and an application usually runs
+  // one web container, so for the whole fail_duration every request found no
+  // upstream and failed with 503 after lb_try_duration. One second is the window
+  // in which a stopped container can still be in the lookup, and a request that
+  // finds no upstream in it waits through it instead of failing.
+  //
   // Caddy appends the peer to X-Forwarded-For, so behind a trusted proxy web and
   // API would get "client, proxy" and record the proxy at one trusted hop. Send
   // the client address Caddy resolved instead: the client behind a trusted proxy,
@@ -440,7 +450,7 @@ function gatewayDefinition(profile: DockerComposeProfileV1, image: string): stri
     `      lb_policy round_robin\n` +
     `      lb_try_duration 5s\n` +
     `      lb_try_interval 250ms\n` +
-    `      fail_duration 10s\n` +
+    `      fail_duration 1s\n` +
     `      transport http {\n` +
     `        dial_timeout 500ms\n` +
     `      }\n` +
