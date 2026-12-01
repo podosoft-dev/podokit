@@ -403,22 +403,27 @@ function gatewayDefinition(profile: DockerComposeProfileV1, image: string): stri
   const transparent = composeGatewayIsTransparent(profile);
   // Transparent: trust every peer, so Caddy keeps the forwarded headers it receives
   // and appends its peer to X-Forwarded-For instead of replacing them.
-  const globalOptions = transparent
-    ? `{
-  servers {
+  const servers = transparent
+    ? `  servers {
     trusted_proxies static 0.0.0.0/0 ::/0
   }
-}
 `
     : profile.exposure.trustedProxyCidrs.length
-    ? `{
-  servers {
+    ? `  servers {
     trusted_proxies static ${profile.exposure.trustedProxyCidrs.join(" ")}
     trusted_proxies_strict
   }
-}
 `
     : "";
+  // Caddy's shutdown waits for every open connection by default, and an event stream
+  // or WebSocket never finishes, so a gateway being replaced kept its port closed
+  // until Docker killed it after 10 seconds (a deploy that changed the gateway
+  // refused connections for 11 seconds, 2026-12-01). One second lets a request in
+  // flight finish; streams are cut and their clients reconnect to the new gateway.
+  const globalOptions = `{
+  grace_period 1s
+${servers}}
+`;
   const api = serviceName(profile, "api");
   // A service name with several containers is one static upstream to Caddy, and
   // Caddy keeps reusing its kept-alive connections to whichever container the

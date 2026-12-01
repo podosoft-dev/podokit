@@ -746,7 +746,8 @@ export function planComposeDeployment(
   ) {
     warnings.push(
       `This apply replaces the gateway, whose definition changed: port ${profile.exposure.port} refuses ` +
-        "connections from the moment the old gateway stops until the new one listens, usually under a second.",
+        "connections from the moment the old gateway stops until the new one listens, usually about a second; " +
+        "open event streams and WebSockets are closed and their clients reconnect.",
     );
   }
   const budgetWarning = connectionBudgetWarning(profile, installedModules(projectRoot));
