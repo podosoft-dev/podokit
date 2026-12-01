@@ -323,7 +323,7 @@ function proxyTo(service: string, resolving: boolean): string {
     "    reverse_proxy {\\n" +
     `      dynamic a ${service} 3000 {\\n        refresh 1s\\n      }\\n` +
     "      lb_policy round_robin\\n      lb_try_duration 5s\\n      lb_try_interval 250ms\\n" +
-    "      fail_duration 10s\\n      transport http {\\n        dial_timeout 500ms\\n      }\\n" +
+    "      fail_duration 1s\\n      transport http {\\n        dial_timeout 500ms\\n      }\\n" +
     (resolving ? "      header_up X-Forwarded-For {client_ip}\\n" : "") +
     "    }\\n"
   );
@@ -352,6 +352,10 @@ describe("compose rendering", () => {
     // Each request picks a web container: a single client on one kept-alive
     // connection must not stay on one of them.
     expect(gateway).toContain(`  handle {\\n${proxyTo("example-app-web", false)}  }\\n`);
+    // A failed request marks its container down for fail_duration, and an
+    // application usually runs one web container, so the mark must not outlast
+    // the lookup refresh that drops a stopped container anyway.
+    expect(gateway.match(/fail_duration [0-9a-z]+/g)).toEqual(["fail_duration 1s"]);
     expect(document).toContain("XFF_DEPTH: \"2\"");
   });
 
