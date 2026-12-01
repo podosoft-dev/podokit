@@ -347,6 +347,32 @@ Use `E2E_BASE_URL=http://myapp.localhost bun run test:e2e` against a
 containerized development stack. Tests that require external IdPs or production
 cloud credentials must document their manual verification boundary.
 
+## Popup icons
+
+The fullstack template includes `#lib/components/popup-icon.svelte`. Use it with a named Lucide component next to the translated label of a dropdown action, popup choice, or dialog title. It aligns the icon at 16 pixels and hides the decorative SVG from assistive technology. Give icon-only triggers a translated accessible name.
+
+```svelte
+<script lang="ts">
+  import CopyIcon from "@lucide/svelte/icons/copy";
+  import PopupIcon from "#lib/components/popup-icon.svelte";
+  import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
+  let { actionsLabel, copyLabel, copy }: {
+    actionsLabel: string; copyLabel: string; copy: () => void;
+  } = $props();
+</script>
+
+<DropdownMenu.Root>
+  <DropdownMenu.Trigger>{actionsLabel}</DropdownMenu.Trigger>
+  <DropdownMenu.Content>
+    <DropdownMenu.Item onSelect={copy}>
+      <PopupIcon icon={CopyIcon} /> {copyLabel}
+    </DropdownMenu.Item>
+  </DropdownMenu.Content>
+</DropdownMenu.Root>
+```
+
+Keep keyboard navigation and focus management in the shadcn-svelte primitives. See [Lucide for Svelte](https://lucide.dev/guide/svelte).
+
 ## Data tables
 
 Admin list views (users, sessions, audit log, organizations, and the API

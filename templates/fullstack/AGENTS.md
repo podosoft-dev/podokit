@@ -149,6 +149,7 @@ changes need an e2e/unit test.
 ### UI — Tailwind + shadcn-svelte (web)
 - Prefer **shadcn-svelte components** over raw HTML (`<button>`, `<input>`, `<select>`, …).
 - **Do not edit `src/lib/components/ui/**`** (the shadcn primitives). Customize in a separate wrapper.
+- Use `#lib/components/popup-icon.svelte` with an appropriate Lucide icon beside the translated label in popup actions, choice rows, and dialog titles. Keep the text as the accessible name of the control.
 - Tailwind v4 (CSS-first, no `tailwind.config`). Use semantic classes: `bg-background`, `text-foreground`, `border-border`. Dark mode via `mode-watcher`. Responsive (`sm:`/`md:`/`lg:`).
 
 ### i18n & errors
