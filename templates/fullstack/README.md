@@ -72,7 +72,8 @@ bodies larger than the web server's `BODY_SIZE_LIMIT`, such as file uploads, go 
 `apiPaths` as prefixes like `/api/files/uploads/`; the gateway removes `/api` and
 sends them to the API without the web proxy. `podo add` adds the paths a module
 declares, such as `file-upload`'s, to this file and to every deployment profile. Add `publicUrl` to the same file when
-an HTTPS tunnel preserves its public `Host` header.
+an HTTPS tunnel preserves its public `Host` header. A tunnel URL that must stay out
+of Git goes under `publicUrls` in `.podokit/dev.local.json`, which Git ignores.
 
 The containers read `.env.docker`, which Git ignores. `dev` commands create it from
 the committed `.env.docker.example` when it is missing, as in a fresh clone, and fill

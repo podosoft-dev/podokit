@@ -25,3 +25,5 @@ apps/api/.test-*/
 
 # podo dev generated compose overlay
 .podokit/runtime/
+# podo dev settings for this machine only, such as a private tunnel URL
+.podokit/dev.local.json

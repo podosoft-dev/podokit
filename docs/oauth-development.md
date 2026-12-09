@@ -50,7 +50,9 @@ PODOKIT_DEV_AUTH_URL=https://myapp-dev.example.com podo dev watch
 ```
 
 `podo dev` refuses any other value, and it ignores these two keys in
-`.env.docker`.
+`.env.docker`. When the tunnel's hostname should not be committed, list it under
+`publicUrls` in `.podokit/dev.local.json` instead; see
+[Development](development.md).
 
 When the tunnel targets the shared loopback gateway, also declare the stable origin
 in `.podokit/dev.json` so its public `Host` header matches the generated route:
