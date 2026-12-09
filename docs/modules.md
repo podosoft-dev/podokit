@@ -395,6 +395,8 @@ import { sendMail, actionEmail } from "../mail/mailer"; // path relative to your
 await sendMail({ to: "a@example.com", subject: "Hi", text: "Hello", html: actionEmail(...) });
 // Optional Reply-To, e.g. the visitor who filled in a form:
 await sendMail({ to: "ops@example.com", subject: "Inquiry", text: "...", replyTo: "visitor@example.com" });
+// Optional cancellation, e.g. a deadline:
+await sendMail({ to: "ops@example.com", subject: "Alert", text: "..." }, { signal: AbortSignal.timeout(5_000) });
 ```
 
 - **SMTP resolution** (applied live through the shared settings snapshot, within
@@ -403,6 +405,11 @@ await sendMail({ to: "ops@example.com", subject: "Inquiry", text: "...", replyTo
   grabbable. The transport is rebuilt only when the SMTP settings change.
 - Depends on no other module (reads the DB SMTP config defensively), so `auth`
   can require it without a cycle.
+- **Cancellation**: with `{ signal }`, `sendMail` never hands the message to the
+  transport once the signal has aborted, and rejects with the signal's reason as
+  soon as it aborts. nodemailer's SMTP transport cannot cancel a connection it
+  has already opened, so a send in flight is abandoned and ends at nodemailer's
+  connection, greeting, and socket timeouts.
 - **Override the transport** (e.g. a provider SDK) from the owned DI slot
   `apps/api/src/app.extensions.ts`: `import { setMailTransport } from "./mail/mailer"; setMailTransport(myTransport)`.
 
