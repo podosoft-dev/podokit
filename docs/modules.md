@@ -558,17 +558,60 @@ await notify({
   answers the notification and later ones get `409 ACTION_USED`; a handler that
   throws releases it so the person can try again, so make `run` safe to repeat.
   Links point at `NOTIFY_LINK_ORIGIN`, else the first `CORS_ORIGIN`.
+- **Telegram buttons that decide in the chat.** Turn on *Answer buttons in
+  Telegram* on a Telegram target and each action becomes a row of two buttons:
+  one that decides in the chat and *&lt;label&gt; on the web*, the action's
+  signed link, so a person who has not linked Telegram, or anyone while nothing
+  reads the bot's updates, still decides on the web page (the notification's own
+  `url` stays a link button). The chat button carries `pkn:` and a 16-character
+  random id of the action row, never the link token or the payload (Telegram
+  allows 64 bytes).
+  - **Who decides.** A person links their Telegram account under *Account →
+    Notifications*: *Create link code* shows `/start <code>` (and an *Open
+    @bot* link) to send to the bot in a private chat. The code works once and
+    for 10 minutes; only its hash is stored and it is never logged. One sent in a
+    group chat, where others could reuse it, stops working. A press from
+    a Telegram account nobody linked, or whose app user is banned, is answered
+    with an alert and decides nothing. A linked press goes through the same
+    `authorize` check and the same single claim as the web link, so a link and
+    a button decide once in total, whichever comes first.
+  - **After a decision** the bot answers the press with the handler's result
+    and edits the message: the deciding rows, web links included, are removed
+    and *Decided: &lt;choice&gt; by &lt;name&gt;* is added under the text. A web
+    link opened later says the notification was already answered. A later press on a
+    message that was answered elsewhere (on the web, or in another chat) gets the
+    decision and the same edit; one past its expiry gets *Expired*.
+  - **One reader per bot.** The app reads the bot's updates with `getUpdates`
+    long polling in a scheduled job (`notifier.telegram`, every 10 seconds,
+    each run polling for up to 8), so it needs a jobs module (`jobs-local` or
+    `bullmq`); without one, the message carries the web links only. A lease in
+    `notify_telegram_bots` lets one process at a time read a bot, and the next
+    update offset is kept there, so a restart or another replica does not
+    handle a press twice. The job is scheduled only while an enabled target
+    has the switch on.
+  - **The bot must be this app's alone.** Telegram gives a bot's updates to one
+    reader: a webhook or another program polling the same bot makes Telegram
+    answer `409 Conflict`. The app then backs off (30 seconds, doubling up to 10
+    minutes) and shows the error on the target. Webhook mode is not supported.
 - **Admin Settings:** the *Notifications* tab has *Default channels*,
   *Targets* (add, edit, test, remove), *Rules*, and *Delivery log* tabs.
 - **Endpoints:** administrators: `GET /admin/notifier/channels`,
   `GET`/`POST /admin/notifier/targets`, `PATCH`/`DELETE /admin/notifier/targets/{id}`,
   `POST /admin/notifier/targets/{id}/test`, `GET`/`POST /admin/notifier/rules`,
   `PATCH`/`DELETE /admin/notifier/rules/{id}`, `GET /admin/notifier/deliveries`
-  (`status`, `limit`, `before`); any signed-in person: `GET`/`POST /notify/actions/{token}`.
+  (`status`, `limit`, `before`); any signed-in person: `GET`/`POST /notify/actions/{token}`,
+  and `GET`/`POST`/`DELETE /notify/telegram/link` for their own Telegram link
+  (`POST` returns a new code with `Cache-Control: no-store`).
 - Changing the default channels, a target, or a rule, and taking an action, is
   recorded in the audit log when `audit-log` is installed (which settings
   changed, never their values).
-- `TELEGRAM_API_URL` points the Telegram channel at a stand-in for tests.
+- Linking and unlinking a Telegram account, and the channel a decision came
+  through (`via: "link"` or `"telegram"`), are recorded in the audit log too.
+- `TELEGRAM_API_URL` points the Telegram channel and the update reader at a
+  stand-in for tests. The dev sink (`infra/docker/sms-sink.mjs`) is one:
+  `TELEGRAM_API_URL=<sink>/hooks/telegram` records each call as
+  `telegram/<method>` under `GET /hooks`, and `getUpdates` serves the updates a
+  test posts to `POST /telegram/updates`.
 
 ### `bullmq`
 
@@ -2214,7 +2257,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | `jobs-local` | `POST /jobs`<br>`GET /jobs/{id}` |
 | `file-upload` | `POST /files`<br>`GET /files/{key}/url`<br>`POST /files/uploads`<br>`GET /files/uploads/{id}`<br>`PUT /files/uploads/{id}/parts/{partNumber}`<br>`POST /files/uploads/{id}/complete`<br>`DELETE /files/uploads/{id}` |
 | `job-progress` | `POST /progress` |
-| `notifier` | `GET /admin/notifier/config`<br>`PUT /admin/notifier/config`<br>`POST /admin/notifier/test`<br>`GET /admin/notifier/channels`<br>`GET`, `POST /admin/notifier/targets`<br>`PATCH`, `DELETE /admin/notifier/targets/{id}`<br>`POST /admin/notifier/targets/{id}/test`<br>`GET`, `POST /admin/notifier/rules`<br>`PATCH`, `DELETE /admin/notifier/rules/{id}`<br>`GET /admin/notifier/deliveries`<br>`GET`, `POST /notify/actions/{token}` |
+| `notifier` | `GET /admin/notifier/config`<br>`PUT /admin/notifier/config`<br>`POST /admin/notifier/test`<br>`GET /admin/notifier/channels`<br>`GET`, `POST /admin/notifier/targets`<br>`PATCH`, `DELETE /admin/notifier/targets/{id}`<br>`POST /admin/notifier/targets/{id}/test`<br>`GET`, `POST /admin/notifier/rules`<br>`PATCH`, `DELETE /admin/notifier/rules/{id}`<br>`GET /admin/notifier/deliveries`<br>`GET`, `POST /notify/actions/{token}`<br>`GET`, `POST`, `DELETE /notify/telegram/link` |
 | `object-storage-s3` | `PUT /storage/{key}`<br>`GET /storage/{key}`<br>`GET /storage/{key}/presigned` |
 | `object-storage-local` | `GET /files/content/*`<br>`PUT /storage/{key}`<br>`GET /storage/{key}`<br>`GET /storage/{key}/presigned` |
 | `redis` | `PUT /cache/{key}`<br>`GET /cache/{key}` |
@@ -2346,6 +2389,11 @@ arrays, so the admin menu grows and shrinks with the installed module set — no
 edits to `admin-sidebar.svelte` or the settings page. A nav entry is
 `{ href, key, icon, adminOnly? }` (with `key` an i18n `nav` key the module also
 adds); a settings tab is `{ value, label, component }`.
+
+A module can also add a section to the signed-in person's own account page
+(`/account`) at the `// podokit:begin/end:account-sections` markers of the same
+file, as `{ value, label, component }`. The account page lists module sections
+after its own and before the danger zone; `notifier` adds *Notifications* there.
 
 ## Removing a module
 

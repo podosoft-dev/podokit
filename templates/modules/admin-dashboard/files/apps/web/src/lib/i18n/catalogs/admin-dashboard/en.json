@@ -495,7 +495,8 @@
         "telegram": {
           "botToken": "Bot token",
           "chatId": "Chat ID",
-          "topicId": "Topic ID (optional)"
+          "topicId": "Topic ID (optional)",
+          "interactive": "Answer buttons in Telegram"
         },
         "slack": {
           "webhookUrl": "Webhook URL"
@@ -565,7 +566,13 @@
         "failed": "Failed"
       },
       "refresh": "Refresh",
-      "loadMore": "Load more"
+      "loadMore": "Load more",
+      "interactiveBadge": "Buttons in chat",
+      "interactiveHelp": "Action buttons decide in the chat for people who linked their Telegram account under Account → Notifications; each keeps its web link for everyone else. The app reads this bot's updates, so turn it off if another program does. Needs a jobs module.",
+      "interactiveNeedsJobs": "No jobs module is installed, so nothing reads the bot's updates and messages carry the web links only.",
+      "interactiveError": "Reading the bot's updates failed: {error}",
+      "interactiveActive": "Reading the bot's updates; last checked {time}.",
+      "interactiveWaiting": "The app starts reading the bot's updates within a few seconds."
     }
   },
   "dashboard": {
@@ -745,7 +752,8 @@
       "connected": "Connected",
       "sessions": "Sessions",
       "apiKeys": "API keys",
-      "danger": "Danger zone"
+      "danger": "Danger zone",
+      "notifications": "Notifications"
     },
     "twoFactorTitle": "Two-factor authentication",
     "twoFactorDesc": "Add a one-time code from your authenticator app at sign-in.",
@@ -786,7 +794,32 @@
     "emailChanged": "Email address updated",
     "emailChangePending": "Check your current inbox to approve the change",
     "verified": "Verified",
-    "unverified": "Unverified"
+    "unverified": "Unverified",
+    "notifications": {
+      "telegramTitle": "Telegram",
+      "telegramDescription": "Link your Telegram account to answer notification buttons in Telegram. A button you press there acts as you, with the same permissions as on this site.",
+      "loading": "Loading…",
+      "loadFailed": "Could not load your Telegram link",
+      "linked": "Linked",
+      "linkedAs": "Linked to {name}",
+      "linkedSince": "since {time}",
+      "unlink": "Unlink",
+      "unlinkTitle": "Unlink Telegram?",
+      "unlinkDescription": "Buttons you press in Telegram will stop acting as you until you link again.",
+      "unlinked": "Telegram account unlinked",
+      "unlinkFailed": "Could not unlink your Telegram account",
+      "unavailable": "No notification target answers buttons in Telegram yet. An administrator can turn it on for a Telegram target.",
+      "createCode": "Create link code",
+      "codeFailed": "Could not create a link code",
+      "codeLabel": "Send this to the bot in a private chat",
+      "codeHelp": "The code works once and expires at {time}. This page updates when the account is linked.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Could not copy; select the text instead",
+      "openBot": "Open {bot}",
+      "checkLinked": "Check again",
+      "cancel": "Cancel"
+    }
   },
   "notifyAction": {
     "title": "Notification action",

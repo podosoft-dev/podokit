@@ -25,9 +25,11 @@ import {
   type RuleInput,
   type TargetInput,
 } from "./notify-service";
+import { TELEGRAM_POLL_EVERY_MS, TELEGRAM_POLL_JOB, TelegramUpdates } from "./notify-telegram";
 
 export const NOTIFIER_SETTINGS = Symbol("notifier-settings") as ServiceKey<NotifierSettings>;
 export const NOTIFY_SERVICE = Symbol("notify-service") as ServiceKey<NotifyService>;
+export const TELEGRAM_UPDATES = Symbol("notify-telegram") as ServiceKey<TelegramUpdates>;
 
 const secretSchema = t.Optional(t.Nullable(t.String({ maxLength: 512 })));
 const updateSchema = t.Object({
@@ -102,6 +104,7 @@ export function notifierRoutes(
     message: "Operator notifications are working. This is a test sent from the admin Settings page.",
     priority: 0,
   }),
+  telegram?: TelegramUpdates,
 ): ElysiaPlugin {
   const app = new Elysia({ name: "podokit.notifier" })
     .get("/admin/notifier/config", async ({ request }) => {
@@ -149,7 +152,7 @@ export function notifierRoutes(
       },
     });
   if (!service) return app;
-  return app
+  const routes = app
     .get("/admin/notifier/channels", async ({ request }) => {
       await requireAdmin(identity, request);
       return {
@@ -242,6 +245,41 @@ export function notifierRoutes(
         description: "Requires a session. The first confirmed action of a notification answers it; others then get 409 ACTION_USED.",
       },
     });
+  return telegram ? routes.use(telegramLinkRoutes(identity, telegram)) : routes;
+}
+
+function telegramLinkRoutes(identity: RequestIdentity, telegram: TelegramUpdates): ElysiaPlugin {
+  const SELF = { tags: ["notifier"] };
+  return new Elysia({ name: "podokit.notifier.telegram" })
+    .get("/notify/telegram/link", async ({ request }) => {
+      const userId = await requireUser(identity, request);
+      return telegram.linkStatus(userId);
+    }, {
+      detail: {
+        ...SELF,
+        summary: "Get whether your Telegram account is linked",
+        description: "Requires a session. `available` says whether a Telegram target answers buttons in the chat.",
+      },
+    })
+    .post("/notify/telegram/link", async ({ request, set }) => {
+      const userId = await requireUser(identity, request);
+      const code = await telegram.createLinkCode(userId);
+      set.status = 201;
+      set.headers["cache-control"] = "no-store";
+      return code;
+    }, {
+      detail: {
+        ...SELF,
+        summary: "Create a one-time code that links a Telegram account to you",
+        description: "Requires a session. Send `/start <code>` to the bot within 10 minutes; a new code replaces " +
+          "the previous one. A linked Telegram account answers notification buttons as you.",
+      },
+    })
+    .delete("/notify/telegram/link", async ({ request, set }) => {
+      const userId = await requireUser(identity, request);
+      await telegram.unlink(userId);
+      set.status = 204;
+    }, { detail: { ...SELF, summary: "Unlink your Telegram account", description: "Requires a session." } });
 }
 
 const notifierPlugin: AppPlugin = ({ services }) =>
@@ -252,6 +290,8 @@ const notifierPlugin: AppPlugin = ({ services }) =>
     (note) => {
       void services.tryResolve(AUDIT_RECORDER)?.record(note).catch(() => {});
     },
+    undefined,
+    services.resolve(TELEGRAM_UPDATES),
   );
 
 function isRequest(payload: unknown): payload is NotifyRequest {
@@ -281,8 +321,35 @@ export const notifierModule: PodokitModule = {
         void services.tryResolve(AUDIT_RECORDER)?.record(note).catch(() => {});
       },
     });
+    const telegram = new TelegramUpdates({
+      sql: database.sql,
+      service,
+      logger: { warn },
+      audit: (note) => {
+        void services.tryResolve(AUDIT_RECORDER)?.record(note).catch(() => {});
+      },
+    });
     services.register(NOTIFIER_SETTINGS, settings);
     services.register(NOTIFY_SERVICE, service);
+    services.register(TELEGRAM_UPDATES, telegram);
+    // The update reader runs only while a Telegram target answers buttons in the chat.
+    const syncTelegram = async (): Promise<void> => {
+      const jobs = services.tryResolve(JOBS);
+      if (!jobs) return;
+      if ((await service.interactiveBots()).length > 0) {
+        await jobs.schedule(TELEGRAM_POLL_JOB, TELEGRAM_POLL_JOB, {}, { everyMs: TELEGRAM_POLL_EVERY_MS }, {
+          keepCompleted: 0,
+          keepFailed: 10,
+        });
+      } else {
+        await jobs.unschedule(TELEGRAM_POLL_JOB);
+      }
+    };
+    // Never fails startup or a target change: a missing table (migrations not run yet) is logged.
+    const syncTelegramQuietly = (): Promise<void> => syncTelegram().catch((error: unknown) => {
+      warn({ reason: error instanceof Error ? error.name : "unknown" }, "Schedule the Telegram update reader failed");
+    });
+    service.onTargetsChanged(() => void syncTelegramQuietly());
     setNotifierConfigSource(() => settings.config());
     setNotifierLogger({ warn });
     setNotifyService(service);
@@ -313,6 +380,8 @@ export const notifierModule: PodokitModule = {
       }));
       stops.push(await jobs.process(SWEEP_JOB, () => service.sweep()));
       await jobs.schedule(SWEEP_JOB, SWEEP_JOB, {}, { everyMs: 10 * 60_000 }, { keepCompleted: 0, keepFailed: 10 });
+      stops.push(await jobs.process(TELEGRAM_POLL_JOB, () => telegram.pollOnce()));
+      await syncTelegramQuietly();
     });
     services.register(Symbol("notify-jobs") as ServiceKey<Unsubscribe[]>, stops, async () => {
       for (const stop of stops.splice(0)) await stop();

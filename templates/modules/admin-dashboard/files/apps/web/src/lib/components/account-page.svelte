@@ -18,6 +18,7 @@
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
   import { untrack } from "svelte";
   import type { SessionUser } from "../../app.d.ts";
+  import { moduleAccountSections } from "#lib/admin/registry.svelte.js";
   import ImpersonationBanner from "./impersonation-banner.svelte";
   import UserAvatar from "./user-avatar.svelte";
   import {
@@ -52,15 +53,23 @@
   const caps = $derived(data.capabilities);
 
   type SectionKey = "profile" | "security" | "connected" | "sessions" | "apiKeys" | "danger";
-  let section = $state<SectionKey>("profile");
-  const navItems = $derived<SectionKey[]>([
+  // Built-in sections, then the ones modules register (registry.svelte.ts), then the danger zone.
+  let section = $state<string>("profile");
+  const navItems = $derived<string[]>([
     "profile",
     "security",
     ...(caps.providers.length ? (["connected"] as const) : []),
     "sessions",
     ...(caps.apiKey ? (["apiKeys"] as const) : []),
+    ...moduleAccountSections.map((entry) => entry.value),
     ...(caps.deleteAccount ? (["danger"] as const) : []),
   ]);
+  const moduleSection = $derived(moduleAccountSections.find((entry) => entry.value === section));
+
+  function navLabel(key: string): string {
+    const extra = moduleAccountSections.find((entry) => entry.value === key);
+    return extra ? extra.label(i18n.t) : i18n.t.account.nav[key as SectionKey];
+  }
 
   // Profile — seed the editable fields from the initial user value.
   let name = $state(untrack(() => data.user.name));
@@ -575,7 +584,7 @@
           aria-current={section === key ? "page" : undefined}
           class="h-auto justify-start px-3 py-2 text-sm font-medium {section === key ? 'bg-muted' : 'text-muted-foreground'}"
         >
-          {i18n.t.account.nav[key]}
+          {navLabel(key)}
         </Button>
       {/each}
     </nav>
@@ -957,6 +966,8 @@
             <Button variant="destructive" onclick={() => { deletePassword = ""; deleteOpen = true; }}>{i18n.t.account.deleteAccount}</Button>
           </Card.Content>
         </Card.Root>
+      {:else if moduleSection}
+        <moduleSection.component />
       {/if}
     </div>
   </div>

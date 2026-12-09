@@ -81,6 +81,9 @@ test("notifier settings and test endpoint are administrator-only", async ({ play
     const token = "a".repeat(43);
     expect((await anonymous.get(`/api/notify/actions/${token}`)).status()).toBe(401);
     expect((await anonymous.post(`/api/notify/actions/${token}`)).status()).toBe(401);
+    expect((await anonymous.get("/api/notify/telegram/link")).status()).toBe(401);
+    expect((await anonymous.post("/api/notify/telegram/link")).status()).toBe(401);
+    expect((await anonymous.delete("/api/notify/telegram/link")).status()).toBe(401);
 
     const email = `${unique("notifier-user")}@example.com`;
     const signUp = await anonymous.post("/api/auth/sign-up/email", {
@@ -278,6 +281,104 @@ test("targets and rules route operator alerts, and the log records them", { tag:
     expect(rules.rules.some((entry) => entry.targetId === target.id)).toBe(false);
   } finally {
     if (targetId) await admin.delete(`/api/admin/notifier/targets/${targetId}`).catch(() => {});
+    await admin.dispose();
+  }
+});
+
+type LinkStatus = { linked: boolean; telegramName: string | null; available: boolean; bots: string[] };
+
+async function telegramCalls(method: string): Promise<Array<Record<string, unknown>>> {
+  return (await hooksNamed(`telegram/${method}`)).map((hook) => JSON.parse(hook.body) as Record<string, unknown>);
+}
+
+async function scriptUpdate(update: Record<string, unknown>): Promise<void> {
+  const response = await fetch(`${SINK}/telegram/updates`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(update),
+  });
+  expect(response.status).toBe(201);
+}
+
+function privateMessage(telegramId: number, text: string): Record<string, unknown> {
+  return {
+    message: {
+      message_id: 1,
+      chat: { id: telegramId, type: "private" },
+      from: { id: telegramId, is_bot: false, first_name: "E2E", username: `e2e${telegramId}` },
+      text,
+    },
+  };
+}
+
+// The sink stands in for the Telegram Bot API (TELEGRAM_API_URL=<sink>/hooks/telegram):
+// it records sendMessage, editMessageText and answerCallbackQuery, and getUpdates
+// serves what the test posts to /telegram/updates. The update reader is a
+// scheduled job, so this needs a jobs module.
+test("a Telegram account links with a one-time code sent to the bot", { tag: "@exclusive" }, async ({ playwright }) => {
+  const admin = await newContext(playwright);
+  let targetId: string | undefined;
+  try {
+    test.skip(!(await signInAdmin(admin)), "requires the auth module and the seeded administrator");
+    test.skip(!(await reachable(`${SINK}/readyz`)), `no sink answers at ${SINK}`);
+    await fetch(`${SINK}/telegram/updates`, { method: "DELETE" });
+    const created = await admin.post("/api/admin/notifier/targets", {
+      data: {
+        name: unique("telegram"),
+        channel: "telegram",
+        enabled: true,
+        settings: { botToken: `4242:${"A".repeat(35)}`, chatId: "-1001", interactive: "true" },
+      },
+    });
+    expect(created.status()).toBe(201);
+    targetId = ((await created.json()) as Target).id;
+    const before = (await telegramCalls("sendMessage")).length;
+    const tested = await (await admin.post(`/api/admin/notifier/targets/${targetId}/test`)).json() as { ok: boolean };
+    test.skip(!tested.ok || (await telegramCalls("sendMessage")).length === before, "the API was started without TELEGRAM_API_URL pointing at the sink");
+    const initial = await (await admin.get("/api/notify/telegram/link")).json() as LinkStatus;
+    test.skip(!initial.available, "no jobs module runs the Telegram update reader");
+    if (initial.linked) expect((await admin.delete("/api/notify/telegram/link")).status()).toBe(204);
+
+    const codeResponse = await admin.post("/api/notify/telegram/link");
+    expect(codeResponse.status()).toBe(201);
+    expect(codeResponse.headers()["cache-control"]).toBe("no-store");
+    const { code } = await codeResponse.json() as { code: string };
+    expect(code).toMatch(/^[A-Za-z0-9_-]{22}$/);
+
+    const telegramId = 700_000_000 + Math.floor(Math.random() * 1_000_000);
+    await scriptUpdate(privateMessage(telegramId, `/start ${code}`));
+    const linked = await waitFor(async () => {
+      const status = await (await admin.get("/api/notify/telegram/link")).json() as LinkStatus;
+      return status.linked ? status : undefined;
+    }, 30_000);
+    expect(linked).toMatchObject({ linked: true, telegramName: `@e2e${telegramId}`, bots: ["podokit_sink_bot"] });
+    expect((await telegramCalls("sendMessage")).some((call) => call.chat_id === telegramId && String(call.text).includes("is linked to"))).toBe(true);
+
+    // The code works once.
+    const other = telegramId + 1;
+    await scriptUpdate(privateMessage(other, `/start ${code}`));
+    const refused = await waitFor(async () =>
+      (await telegramCalls("sendMessage")).find((call) => call.chat_id === other), 30_000);
+    expect(String(refused?.text)).toContain("not valid or has expired");
+
+    // A press on a button this server does not know is answered and decides nothing.
+    await scriptUpdate({
+      callback_query: { id: `cq-${telegramId}`, from: { id: telegramId, is_bot: false, first_name: "E2E" }, data: "pkn:AAAAAAAAAAAAAAAA" },
+    });
+    const answered = await waitFor(async () =>
+      (await telegramCalls("answerCallbackQuery")).find((call) => call.callback_query_id === `cq-${telegramId}`), 30_000);
+    expect(answered).toMatchObject({ text: "This button is no longer valid.", show_alert: true });
+
+    const targets = await (await admin.get("/api/admin/notifier/targets")).json() as { targets: Array<Target & { interactive?: unknown }> };
+    expect(targets.targets.find((target) => target.id === targetId)?.interactive)
+      .toMatchObject({ available: true, botUsername: "podokit_sink_bot", lastError: null });
+
+    expect((await admin.delete("/api/notify/telegram/link")).status()).toBe(204);
+    expect(((await (await admin.get("/api/notify/telegram/link")).json()) as LinkStatus).linked).toBe(false);
+  } finally {
+    if (targetId) await admin.delete(`/api/admin/notifier/targets/${targetId}`).catch(() => {});
+    await admin.delete("/api/notify/telegram/link").catch(() => {});
+    await fetch(`${SINK}/telegram/updates`, { method: "DELETE" }).catch(() => {});
     await admin.dispose();
   }
 });

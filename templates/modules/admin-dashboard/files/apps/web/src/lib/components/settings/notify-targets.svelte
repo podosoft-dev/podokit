@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // Shapes of the notifier module's /admin/notifier API (targets and channels).
-  export type ChannelFieldKind = "text" | "secret" | "url" | "list";
+  export type ChannelFieldKind = "text" | "secret" | "url" | "list" | "switch";
   export type ChannelField = { key: string; kind: ChannelFieldKind; required: boolean; maxLength: number };
   export type ChannelInfo = { type: string; fields: ChannelField[] };
   export type NotifyTarget = {
@@ -10,6 +10,8 @@
     enabled: boolean;
     settings: Record<string, string>;
     secrets: Record<string, boolean>;
+    /** Set for a Telegram target whose buttons decide in the chat. */
+    interactive?: { available: boolean; botUsername: string | null; lastPolledAt: string | null; lastError: string | null };
     createdAt: string;
     updatedAt: string;
   };
@@ -33,7 +35,7 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
-  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
 
   const i18n = getI18n();
   const t = $derived(i18n.t.settings.notifier);
@@ -123,7 +125,7 @@
     for (const field of fields) {
       const value = (values[field.key] ?? "").trim();
       if (field.kind === "secret" && !value) continue;
-      settings[field.key] = value;
+      settings[field.key] = field.kind === "switch" ? String(value === "true") : value;
     }
     try {
       if (editing) {
@@ -196,7 +198,14 @@
   >
     {#snippet row(target, ctx)}
       <Table.Cell class="font-medium whitespace-normal [overflow-wrap:anywhere]">{target.name}</Table.Cell>
-      <Table.Cell>{channelName(target.channel)}</Table.Cell>
+      <Table.Cell>
+        <span class="flex flex-wrap items-center gap-1.5">
+          {channelName(target.channel)}
+          {#if target.settings.interactive === "true"}
+            <Badge variant="outline" data-testid="notify-target-interactive">{t.interactiveBadge}</Badge>
+          {/if}
+        </span>
+      </Table.Cell>
       <Table.Cell class={ctx.cellClass("enabled")}>
         <Badge variant={target.enabled ? "secondary" : "outline"}>{target.enabled ? t.targetOn : t.targetOff}</Badge>
       </Table.Cell>
@@ -249,6 +258,35 @@
         </Select.Root>
       </div>
       {#each fields as field (`${channel}.${field.key}`)}
+        {#if field.kind === "switch"}
+          <div class="flex flex-col gap-1.5" data-testid={`notify-field-${field.key}`}>
+            <div class="flex items-center justify-between gap-3">
+              <Label for={`notify-field-${field.key}`}>{fieldLabel(channel, field.key)}</Label>
+              <Switch
+                id={`notify-field-${field.key}`}
+                checked={values[field.key] === "true"}
+                onCheckedChange={(checked) => (values[field.key] = checked ? "true" : "")}
+              />
+            </div>
+            {#if field.key === "interactive"}
+              <p class="text-muted-foreground text-xs">{t.interactiveHelp}</p>
+              {#if values.interactive === "true" && editing?.interactive}
+                {@const status = editing.interactive}
+                <p class="text-xs" data-testid="notify-interactive-status">
+                  {#if !status.available}
+                    <span class="text-destructive">{t.interactiveNeedsJobs}</span>
+                  {:else if status.lastError}
+                    <span class="text-destructive">{fmt(t.interactiveError, { error: status.lastError })}</span>
+                  {:else if status.lastPolledAt}
+                    {fmt(t.interactiveActive, { time: formatDateTime(status.lastPolledAt) })}
+                  {:else}
+                    {t.interactiveWaiting}
+                  {/if}
+                </p>
+              {/if}
+            {/if}
+          </div>
+        {:else}
         <div class="flex flex-col gap-1.5">
           <Label for={`notify-field-${field.key}`}>{fieldLabel(channel, field.key)}</Label>
           {#if field.kind === "secret"}
@@ -273,6 +311,7 @@
             />
           {/if}
         </div>
+        {/if}
       {/each}
       <div class="flex items-center justify-between gap-3">
         <Label for="notify-target-enabled">{t.targetEnabled}</Label>
