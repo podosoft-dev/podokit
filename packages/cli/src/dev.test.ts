@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLockfile, readManifest, writeManifest } from "./lockfile";
@@ -7,6 +8,7 @@ import {
   devTemplateVars,
   installedDevProfiles,
   readDevConfig,
+  readDevLocalConfig,
   renderRoute,
   renderRuntimeCompose,
   resolveDevRuntime,
@@ -14,6 +16,7 @@ import {
   watchCommands,
   type CommandRunner,
   type ProcessStarter,
+  warnUnignoredLocalConfig,
 } from "./dev";
 
 const created: string[] = [];
@@ -920,5 +923,154 @@ describe("development origins from .podokit/dev.json", () => {
     });
     writeFileSync(join(root, ".podokit", "dev.json"), "{ not json");
     expect(devTemplateVars("example-app", root).devHostname).toBe("example-app.localhost");
+  });
+});
+
+describe("machine-local origins from .podokit/dev.local.json", () => {
+  const originalAuthUrl = process.env.PODOKIT_DEV_AUTH_URL;
+  afterEach(() => {
+    if (originalAuthUrl === undefined) delete process.env.PODOKIT_DEV_AUTH_URL;
+    else process.env.PODOKIT_DEV_AUTH_URL = originalAuthUrl;
+  });
+
+  function shop(): string {
+    const root = project();
+    writeFileSync(
+      join(root, ".podokit", "dev.json"),
+      JSON.stringify({ schemaVersion: 1, hostname: "shop.localhost", publicUrl: "https://shop-dev.example.com" }),
+    );
+    return root;
+  }
+
+  function writeLocal(root: string, value: unknown): void {
+    writeFileSync(join(root, ".podokit", "dev.local.json"), JSON.stringify(value));
+  }
+
+  /** Every file under the project except the local file itself and podo dev's ignored output. */
+  function committedFiles(root: string, dir = root): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return path.endsWith(join(".podokit", "runtime")) ? [] : committedFiles(root, path);
+      return path.endsWith("dev.local.json") ? [] : [path];
+    });
+  }
+
+  it("renders exactly what it did before when the file is absent", () => {
+    delete process.env.PODOKIT_DEV_AUTH_URL;
+    const root = shop();
+    const runtime = resolveDevRuntime(root);
+    expect(runtime.localPublicUrls).toEqual([]);
+    expect(runtime.origins).toEqual(["http://shop.localhost", "https://shop-dev.example.com", "http://localhost"]);
+    expect(renderRuntimeCompose(runtime)).toContain(
+      'CORS_ORIGIN: "http://shop.localhost,https://shop-dev.example.com,http://localhost"\n',
+    );
+    expect(renderRoute(runtime)).toContain("rule: Host(`shop.localhost`) || Host(`shop-dev.example.com`)\n");
+  });
+
+  it("adds this machine's tunnel origins to CORS_ORIGIN and the route, keeping the committed ones", () => {
+    delete process.env.PODOKIT_DEV_AUTH_URL;
+    const root = shop();
+    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.com/", "https://shop-dev.example.com"] });
+    const runtime = resolveDevRuntime(root);
+    expect(runtime.config.publicUrl).toBe("https://shop-dev.example.com");
+    expect(runtime.localPublicUrls).toEqual(["https://shop.tunnel.example.com", "https://shop-dev.example.com"]);
+    expect(renderRuntimeCompose(runtime)).toContain(
+      'CORS_ORIGIN: "http://shop.localhost,https://shop-dev.example.com,https://shop.tunnel.example.com,http://localhost"\n',
+    );
+    expect(renderRuntimeCompose(runtime)).toContain('BETTER_AUTH_URL: "http://shop.localhost"');
+    expect(renderRoute(runtime)).toContain(
+      "rule: Host(`shop.localhost`) || Host(`shop-dev.example.com`) || Host(`shop.tunnel.example.com`)\n",
+    );
+
+    process.env.PODOKIT_DEV_AUTH_URL = "https://shop.tunnel.example.com";
+    expect(resolveDevRuntime(root).authUrl).toBe("https://shop.tunnel.example.com");
+    process.env.PODOKIT_DEV_AUTH_URL = "https://elsewhere.example.com";
+    expect(() => resolveDevRuntime(root)).toThrow(
+      "PODOKIT_DEV_AUTH_URL must be http://shop.localhost or https://shop-dev.example.com or https://shop.tunnel.example.com (from .podokit/dev.json and .podokit/dev.local.json)",
+    );
+  });
+
+  it("never writes the local origin into a file the project commits", async () => {
+    delete process.env.PODOKIT_DEV_AUTH_URL;
+    const root = shop();
+    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.com"] });
+    writeFileSync(join(root, ".env.docker.example"), "BETTER_AUTH_SECRET=\n");
+    process.env.PODOKIT_DEV_HOME = temporaryDirectory("podokit-dev-home-");
+    const runner: CommandRunner = (_command, args) => {
+      if (args[0] === "info") return { status: 0, stdout: "27.0.0\n", stderr: "" };
+      if (args[0] === "network" && args[1] === "inspect") return { status: 0, stdout: "present\n", stderr: "" };
+      if (args[0] === "inspect") return { status: 0, stdout: "1 true 2\n", stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+
+    await runDevCommand(root, "up", ["-d"], runner);
+
+    expect(devTemplateVars("example-app", root).devCorsOrigin).toBe(
+      "http://shop.localhost,https://shop-dev.example.com,http://localhost",
+    );
+    for (const path of committedFiles(root)) {
+      expect(readFileSync(path, "utf8"), path).not.toContain("tunnel.example.com");
+    }
+    expect(readFileSync(join(root, ".podokit", "runtime", "dev.compose.yaml"), "utf8")).toContain(
+      "https://shop.tunnel.example.com",
+    );
+  });
+
+  it("rejects a value it would otherwise drop", () => {
+    const root = shop();
+    writeLocal(root, { publicUrl: "https://shop.tunnel.example.com" });
+    expect(() => readDevLocalConfig(root)).toThrow("Unknown key in .podokit/dev.local.json: publicUrl. Supported: publicUrls.");
+    writeLocal(root, { publicUrls: "https://shop.tunnel.example.com" });
+    expect(() => readDevLocalConfig(root)).toThrow("publicUrls must be an array of HTTPS origins");
+    writeLocal(root, { publicUrls: ["http://shop.tunnel.example.com"] });
+    expect(() => resolveDevRuntime(root)).toThrow("Use an HTTPS origin without a path");
+    writeLocal(root, []);
+    expect(() => readDevLocalConfig(root)).toThrow("must be a JSON object");
+  });
+
+  it("refuses a local host another project already routes", async () => {
+    const first = shop();
+    const second = project("second-app");
+    writeLocal(second, { publicUrls: ["https://shop-dev.example.com"] });
+    process.env.PODOKIT_DEV_HOME = temporaryDirectory("podokit-dev-home-");
+    const runner: CommandRunner = (_command, args) => {
+      if (args[0] === "info") return { status: 0, stdout: "27.0.0\n", stderr: "" };
+      if (args[0] === "network" && args[1] === "inspect") return { status: 0, stdout: "present\n", stderr: "" };
+      if (args[0] === "inspect") return { status: 0, stdout: "1 true 2\n", stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    await runDevCommand(first, "up", ["-d"], runner);
+    await expect(runDevCommand(second, "up", ["-d"], runner)).rejects.toThrow(
+      `Development host shop-dev.example.com is already registered by ${first}`,
+    );
+  });
+
+  it("is ignored by a new project's .gitignore", () => {
+    const gitignore = readFileSync(join(process.cwd(), "..", "..", "templates", "fullstack", "dot-gitignore"), "utf8");
+    expect(gitignore.split("\n")).toContain(".podokit/dev.local.json");
+  });
+
+  it("warns when Git would commit the local file", () => {
+    const root = shop();
+    // Without the variables a Git hook exports, which would point at this repository.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    expect(spawnSync("git", ["init", "--quiet"], { cwd: root, env }).status).toBe(0);
+    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.com"] });
+    const writes: string[] = [];
+    const original = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      warnUnignoredLocalConfig(root);
+      expect(writes.join("")).toContain("Git does not ignore .podokit/dev.local.json");
+      writes.length = 0;
+      writeFileSync(join(root, ".gitignore"), ".podokit/dev.local.json\n");
+      warnUnignoredLocalConfig(root);
+      expect(writes).toEqual([]);
+    } finally {
+      process.stderr.write = original;
+    }
   });
 });

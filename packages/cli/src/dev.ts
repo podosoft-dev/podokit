@@ -29,6 +29,13 @@ const WEB_PORT = 5001;
 const API_PORT = 5002;
 const RUNTIME_COMPOSE = ".podokit/runtime/dev.compose.yaml";
 const DEV_CONFIG = ".podokit/dev.json";
+/**
+ * Machine-local additions to DEV_CONFIG that stay out of Git, such as the URL
+ * of a private tunnel to this machine. A file, like `.env.docker`, rather than
+ * an environment variable, so every `podo dev` command and every later
+ * restart renders the same origins without the developer repeating them.
+ */
+const DEV_LOCAL_CONFIG = ".podokit/dev.local.json";
 const CONTAINER_ENV = ".env.docker";
 const CONTAINER_ENV_EXAMPLE = ".env.docker.example";
 const GENERATED_SECRET = /^([A-Z][A-Z0-9_]*_SECRET)=[ \t]*(\r?)$/gm;
@@ -47,9 +54,20 @@ export interface DevConfig {
   apiPaths: string[];
 }
 
+/** `.podokit/dev.local.json`: additions to `.podokit/dev.json` for this machine only. */
+export interface DevLocalConfig {
+  /** HTTPS origins of tunnels to this machine's gateway, added to `publicUrl`. */
+  publicUrls: string[];
+}
+
+/** The hosts a project answers on: the committed ones and this machine's own. */
+type DevHosts = Pick<DevConfig, "hostname" | "publicUrl"> & { localPublicUrls?: readonly string[] };
+
 export interface DevRuntime {
   alias: string;
   config: DevConfig;
+  /** Public origins from `.podokit/dev.local.json`, never written to a committed file. */
+  localPublicUrls: string[];
   /** Browser origins of the development stack, for CORS_ORIGIN. */
   origins: string[];
   /** BETTER_AUTH_URL for the containers. */
@@ -210,25 +228,56 @@ export function readDevConfig(projectRoot: string): DevConfig {
   };
 }
 
+const DEV_LOCAL_KEYS = new Set(["publicUrls"]);
+
+/**
+ * Reads `.podokit/dev.local.json`. A missing file adds nothing; an unknown key
+ * is an error rather than ignored, so a misspelled origin does not leave sign-in
+ * failing with nothing to say why.
+ */
+export function readDevLocalConfig(projectRoot: string): DevLocalConfig {
+  const path = join(projectRoot, DEV_LOCAL_CONFIG);
+  if (!existsSync(path)) return { publicUrls: [] };
+  const parsed = parseJson<unknown>(path);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${DEV_LOCAL_CONFIG} must be a JSON object.`);
+  }
+  const unknown = Object.keys(parsed).filter((key) => !DEV_LOCAL_KEYS.has(key));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown key in ${DEV_LOCAL_CONFIG}: ${unknown.join(", ")}. Supported: publicUrls.`);
+  }
+  const publicUrls = (parsed as { publicUrls?: unknown }).publicUrls ?? [];
+  if (!Array.isArray(publicUrls) || publicUrls.some((url) => typeof url !== "string")) {
+    throw new Error(`${DEV_LOCAL_CONFIG} publicUrls must be an array of HTTPS origins.`);
+  }
+  for (const url of publicUrls as string[]) validatePublicUrl(url);
+  return { publicUrls: [...new Set((publicUrls as string[]).map((url) => new URL(url).origin))] };
+}
+
+function publicOrigins(hosts: DevHosts): string[] {
+  return [
+    ...new Set(
+      [...(hosts.publicUrl ? [hosts.publicUrl] : []), ...(hosts.localPublicUrls ?? [])].map(
+        (url) => new URL(url).origin,
+      ),
+    ),
+  ];
+}
+
 /**
  * The origins a browser reaches the development stack on: the gateway
- * hostname, the HTTPS tunnel origin when one is declared, and plain localhost
- * for the compose file's own proxy.
+ * hostname, the HTTPS tunnel origins when declared, and plain localhost for
+ * the compose file's own proxy.
  */
-export function devOrigins(config: Pick<DevConfig, "hostname" | "publicUrl">): string[] {
-  return [
-    ...new Set([
-      `http://${config.hostname}`,
-      ...(config.publicUrl ? [new URL(config.publicUrl).origin] : []),
-      "http://localhost",
-    ]),
-  ];
+export function devOrigins(hosts: DevHosts): string[] {
+  return [...new Set([`http://${hosts.hostname}`, ...publicOrigins(hosts), "http://localhost"])];
 }
 
 /**
  * Template variables for files that name the development host. They follow
  * `.podokit/dev.json` when it exists and is valid, so a renamed host renders
- * the same way it is routed; otherwise the project name's default.
+ * the same way it is routed; otherwise the project name's default. They never
+ * read `.podokit/dev.local.json`: the rendered files are committed.
  */
 export function devTemplateVars(projectName: string, projectRoot?: string): Record<string, string> {
   let config: Pick<DevConfig, "hostname" | "publicUrl"> = { hostname: `${projectName}.localhost` };
@@ -256,7 +305,7 @@ export function devTemplateVars(projectName: string, projectRoot?: string): Reco
  * BETTER_AUTH_URL for the containers: the gateway origin, or the origin named
  * by PODOKIT_DEV_AUTH_URL for an OAuth round trip through `publicUrl`.
  */
-function devAuthUrl(config: DevConfig, origins: string[]): string {
+function devAuthUrl(config: DevConfig, origins: string[], localPublicUrls: string[]): string {
   const requested = process.env.PODOKIT_DEV_AUTH_URL?.trim();
   if (!requested) return `http://${config.hostname}`;
   let origin: string;
@@ -265,9 +314,10 @@ function devAuthUrl(config: DevConfig, origins: string[]): string {
   } catch {
     origin = "";
   }
-  if (!origins.includes(origin) || origin === "http://localhost") {
+  const allowed = origins.filter((candidate) => candidate !== "http://localhost");
+  if (!allowed.includes(origin)) {
     throw new Error(
-      `PODOKIT_DEV_AUTH_URL must be http://${config.hostname}${config.publicUrl ? ` or ${new URL(config.publicUrl).origin}` : ""} (from ${DEV_CONFIG}).`,
+      `PODOKIT_DEV_AUTH_URL must be ${allowed.join(" or ")} (from ${DEV_CONFIG}${localPublicUrls.length > 0 ? ` and ${DEV_LOCAL_CONFIG}` : ""}).`,
     );
   }
   return origin;
@@ -287,12 +337,14 @@ export function resolveDevRuntime(projectRoot: string): DevRuntime {
   const config = readDevConfig(root);
   const id = stableId(root);
   const projectSlug = slug(config.hostname.replace(/\.localhost$/, ""));
-  const origins = devOrigins(config);
+  const { publicUrls: localPublicUrls } = readDevLocalConfig(root);
+  const origins = devOrigins({ ...config, localPublicUrls });
   return {
     alias: `podokit-${projectSlug}-${id}`,
     config,
+    localPublicUrls,
     origins,
-    authUrl: devAuthUrl(config, origins),
+    authUrl: devAuthUrl(config, origins, localPublicUrls),
     projectRoot: root,
     routeId: `route-${projectSlug}-${id}`,
     runtimeComposePath: join(root, RUNTIME_COMPOSE),
@@ -323,7 +375,8 @@ function anyOf(matchers: string[]): string {
 
 /**
  * The compose overlay `podo dev` adds. It sets CORS_ORIGIN and BETTER_AUTH_URL
- * for web and api from `.podokit/dev.json`, so the browser origins follow the
+ * for web and api from `.podokit/dev.json` and this machine's
+ * `.podokit/dev.local.json`, so the browser origins follow the
  * routed hostname whatever `.env.docker` says, and adds the project's gateway
  * link.
  *
@@ -406,7 +459,7 @@ export function renderRuntimeCompose(runtime: DevRuntime): string {
 
 export function renderRoute(runtime: DevRuntime): string {
   const { alias, config, routeId } = runtime;
-  const hosts = routeHosts(config);
+  const hosts = routeHosts(runtimeHosts(runtime));
   const hostRule = hosts.map((host) => `Host(\`${host}\`)`).join(" || ");
   const scopedHostRule = hosts.length > 1 ? `(${hostRule})` : hostRule;
   const webSocketRouter = config.webSocketPaths.length
@@ -451,17 +504,13 @@ function routePath(runtime: DevRuntime): string {
 interface RegistryEntry {
   hostname: string;
   publicUrl?: string;
+  localPublicUrls?: string[];
   projectRoot: string;
   routeId: string;
 }
 
-function routeHosts(config: Pick<DevConfig, "hostname" | "publicUrl">): string[] {
-  return [
-    ...new Set([
-      config.hostname,
-      ...(config.publicUrl ? [new URL(config.publicUrl).hostname] : []),
-    ]),
-  ];
+function routeHosts(hosts: DevHosts): string[] {
+  return [...new Set([hosts.hostname, ...publicOrigins(hosts).map((origin) => new URL(origin).hostname)])];
 }
 
 function activeEntries(): RegistryEntry[] {
@@ -516,7 +565,7 @@ function writeRuntimeFiles(runtime: DevRuntime): void {
 
 function registerRoute(runtime: DevRuntime): void {
   const entries = activeEntries();
-  const requestedHosts = new Set(routeHosts(runtime.config));
+  const requestedHosts = new Set(routeHosts(runtimeHosts(runtime)));
   const collision = entries.find((entry) =>
     entry.projectRoot !== runtime.projectRoot &&
     routeHosts(entry).some((hostname) => requestedHosts.has(hostname)),
@@ -524,7 +573,7 @@ function registerRoute(runtime: DevRuntime): void {
   if (collision) {
     const duplicate = routeHosts(collision).find((hostname) => requestedHosts.has(hostname));
     throw new Error(
-      `Development host ${duplicate ?? runtime.config.hostname} is already registered by ${collision.projectRoot}. Change .podokit/dev.json or run podo dev down there.`,
+      `Development host ${duplicate ?? runtime.config.hostname} is already registered by ${collision.projectRoot}. Change ${DEV_CONFIG} or ${DEV_LOCAL_CONFIG}, or run podo dev down there.`,
     );
   }
   for (const stale of entries.filter(
@@ -539,10 +588,38 @@ function registerRoute(runtime: DevRuntime): void {
   const entry: RegistryEntry = {
     hostname: runtime.config.hostname,
     ...(runtime.config.publicUrl ? { publicUrl: runtime.config.publicUrl } : {}),
+    ...(runtime.localPublicUrls.length > 0 ? { localPublicUrls: runtime.localPublicUrls } : {}),
     projectRoot: runtime.projectRoot,
     routeId: runtime.routeId,
   };
   writeFileSync(registryPath(runtime), `${JSON.stringify(entry, null, 2)}\n`);
+}
+
+function runtimeHosts(runtime: DevRuntime): DevHosts {
+  return { ...runtime.config, localPublicUrls: runtime.localPublicUrls };
+}
+
+function printDevUrls(runtime: DevRuntime): void {
+  process.stdout.write(`Development URL: http://${runtime.config.hostname}\n`);
+  for (const origin of publicOrigins(runtimeHosts(runtime))) process.stdout.write(`Public OAuth URL: ${origin}\n`);
+}
+
+/**
+ * Warns when `.podokit/dev.local.json` exists and Git would commit it. A new
+ * project's `.gitignore` lists it; an older project gets that line as a
+ * reviewed `podo update` change to its owned `.gitignore`. Outside a Git work
+ * tree, or without Git, there is nothing to warn about.
+ */
+export function warnUnignoredLocalConfig(projectRoot: string): void {
+  if (!existsSync(join(projectRoot, DEV_LOCAL_CONFIG))) return;
+  // A GIT_DIR inherited from a hook would point Git at another repository.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const result = spawnSync("git", ["check-ignore", "--quiet", DEV_LOCAL_CONFIG], { cwd: projectRoot, env, stdio: "ignore" });
+  // 0: ignored, 1: not ignored, anything else: not a Git work tree.
+  if (result.status !== 1) return;
+  process.stderr.write(
+    `Warning: Git does not ignore ${DEV_LOCAL_CONFIG}. Add it to .gitignore so this machine's URLs are never committed.\n`,
+  );
 }
 
 function unregisterRoute(runtime: DevRuntime): void {
@@ -958,11 +1035,12 @@ export async function runDevCommand(
 ): Promise<void> {
   const runtime = resolveDevRuntime(projectRoot);
   const profiles = installedDevProfiles(projectRoot);
+  warnUnignoredLocalConfig(runtime.projectRoot);
   writeRuntimeFiles(runtime);
 
   if (action === "url") {
     process.stdout.write(`http://${runtime.config.hostname}\n`);
-    if (runtime.config.publicUrl) process.stdout.write(`${runtime.config.publicUrl}\n`);
+    for (const origin of publicOrigins(runtimeHosts(runtime))) process.stdout.write(`${origin}\n`);
     return;
   }
 
@@ -982,8 +1060,7 @@ export async function runDevCommand(
     registerRoute(runtime);
     try {
       ensureGateway(runner);
-      process.stdout.write(`Development URL: http://${runtime.config.hostname}\n`);
-      if (runtime.config.publicUrl) process.stdout.write(`Public OAuth URL: ${runtime.config.publicUrl}\n`);
+      printDevUrls(runtime);
       const commands = watchCommands(args, profiles);
       const stopped = (): void => {
         unregisterRoute(runtime);
@@ -1024,8 +1101,7 @@ export async function runDevCommand(
     registerRoute(runtime);
     try {
       ensureGateway(runner);
-      process.stdout.write(`Development URL: http://${runtime.config.hostname}\n`);
-      if (runtime.config.publicUrl) process.stdout.write(`Public OAuth URL: ${runtime.config.publicUrl}\n`);
+      printDevUrls(runtime);
       runCompose(runtime, composeCommand("up", args, profiles), runner);
     } catch (error) {
       unregisterRoute(runtime);

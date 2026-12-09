@@ -135,7 +135,8 @@ it.
 
 The shared loopback Traefik gateway routes each committed
 `.podokit/dev.json` hostname to its web container. `podo dev` also sets
-`CORS_ORIGIN` (the hostname, `publicUrl` when declared, and `http://localhost`)
+`CORS_ORIGIN` (the hostname, `publicUrl` when declared, the `publicUrls` of an
+uncommitted `.podokit/dev.local.json`, and `http://localhost`)
 and `BETTER_AUTH_URL` (`http://<hostname>`) for the web and API containers from
 the same file, overriding `.env.docker`, so renaming the host is a one-file
 change. The two values in `.env.docker.example` serve `compose.dev.yaml` run
@@ -173,6 +174,27 @@ Only these exact paths are routed directly to the API; all other paths stay on t
 web service. The gateway forwards cookies and proxy headers, but the API must
 authenticate the upgrade request. Add `publicUrl` when a stable HTTPS tunnel sends
 its public `Host` header to the loopback gateway.
+
+A tunnel that only one machine uses, or whose hostname must not appear in the
+repository (a public project's private development URL, for example), goes in
+`.podokit/dev.local.json` instead. Git ignores this file in a new project; in an
+older one, add `.podokit/dev.local.json` to `.gitignore` (`podo update` reports
+the line as a template change, and `podo dev` warns while the file is not
+ignored):
+
+```json
+{
+  "publicUrls": ["https://myapp-tunnel.example.com"]
+}
+```
+
+`podo dev` adds each origin to the committed `publicUrl`: the gateway routes its
+host, `CORS_ORIGIN` lists it so sign-in from that origin is not refused, and
+`PODOKIT_DEV_AUTH_URL` may name it. A file rather than an environment variable,
+so every `podo dev` command renders the same origins and a later `up` does not
+silently drop them. The origins reach only `.podokit/runtime/` and the gateway
+registry under your home directory, never a committed file. `CORS_ORIGIN` in
+`.env.docker` stays ignored, and an unknown key in `dev.local.json` is an error.
 
 Routes that accept bodies larger than the web server's `BODY_SIZE_LIMIT` (3 MiB by
 default), such as file uploads, go in `apiPaths`:

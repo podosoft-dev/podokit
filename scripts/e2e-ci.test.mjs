@@ -91,6 +91,7 @@ test("tags every spec test that changes server-wide settings @exclusive", () => 
     "auth-config is admin-only and never leaks secrets @smoke",
     "only admins can change settings @smoke",
     "theme settings: invalid values are rejected (no CSS injection)",
+    "account settings refuse an unknown flag and a body that is not JSON",
   ]);
   const untagged = [];
   let tagged = 0;
