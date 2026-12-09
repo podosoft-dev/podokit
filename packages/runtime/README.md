@@ -24,6 +24,28 @@ await objects.put("uploads/hello.txt", "hello", { contentType: "text/plain" });
 Local providers are intended for a single application process or desktop runtime.
 Use distributed providers when multiple API or worker replicas share state.
 
+## Job options
+
+`JobQueue.enqueue(name, payload, options)` takes `delayMs`, `attempts`,
+`deduplicationKey`, `backoff`, `keepCompleted`, and `keepFailed`. `backoff` is
+`{ type: "fixed" | "exponential", delayMs }`: the wait before each retry when
+`attempts` is above 1, doubled after every failed attempt for `exponential`.
+When a job finishes, the queue keeps the newest `keepCompleted`
+(`DEFAULT_JOB_KEEP_COMPLETED`, 100) completed or `keepFailed`
+(`DEFAULT_JOB_KEEP_FAILED`, 1000) failed jobs of its name and removes older
+ones, so `get(id)` still reads a recent job without finished jobs piling up; 0
+removes the job itself. `enqueueRetention()` checks the backoff and applies the
+default limits.
+
+`JobQueue.process(name, handler, { concurrency })` runs at most `concurrency`
+jobs of that name at once in the process; `assertProcessOptions()` checks that
+it is a whole number of at least 1.
+
+```ts
+await jobs.enqueue("send-receipt", { orderId }, { attempts: 5, backoff: { type: "exponential", delayMs: 1_000 } });
+await jobs.process("thumbnail", renderThumbnail, { concurrency: 4 });
+```
+
 ## Repeating jobs
 
 `JobQueue.schedule(id, name, payload, repeat)` adds a `name` job on a schedule,
@@ -33,8 +55,8 @@ replacing an earlier one with the same `id`, and `unschedule(id)` stops it.
 `MIN_REPEAT_INTERVAL_MS` floor, and providers check the cron expression.
 Providers keep their schedules, apply them again when their connection is
 restored, and resolve `schedule()` while the backend is down.
-When a scheduled run finishes, the queue keeps the newest
-`DEFAULT_SCHEDULE_KEEP_COMPLETED` (100) completed and
+Scheduled runs follow the same limits as enqueued jobs: when a run finishes,
+the queue keeps the newest `DEFAULT_SCHEDULE_KEEP_COMPLETED` (100) completed and
 `DEFAULT_SCHEDULE_KEEP_FAILED` (1000) failed jobs of that name and removes older
 ones; the optional fifth argument, `ScheduleOptions`, sets `keepCompleted` and
 `keepFailed`, where 0 removes only the finished run. `scheduleRetention()`

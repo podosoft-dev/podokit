@@ -520,6 +520,12 @@ processing shortly after Redis returns. A job whose enqueue timed out may still
 be added if the server resumes; pass `deduplicationKey` when a retried enqueue
 must not create a second job.
 
+Every job `enqueue()` adds carries `removeOnComplete` and `removeOnFail` counts,
+100 completed and 1000 failed by default or the `keepCompleted` and `keepFailed`
+it was given, so jobs that are never scheduled no longer stay in Redis forever;
+`backoff` becomes the job's BullMQ backoff, and `process()` passes `concurrency`
+to its worker. See [Job options](providers.md#job-options).
+
 The worker process (`main-worker.ts`) consumes the demo queue and the queues
 that `configureWorkers(setup)` in the owned `apps/api/src/worker.extensions.ts`
 returns, one BullMQ worker per queue. Open what the processors need there and
@@ -557,6 +563,16 @@ counts as an attempt and one more run is allowed, so a job whose process stops
 again fails with "The process running this job stopped before the job
 finished" instead of looping. Keep handlers idempotent: a job interrupted part
 way runs again from the start.
+
+Handlers registered without a `concurrency` share one slot, so they run one job
+at a time between them; a handler registered with
+`process(name, handler, { concurrency })` runs up to that many of its jobs at
+once beside them. A failed job with attempts left runs again after its
+`backoff`, or at the next poll without one. Each row keeps its finished-job
+limits and backoff in an `options` column, which the worker adds to a table an
+earlier version created. When a job finishes, the older finished jobs of its
+name beyond its limits are deleted, including ones an earlier version left. See
+[Job options](providers.md#job-options).
 
 **Deployment.** The worker is a separate process, so `podo add bullmq` also adds:
 
