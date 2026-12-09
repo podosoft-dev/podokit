@@ -138,7 +138,7 @@ describe("responseStatus", () => {
 });
 
 /** The error handler createApp() installs. */
-function appWithErrors(): Elysia {
+function appWithErrors() {
   return new Elysia().onError(({ code, error, path, set }) => renderError(code, error, path, set));
 }
 
