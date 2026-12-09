@@ -52,9 +52,29 @@ export interface NotifyChannel {
 /** Throw this from a channel for a failure reason that is safe to log and show. */
 export class NotifyChannelError extends Error {
   override name = "NotifyChannelError";
+  /** Whether a later attempt could succeed: a timeout, 429 or a 5xx. A refused request is final. */
+  readonly retryable: boolean;
+
+  constructor(message: string, options: { retryable?: boolean } = {}) {
+    super(message);
+    this.retryable = options.retryable ?? false;
+  }
 }
 
 export type NotifierLogger = { warn(meta: Record<string, unknown>, message: string): void };
+
+/**
+ * Also sends an operator notification through the notification rules, as the
+ * event "operators"; returns how many deliveries it queued. The notifier module
+ * installs it, so rules and targets reach the same alerts as these channels.
+ */
+export type OperatorRoute = (notification: NormalizedNotification) => Promise<{ delivered: number }>;
+
+let operatorRoute: OperatorRoute | null = null;
+
+export function setOperatorRoute(route: OperatorRoute | null): void {
+  operatorRoute = route;
+}
 
 let configSource: () => Promise<NotifierConfig> = async () => envNotifierConfig();
 let logger: NotifierLogger = {
@@ -237,7 +257,22 @@ async function runChannel(
   }
 }
 
-/** Send a notification to every enabled operator channel. Never throws. */
+async function runRoute(route: OperatorRoute, notification: NormalizedNotification): Promise<ChannelResult> {
+  try {
+    const { delivered } = await route(notification);
+    return { channel: "targets", ok: delivered > 0, skipped: delivered === 0 };
+  } catch (error) {
+    const reason = error instanceof NotifyChannelError ? error.message : "rules unavailable";
+    logger.warn({ channel: "targets", reason }, "Route operator notification failed");
+    return { channel: "targets", ok: false, skipped: false, error: reason };
+  }
+}
+
+/**
+ * Send a notification to every enabled operator channel, and through the
+ * notification rules as the event "operators" (result channel "targets").
+ * Never throws.
+ */
 export async function notifyOperators(
   notification: OperatorNotification,
   options: { timeoutMs?: number } = {},
@@ -251,6 +286,7 @@ export async function notifyOperators(
       config = envNotifierConfig();
     }
     const timeoutMs = options.timeoutMs ?? NOTIFY_TIMEOUT_MS;
+    const routed = operatorRoute ? runRoute(operatorRoute, normalized) : null;
     const entries = [...channels];
     const settled = await Promise.allSettled(
       entries.map(([name, channel]) => runChannel(name, channel, normalized, config, timeoutMs)),
@@ -260,6 +296,7 @@ export async function notifyOperators(
         ? outcome.value
         : { channel: entries[index]?.[0] ?? "unknown", ok: false, skipped: false, error: "unknown error" }
     );
+    if (routed) results.push(await routed);
     return { ok: results.some((result) => result.ok), channels: results };
   } catch (error) {
     logger.warn(

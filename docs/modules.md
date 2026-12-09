@@ -432,7 +432,7 @@ const result = await notifyOperators({
   urlTitle: "Open inquiry",
   priority: 0, // -2 (lowest) … 1 (high); values outside are clamped
 });
-// result: { ok, channels: [{ channel: "pushover" | "email" | "webhook", ok, skipped, error? }] }
+// result: { ok, channels: [{ channel: "pushover" | "email" | "webhook" | "targets", ok, skipped, error? }] }
 ```
 
 - **Never throws.** Every enabled channel runs in parallel with a 5-second
@@ -481,7 +481,94 @@ const result = await notifyOperators({
   development sink (`/hooks/<name>`; start the API with
   `PUSHOVER_API_URL=http://localhost:8095/hooks/pushover`) and read email from
   Mailpit.
-- Delivery is inline. Retrying through a job queue is not built in yet.
+- The default channels above deliver inline, once. Events, targets, and rules
+  (below) are delivered through the job queue with retries.
+
+#### Events, targets, and rules
+
+`notifyOperators()` sends one kind of alert to one set of channels. For
+anything else, send an **event** and let administrators decide where it goes:
+
+```ts
+import { notify } from "../notify/notify-service"; // path relative to your file
+await notify({
+  event: "order.failed",            // lowercase letters, digits, and . _ : -
+  severity: "warning",              // "info" (default) | "warning" | "critical"
+  title: "Order 42 failed",
+  message: "The payment was declined.",
+  url: "https://example.com/admin/orders/42",
+  urlTitle: "Open order",
+  dedupeKey: "order-42",            // with a rule's throttle: one delivery per window
+});
+```
+
+- A **target** is one destination with its own settings: Telegram (bot token,
+  chat ID, optional topic ID), Slack, Discord, and Microsoft Teams (webhook URL;
+  Teams takes the URL of a Workflows *Post to a channel when a webhook request
+  is received* flow, which accepts Adaptive Cards only), ntfy (server, topic,
+  optional access token), a signed webhook, Pushover, and email. Secret settings
+  are encrypted with the key derived from `BETTER_AUTH_SECRET` and never
+  returned.
+- A **rule** sends events matching a pattern (`order.failed`, `order.*`, or `*`)
+  at or above a minimum severity to one target, optionally throttled per dedupe
+  key. Alerts sent with `notifyOperators()` are the event `operators`, so rules
+  can route them to targets as well.
+- **Delivery.** `notify()` records one delivery per selected target (the
+  `notify_deliveries` table, also the log shown to administrators) and hands
+  each to the job queue (`notifier.deliver`): up to five attempts with
+  exponential backoff from 5 seconds, retrying only timeouts, 429, and 5xx. A
+  message is cleared from the row once it is sent or has failed; the log keeps
+  the title, status, attempts, and last error for 30 days. Without a jobs
+  module, a delivery is attempted once, at once. `notify()` throws only for an
+  invalid request.
+- **From the BullMQ worker process**, which has no database, add a job to the
+  `notifier.notify` queue (`NOTIFY_JOB`) with the same request; the API process
+  sends it.
+- **Webhook signature.** With a signing secret, the webhook target sends
+  `X-Podokit-Timestamp` and `X-Podokit-Signature: sha256=<hex>`, an HMAC-SHA256
+  of `<timestamp>.<body>`. Recompute it and reject old timestamps.
+- **Private addresses.** A webhook, Slack, Discord, Teams, or ntfy URL whose host
+  resolves to a loopback, private, link-local, or multicast address is refused,
+  so a mistyped URL cannot reach the server's own network. List hosts that may
+  (a self-hosted ntfy) in `NOTIFY_PRIVATE_HOSTS`, comma-separated.
+- **Actions.** A notification can carry buttons that a signed-in person
+  confirms on the web app's `/notify/a/<token>` page (from `admin-dashboard`):
+
+  ```ts
+  import { notify, setNotifyActionHandler } from "./notify/notify-service";
+  // apps/api/src/app.extensions.ts: what the action does.
+  setNotifyActionHandler("refund.decide", {
+    authorize: ({ userId }) => isFinanceUser(userId), // optional; default: any signed-in person
+    run: async ({ payload, userId }) => {
+      await decideRefund(payload as { order: number; approve: boolean }, userId);
+      return "Refund recorded";
+    },
+  });
+  // Anywhere in the API:
+  await notify({ event: "refund.requested", title: "Refund order 42?", message: "…", actions: [
+    { handler: "refund.decide", label: "Approve", payload: { order: 42, approve: true }, style: "primary" },
+    { handler: "refund.decide", label: "Reject", payload: { order: 42, approve: false }, style: "danger" },
+  ] });
+  ```
+
+  Each button is a one-time link (24 hours by default, `actionTtlSeconds` up to
+  7 days); only a hash of its token is stored. The confirmation page and the
+  sign-in it needs come with `admin-dashboard`; without it, serve your own page
+  that calls `GET` and `POST /notify/actions/{token}`. The first confirmed choice
+  answers the notification and later ones get `409 ACTION_USED`; a handler that
+  throws releases it so the person can try again, so make `run` safe to repeat.
+  Links point at `NOTIFY_LINK_ORIGIN`, else the first `CORS_ORIGIN`.
+- **Admin Settings:** the *Notifications* tab has *Default channels*,
+  *Targets* (add, edit, test, remove), *Rules*, and *Delivery log* tabs.
+- **Endpoints:** administrators: `GET /admin/notifier/channels`,
+  `GET`/`POST /admin/notifier/targets`, `PATCH`/`DELETE /admin/notifier/targets/{id}`,
+  `POST /admin/notifier/targets/{id}/test`, `GET`/`POST /admin/notifier/rules`,
+  `PATCH`/`DELETE /admin/notifier/rules/{id}`, `GET /admin/notifier/deliveries`
+  (`status`, `limit`, `before`); any signed-in person: `GET`/`POST /notify/actions/{token}`.
+- Changing the default channels, a target, or a rule, and taking an action, is
+  recorded in the audit log when `audit-log` is installed (which settings
+  changed, never their values).
+- `TELEGRAM_API_URL` points the Telegram channel at a stand-in for tests.
 
 ### `bullmq`
 
@@ -2000,7 +2087,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | `jobs-local` | `POST /jobs`<br>`GET /jobs/{id}` |
 | `file-upload` | `POST /files`<br>`GET /files/{key}/url`<br>`POST /files/uploads`<br>`GET /files/uploads/{id}`<br>`PUT /files/uploads/{id}/parts/{partNumber}`<br>`POST /files/uploads/{id}/complete`<br>`DELETE /files/uploads/{id}` |
 | `job-progress` | `POST /progress` |
-| `notifier` | `GET /admin/notifier/config`<br>`PUT /admin/notifier/config`<br>`POST /admin/notifier/test` |
+| `notifier` | `GET /admin/notifier/config`<br>`PUT /admin/notifier/config`<br>`POST /admin/notifier/test`<br>`GET /admin/notifier/channels`<br>`GET`, `POST /admin/notifier/targets`<br>`PATCH`, `DELETE /admin/notifier/targets/{id}`<br>`POST /admin/notifier/targets/{id}/test`<br>`GET`, `POST /admin/notifier/rules`<br>`PATCH`, `DELETE /admin/notifier/rules/{id}`<br>`GET /admin/notifier/deliveries`<br>`GET`, `POST /notify/actions/{token}` |
 | `object-storage-s3` | `PUT /storage/{key}`<br>`GET /storage/{key}`<br>`GET /storage/{key}/presigned` |
 | `object-storage-local` | `GET /files/content/*`<br>`PUT /storage/{key}`<br>`GET /storage/{key}`<br>`GET /storage/{key}/presigned` |
 | `redis` | `PUT /cache/{key}`<br>`GET /cache/{key}` |
