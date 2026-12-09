@@ -182,6 +182,11 @@ through Pushover, email, and a webhook: `notifyOperators({ title, message })`
 never throws, and administrators configure the channels and send a test from
 the same Settings page.
 
+The `turnstile` module adds a Cloudflare Turnstile human check to public forms:
+`requireHuman({ token, remoteIp })` guards the API route, a Svelte component
+renders the widget, and `mockTurnstile(page)` keeps e2e tests offline. Without
+keys the check is skipped.
+
 ## Runtime providers
 
 Inspect the selected providers and available alternatives, or preview and apply

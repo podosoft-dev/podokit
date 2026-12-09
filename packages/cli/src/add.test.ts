@@ -51,6 +51,45 @@ describe("listModules", () => {
   });
 });
 
+describe("turnstile module", () => {
+  it("adds the human check and declares its site key in the owned web env file", () => {
+    const project = generate("fullstack");
+    const result = addModule({ projectRoot: project, module: "turnstile", modulesDir: MODULES });
+
+    for (const path of [
+      "apps/api/src/turnstile/turnstile.ts",
+      "apps/api/src/turnstile/turnstile.spec.ts",
+      "apps/web/src/lib/turnstile.ts",
+      "apps/web/src/lib/components/turnstile.svelte",
+      "tests/helpers/turnstile.ts",
+      "tests/ui/turnstile.ui.spec.ts",
+    ]) {
+      expect(existsSync(join(project, path)), path).toBe(true);
+    }
+    const webEnv = readFileSync(join(project, "apps/web/src/env.ts"), "utf8");
+    expect(webEnv).toMatch(/\n  PUBLIC_TURNSTILE_SITE_KEY: \{ public: true, .*\n  \/\/ podokit:end:web-env\n/);
+    const env = readFileSync(join(project, ".env.example"), "utf8").split("\n");
+    for (const line of ["TURNSTILE_SECRET_KEY=", "PUBLIC_TURNSTILE_SITE_KEY=", "TURNSTILE_VERIFY_TIMEOUT_MS=5000"]) {
+      expect(env).toContain(line);
+    }
+    expect(readFileSync(join(project, "AGENTS.md"), "utf8")).toContain("### turnstile");
+    expect(result.instructions.join("\n")).toContain("requireHuman");
+    // The env file stays the application's: updates never overwrite it.
+    expect(readFilesLock(project)?.files["apps/web/src/env.ts"]?.tier).toBe("owned");
+    expect(readFilesLock(project)?.files["apps/web/src/lib/components/turnstile.svelte"]?.tier).toBe("managed");
+  });
+
+  it("asks for podo update --apply in a project without the web env file", () => {
+    const project = generate("fullstack");
+    rmSync(join(project, "apps/web/src/env.ts"));
+
+    expect(() => addModule({ projectRoot: project, module: "turnstile", modulesDir: MODULES })).toThrow(
+      "Run podo update --apply",
+    );
+    expect(existsSync(join(project, "apps/api/src/turnstile"))).toBe(false);
+  });
+});
+
 describe("module project baseline requirements", () => {
   it("stops before mutation when a required baseline file is missing", () => {
     const project = generate("fullstack");

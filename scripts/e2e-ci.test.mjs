@@ -32,6 +32,7 @@ const outerTestRoots = [
   "templates/modules/api-key-auth/files/tests",
   "templates/modules/job-progress/files/tests",
   "templates/modules/notifier/files/tests",
+  "templates/modules/turnstile/files/tests",
   "packages/podokit-module-analytics/files/tests",
   "packages/podokit-module-blog/files/tests",
 ];

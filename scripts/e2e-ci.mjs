@@ -194,7 +194,7 @@ async function main() {
   // Blog pulls in rate-limit. Auth and runtime traffic receive high ceilings in
   // the shared suite, while the ordinary limit stays at its production default
   // so the rate-limit spec can exercise a real 200 -> 429 transition.
-  for (const mod of ["redis", "bullmq", "sse", "file-upload", "api-key-auth", "job-progress", "notifier"]) {
+  for (const mod of ["redis", "bullmq", "sse", "file-upload", "api-key-auth", "job-progress", "notifier", "turnstile"]) {
     run("npx", ["--yes", "@podosoft/podokit", "add", mod], { cwd: target, env: npmEnv });
   }
   writeFileSync(

@@ -68,6 +68,11 @@ Merge added module settings from `.env.example` into an existing `.env`.
   `apps/web/vite.extensions.ts`. `bun run dev` proxies the exact
   `webSocketPaths` of `.podokit/dev.json` to the API like the `podo dev` gateway,
   so do not add a WebSocket proxy of your own.
+- Declare every environment variable the web app reads through SvelteKit in the
+  app-owned `apps/web/src/env.ts` (`defineEnvVars`); import it from
+  `$app/env/public` (sent to the browser) or `$app/env/private`, not the
+  deprecated `$env/*` modules. Keep the `// podokit:end:web-env` marker:
+  `podo add` inserts module variables above it.
 - The managed `apps/web/src/hooks.server.ts` runs the cross-site form check
   (`apps/web/src/lib/server/csrf.ts`) before anything else, in place of
   SvelteKit's: a form-type or body-less `POST`/`PUT`/`PATCH`/`DELETE` from another

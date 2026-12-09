@@ -189,6 +189,18 @@ describe("removeModule", () => {
     expect(readManifest(project).modules.map((m) => m.name)).not.toContain("sse");
   });
 
+  it("round-trips turnstile and takes its variable out of the owned web env file", () => {
+    const project = generate();
+    const before = readFileSync(join(project, "apps/web/src/env.ts"), "utf8");
+    addModule({ projectRoot: project, module: "turnstile", modulesDir: BUNDLED });
+    expect(readFileSync(join(project, "apps/web/src/env.ts"), "utf8")).toContain("PUBLIC_TURNSTILE_SITE_KEY");
+
+    removeModule({ projectRoot: project, module: "turnstile", modulesDir: BUNDLED });
+    expect(readFileSync(join(project, "apps/web/src/env.ts"), "utf8")).toBe(before);
+    expect(existsSync(join(project, "apps/web/src/lib/components/turnstile.svelte"))).toBe(false);
+    expect(existsSync(join(project, "apps/api/src/turnstile"))).toBe(false);
+  });
+
   it("removes multi-line injections and unused module-owned globs", () => {
     const project = generate();
     const modulesDir = join(tmp(), "modules");

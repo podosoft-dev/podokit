@@ -1,0 +1,50 @@
+{
+  "name": "turnstile",
+  "manifestVersion": 4,
+  "description": "Cloudflare Turnstile human check for public forms: requireHuman() verifies a widget token on the API, a Svelte component renders the widget, and mockTurnstile() serves a stand-in for e2e tests. Without keys the check is skipped.",
+  "targetApp": "api",
+  "requiredProjectFiles": ["apps/web/src/env.ts"],
+  "managedGlobs": [
+    "apps/api/src/turnstile/**",
+    "apps/web/src/lib/turnstile.ts",
+    "apps/web/src/lib/turnstile.test.ts",
+    "apps/web/src/lib/components/turnstile.svelte",
+    "apps/web/src/lib/components/turnstile.test.ts",
+    "tests/helpers/turnstile.ts",
+    "tests/ui/turnstile.ui.spec.ts"
+  ],
+  "env": [
+    "# Cloudflare Turnstile human check (turnstile). Leave the keys empty to skip the",
+    "# check: the API accepts every form and the widget renders nothing. Test keys",
+    "# that work on any host, localhost included: site key 1x00000000000000000000AA",
+    "# always passes (2x00000000000000000000AB always fails), and secret key",
+    "# 1x0000000000000000000000000000000AA always passes (2x0000000000000000000000000000000AA",
+    "# always fails). Test secret keys accept only the dummy token XXXX.DUMMY.TOKEN.XXXX",
+    "# that test site keys produce; production secret keys reject it.",
+    "TURNSTILE_SECRET_KEY=",
+    "PUBLIC_TURNSTILE_SITE_KEY=",
+    "TURNSTILE_VERIFY_TIMEOUT_MS=5000"
+  ],
+  "inject": [
+    {
+      "file": "apps/web/src/env.ts",
+      "marker": "// podokit:end:web-env",
+      "text": "PUBLIC_TURNSTILE_SITE_KEY: { public: true, description: \"Cloudflare Turnstile site key (turnstile module). Unset turns the widget off.\", schema: (value: string | undefined): string | undefined => value?.trim() || undefined },"
+    },
+    {
+      "file": "AGENTS.md",
+      "marker": "<!-- podokit:end:agents-modules -->",
+      "optional": true,
+      "text": "### turnstile\n- Guard every public form route (contact, comments, sign-up-like requests) with Cloudflare Turnstile. Import `requireHuman` from `../turnstile/turnstile` and `clientAddressOf` from `../core/client-address` (paths relative to your file), add `turnstileToken: t.Optional(t.String({ maxLength: 2048 }))` to the body schema, and call `await requireHuman({ token: body.turnstileToken, remoteIp: clientAddressOf(request.headers) })` before doing any work. It throws 403 `HUMAN_CHECK_FAILED`; pass `expectedAction` when the widget sets `action`. Without `TURNSTILE_SECRET_KEY` the check is skipped, so keep the token optional in the schema.\n- In the form, place `<Turnstile bind:token bind:status bind:this={widget} />` (`import Turnstile from \"#lib/components/turnstile.svelte\"`) above the submit button, send `token` as `turnstileToken`, and call `widget.reset()` after a failed submit, because a token works once. The component renders no text: show your own localized message for `status` `error`, `expired`, or `unavailable`. Without `PUBLIC_TURNSTILE_SITE_KEY` it renders nothing and `status` is `disabled`.\n- In Playwright specs call `mockTurnstile(page)` from `tests/helpers/turnstile` before `page.goto()`: the widget then passes offline with the dummy token. `mockTurnstile(page, { fail: true })`, `{ unavailable: true }`, and `expireTurnstile(page)` produce the other states.\n- Do not edit `apps/api/src/turnstile/`, `apps/web/src/lib/turnstile.ts`, or `apps/web/src/lib/components/turnstile.svelte`; they are managed.\n"
+    }
+  ],
+  "instructions": [
+    "Create a Turnstile widget in the Cloudflare dashboard. Set TURNSTILE_SECRET_KEY for the API and PUBLIC_TURNSTILE_SITE_KEY for the web server. Without the secret the API skips checks; without the site key the widget renders nothing.",
+    "podo dev reads .env.docker, not .env: add both keys there and run podo dev watch (or up) again so Compose recreates the containers with them.",
+    "In a deployment profile, set PUBLIC_TURNSTILE_SITE_KEY (and TURNSTILE_VERIFY_TIMEOUT_MS if needed) in runtimeConfig, which web, API, and worker receive, and TURNSTILE_SECRET_KEY in the API secret.",
+    "For local testing use Cloudflare's test keys, which work on localhost: site key 1x00000000000000000000AA with secret key 1x0000000000000000000000000000000AA. Test secret keys accept only the dummy token XXXX.DUMMY.TOKEN.XXXX, and production secret keys reject it.",
+    "Guard a public form route:  await requireHuman({ token: body.turnstileToken, remoteIp: clientAddressOf(request.headers) })  from ../turnstile/turnstile. It throws 403 HUMAN_CHECK_FAILED.",
+    "Render the widget above the submit button:  <Turnstile bind:token bind:this={widget} />  from #lib/components/turnstile.svelte, and call widget.reset() after a failed submit.",
+    "In Playwright specs call mockTurnstile(page) from tests/helpers/turnstile before page.goto(), so tests need neither the internet nor real keys."
+  ]
+}

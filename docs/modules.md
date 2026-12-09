@@ -1539,6 +1539,133 @@ auth budget, and registering `/api/auth` itself replaces it. The names
 registered. Applications that waited out `Retry-After` between upload chunks
 can give the upload routes their own budget instead.
 
+### `turnstile`
+
+A [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) human
+check for public forms, such as a contact form or comments, where a bot would
+otherwise post freely. The API verifies the widget's token with Cloudflare, a
+Svelte component renders the widget, and a Playwright helper stands in for
+Cloudflare in e2e tests. Without keys the check is off, so development and tests
+work without a Cloudflare account.
+
+```bash
+npx @podosoft/podokit add turnstile
+```
+
+Guard the route that receives the form. `requireHuman()` throws an
+`AppException` with the code `HUMAN_CHECK_FAILED` and HTTP 403 unless the token
+passes:
+
+```ts
+import { t } from "elysia";
+import { clientAddressOf } from "../core/client-address"; // paths relative to your file
+import { requireHuman } from "../turnstile/turnstile";
+
+app.post(
+  "/contact",
+  async ({ body, request }) => {
+    await requireHuman({
+      token: body.turnstileToken,
+      remoteIp: clientAddressOf(request.headers),
+      expectedAction: "contact", // only when the widget sets action="contact"
+    });
+    // ... handle the message
+  },
+  { body: t.Object({ message: t.String(), turnstileToken: t.Optional(t.String({ maxLength: 2048 })) }) },
+);
+```
+
+Render the widget in the form above the submit button, send its token, and reset
+it after a failed submit, because Cloudflare accepts a token once:
+
+```svelte
+<script lang="ts">
+  import Turnstile from "#lib/components/turnstile.svelte";
+
+  let token = $state("");
+  let status = $state<"disabled" | "loading" | "ready" | "verified" | "expired" | "error" | "unavailable">();
+  let widget: Turnstile | undefined = $state();
+  // On a failed submit: widget?.reset();
+</script>
+
+<Turnstile bind:token bind:status bind:this={widget} action="contact" />
+```
+
+- **API** (`apps/api/src/turnstile/turnstile.ts`): `verifyTurnstile(input, options?)`
+  returns `{ success: true, skipped, hostname?, action? }` or
+  `{ success: false, errorCodes }` and never throws for a failed check;
+  `requireHuman(input, options?)` throws on failure; `turnstileConfigured(env?)`
+  tells whether `TURNSTILE_SECRET_KEY` is set. `input` is
+  `{ token, remoteIp?, expectedAction?, idempotencyKey? }` and `options`
+  `{ secretKey?, timeoutMs?, fetch?, verifyUrl? }`. Without a secret key the
+  check succeeds with `skipped: true`, and the API logs one warning per process.
+  An empty token fails with `missing-input-response` and one longer than 2048
+  characters with `invalid-input-response`, both without a request. Otherwise
+  the API posts the secret, the token, and the optional `remoteip` and
+  `idempotency_key` to Cloudflare's siteverify endpoint as a form. A request
+  slower than `TURNSTILE_VERIFY_TIMEOUT_MS` (default 5000) fails with `timeout`,
+  a non-2xx or non-JSON answer with `siteverify-unavailable`, a rejected token
+  with Cloudflare's `error-codes` (for example `timeout-or-duplicate` for a
+  reused token), and a token for another `expectedAction` with
+  `action-mismatch`. An answer without an action, which Cloudflare's test secret
+  keys give, passes the action check. Configuration errors, timeouts, and an
+  unavailable Cloudflare are logged with their codes; the token and secret never
+  are.
+- **Widget** (`apps/web/src/lib/components/turnstile.svelte`): props `siteKey`
+  (default `PUBLIC_TURNSTILE_SITE_KEY`), bindable `token` and `status`, `action`,
+  `language` (default `auto`), `theme` (`auto`, `light`, or `dark`), and `class`;
+  `reset()` through `bind:this` runs the check again and clears the token. It
+  loads `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`
+  once per page and removes its widget when it is destroyed. `status` is
+  `disabled` without a site key, when nothing renders and no script loads,
+  `loading` while the script loads, `ready` once the widget shows, `verified`
+  with a token, `expired` and `error` with the token cleared, and `unavailable`
+  when the script cannot load. The component shows no text: render your own
+  localized message for `error`, `expired`, and `unavailable`. The wrapper
+  element carries `data-testid="turnstile"` and `data-status`. Bind `token` to a
+  string state, such as `$state("")`.
+- **Configuration:** `podo add` appends `TURNSTILE_SECRET_KEY`,
+  `PUBLIC_TURNSTILE_SITE_KEY`, and `TURNSTILE_VERIFY_TIMEOUT_MS` to
+  `.env.example` and declares `PUBLIC_TURNSTILE_SITE_KEY` in the owned
+  `apps/web/src/env.ts` (see [Environment variables](templates.md#environment-variables)),
+  so the web server reads it when it starts and sends it to the browser.
+  `podo dev` reads `.env.docker`: add both keys there and run `podo dev watch`
+  again so Compose recreates the containers. Processes started on the host read
+  the `.env` of their own app directory (`apps/web/.env`, `apps/api/.env`), not
+  the project root's. In a deployment profile, put
+  `PUBLIC_TURNSTILE_SITE_KEY` in `runtimeConfig`, which the web, API, and worker
+  receive, and `TURNSTILE_SECRET_KEY` in the API secret.
+- **Test keys:** Cloudflare's [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)
+  work on any host, `localhost` included. Site key `1x00000000000000000000AA`
+  always passes and `2x00000000000000000000AB` always fails; secret key
+  `1x0000000000000000000000000000000AA` always passes,
+  `2x0000000000000000000000000000000AA` always fails, and
+  `3x0000000000000000000000000000000AA` answers that the token was already
+  spent. Test secret keys accept only the dummy token `XXXX.DUMMY.TOKEN.XXXX`,
+  which test site keys produce, and production secret keys reject it, so pair a
+  test site key with a test secret key.
+- **e2e tests:** `tests/helpers/turnstile.ts` serves a stand-in for Cloudflare's
+  script, so specs need neither the internet nor real keys. Call it before the
+  page loads:
+
+  ```ts
+  import { expireTurnstile, mockTurnstile, turnstileWidgets, TURNSTILE_DUMMY_TOKEN } from "../helpers/turnstile";
+
+  await mockTurnstile(page); // passes with TURNSTILE_DUMMY_TOKEN
+  await mockTurnstile(page, { token: "custom" }); // or { fail: true }, { unavailable: true }
+  await page.goto("/contact");
+  await expect(page.getByTestId("turnstile")).toHaveAttribute("data-status", "verified");
+  await expireTurnstile(page); // status "expired"
+  expect(await turnstileWidgets(page)).toEqual([
+    { sitekey: "1x00000000000000000000AA", action: "contact", response: null },
+  ]);
+  ```
+
+  The widget renders only with a site key, so start the web server under test
+  with `PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA`, and the API with
+  `TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA` to accept the dummy
+  token, or without a secret to skip the check.
+
 ### `api-key-auth`
 
 API-key authentication for **machine/service clients** (`X-API-Key`), separate
