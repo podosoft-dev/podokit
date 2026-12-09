@@ -184,7 +184,7 @@ ignored):
 
 ```json
 {
-  "publicUrls": ["https://myapp-dev.example.net"]
+  "publicUrls": ["https://myapp-tunnel.example.com"]
 }
 ```
 

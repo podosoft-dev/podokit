@@ -970,30 +970,30 @@ describe("machine-local origins from .podokit/dev.local.json", () => {
   it("adds this machine's tunnel origins to CORS_ORIGIN and the route, keeping the committed ones", () => {
     delete process.env.PODOKIT_DEV_AUTH_URL;
     const root = shop();
-    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.net/", "https://shop-dev.example.com"] });
+    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.com/", "https://shop-dev.example.com"] });
     const runtime = resolveDevRuntime(root);
     expect(runtime.config.publicUrl).toBe("https://shop-dev.example.com");
-    expect(runtime.localPublicUrls).toEqual(["https://shop.tunnel.example.net", "https://shop-dev.example.com"]);
+    expect(runtime.localPublicUrls).toEqual(["https://shop.tunnel.example.com", "https://shop-dev.example.com"]);
     expect(renderRuntimeCompose(runtime)).toContain(
-      'CORS_ORIGIN: "http://shop.localhost,https://shop-dev.example.com,https://shop.tunnel.example.net,http://localhost"\n',
+      'CORS_ORIGIN: "http://shop.localhost,https://shop-dev.example.com,https://shop.tunnel.example.com,http://localhost"\n',
     );
     expect(renderRuntimeCompose(runtime)).toContain('BETTER_AUTH_URL: "http://shop.localhost"');
     expect(renderRoute(runtime)).toContain(
-      "rule: Host(`shop.localhost`) || Host(`shop-dev.example.com`) || Host(`shop.tunnel.example.net`)\n",
+      "rule: Host(`shop.localhost`) || Host(`shop-dev.example.com`) || Host(`shop.tunnel.example.com`)\n",
     );
 
-    process.env.PODOKIT_DEV_AUTH_URL = "https://shop.tunnel.example.net";
-    expect(resolveDevRuntime(root).authUrl).toBe("https://shop.tunnel.example.net");
+    process.env.PODOKIT_DEV_AUTH_URL = "https://shop.tunnel.example.com";
+    expect(resolveDevRuntime(root).authUrl).toBe("https://shop.tunnel.example.com");
     process.env.PODOKIT_DEV_AUTH_URL = "https://elsewhere.example.com";
     expect(() => resolveDevRuntime(root)).toThrow(
-      "PODOKIT_DEV_AUTH_URL must be http://shop.localhost or https://shop-dev.example.com or https://shop.tunnel.example.net (from .podokit/dev.json and .podokit/dev.local.json)",
+      "PODOKIT_DEV_AUTH_URL must be http://shop.localhost or https://shop-dev.example.com or https://shop.tunnel.example.com (from .podokit/dev.json and .podokit/dev.local.json)",
     );
   });
 
   it("never writes the local origin into a file the project commits", async () => {
     delete process.env.PODOKIT_DEV_AUTH_URL;
     const root = shop();
-    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.net"] });
+    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.com"] });
     writeFileSync(join(root, ".env.docker.example"), "BETTER_AUTH_SECRET=\n");
     process.env.PODOKIT_DEV_HOME = temporaryDirectory("podokit-dev-home-");
     const runner: CommandRunner = (_command, args) => {
@@ -1009,20 +1009,20 @@ describe("machine-local origins from .podokit/dev.local.json", () => {
       "http://shop.localhost,https://shop-dev.example.com,http://localhost",
     );
     for (const path of committedFiles(root)) {
-      expect(readFileSync(path, "utf8"), path).not.toContain("tunnel.example.net");
+      expect(readFileSync(path, "utf8"), path).not.toContain("tunnel.example.com");
     }
     expect(readFileSync(join(root, ".podokit", "runtime", "dev.compose.yaml"), "utf8")).toContain(
-      "https://shop.tunnel.example.net",
+      "https://shop.tunnel.example.com",
     );
   });
 
   it("rejects a value it would otherwise drop", () => {
     const root = shop();
-    writeLocal(root, { publicUrl: "https://shop.tunnel.example.net" });
+    writeLocal(root, { publicUrl: "https://shop.tunnel.example.com" });
     expect(() => readDevLocalConfig(root)).toThrow("Unknown key in .podokit/dev.local.json: publicUrl. Supported: publicUrls.");
-    writeLocal(root, { publicUrls: "https://shop.tunnel.example.net" });
+    writeLocal(root, { publicUrls: "https://shop.tunnel.example.com" });
     expect(() => readDevLocalConfig(root)).toThrow("publicUrls must be an array of HTTPS origins");
-    writeLocal(root, { publicUrls: ["http://shop.tunnel.example.net"] });
+    writeLocal(root, { publicUrls: ["http://shop.tunnel.example.com"] });
     expect(() => resolveDevRuntime(root)).toThrow("Use an HTTPS origin without a path");
     writeLocal(root, []);
     expect(() => readDevLocalConfig(root)).toThrow("must be a JSON object");
@@ -1055,7 +1055,7 @@ describe("machine-local origins from .podokit/dev.local.json", () => {
     // Without the variables a Git hook exports, which would point at this repository.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
     expect(spawnSync("git", ["init", "--quiet"], { cwd: root, env }).status).toBe(0);
-    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.net"] });
+    writeLocal(root, { publicUrls: ["https://shop.tunnel.example.com"] });
     const writes: string[] = [];
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = ((chunk: string) => {
