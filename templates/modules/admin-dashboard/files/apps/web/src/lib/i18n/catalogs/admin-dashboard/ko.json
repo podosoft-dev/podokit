@@ -2,6 +2,13 @@
   "common": {
     "appName": "관리자"
   },
+  "pagination": {
+    "label": "페이지 이동",
+    "previous": "이전",
+    "next": "다음",
+    "previousPage": "이전 페이지로 이동",
+    "nextPage": "다음 페이지로 이동"
+  },
   "landing": {
     "title": "환영합니다",
     "subtitle": "앱의 홈 페이지입니다. 원하는 내용으로 교체하세요 — 관리자 기능은 /admin 에 있습니다.",

@@ -2,6 +2,13 @@
   "common": {
     "appName": "Admin"
   },
+  "pagination": {
+    "label": "Pagination",
+    "previous": "Previous",
+    "next": "Next",
+    "previousPage": "Go to previous page",
+    "nextPage": "Go to next page"
+  },
   "landing": {
     "title": "Welcome",
     "subtitle": "This is your app's home page. Replace it with your own content — the admin area lives under /admin.",
