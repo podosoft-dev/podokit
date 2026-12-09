@@ -553,7 +553,8 @@ test("account settings refuse an unknown flag and a body that is not JSON", asyn
 
     const malformed = await admin.put("/api/account/settings", {
       headers: { "content-type": "application/json" },
-      data: '{"broken":',
+      // A Buffer is sent as it is; Playwright would JSON-encode a string.
+      data: Buffer.from('{"broken":'),
     });
     expect(malformed.status()).toBe(400);
     expect((await malformed.json()).error).toMatchObject({ code: "VALIDATION_ERROR", message: "Malformed request body" });
