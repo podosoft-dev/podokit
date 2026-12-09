@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -14,6 +15,9 @@ import {
   retryTransientInstall,
   transientInstallFailure,
   VERDACCIO_PACKAGE,
+  assertInstalledVersions,
+  OLDEST_WEB_DEPENDENCIES,
+  pinOldestWebDependencies,
 } from "./e2e-ci-lib.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,6 +31,7 @@ const outerTestRoots = [
   "templates/modules/object-storage-s3/files/tests",
   "templates/modules/api-key-auth/files/tests",
   "templates/modules/job-progress/files/tests",
+  "templates/modules/notifier/files/tests",
   "packages/podokit-module-analytics/files/tests",
   "packages/podokit-module-blog/files/tests",
 ];
@@ -106,7 +111,7 @@ test("tags every spec test that changes server-wide settings @exclusive", () => 
   }
 
   assert.deepEqual(untagged, []);
-  assert.equal(tagged, 41);
+  assert.equal(tagged, 45);
 });
 
 test("publishes and installs external modules in the faithful generated app", () => {
@@ -257,7 +262,7 @@ test("keeps the ready-PR smoke suite within its reviewed risk budget", () => {
     .join("\n");
   const smokeCount = source.match(/@smoke/g)?.length ?? 0;
 
-  assert.equal(smokeCount, 36);
+  assert.equal(smokeCount, 37);
   for (const requiredScenario of [
     "GET /health is public and ok @smoke",
     "GET /healthz answers from the web server without caching or indexing @smoke",
@@ -272,6 +277,7 @@ test("keeps the ready-PR smoke suite within its reviewed risk budget", () => {
     "file upload: multipart upload returns a key and url @smoke",
     "public posts and comments use paginated envelopes @smoke",
     "blog list renders pagination-ready content @smoke",
+    "targets and rules tabs add a target and a rule, and the log lists deliveries @smoke",
   ]) {
     assert.match(source, new RegExp(requiredScenario.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -393,4 +399,36 @@ test("lets Verdaccio ask npm again before the first install retry", () => {
 
 test("starts an exact Verdaccio 6 release for the local registry", () => {
   assert.match(VERDACCIO_PACKAGE, /^verdaccio@6\.\d+\.\d+$/);
+});
+
+test("pins the smoke suite's web dependencies to the template's lowest allowed versions", () => {
+  // An app that locked bits-ui 2.19.0 rendered the Status filter as a button,
+  // and the notifier spec, green on the newest release, failed there.
+  const app = mkdtempSync(join(tmpdir(), "podokit-oldest-web-"));
+  try {
+    mkdirSync(join(app, "apps/web"), { recursive: true });
+    cpSync(join(repoRoot, "templates/fullstack/apps/web/package.json"), join(app, "apps/web/package.json"));
+    writeFileSync(join(app, "package.json"), `${JSON.stringify({ name: "app", overrides: { cookie: "1.0.0" } })}\n`);
+
+    const pinned = pinOldestWebDependencies(app);
+    assert.deepEqual(Object.keys(pinned), OLDEST_WEB_DEPENDENCIES);
+    assert.equal(pinned["bits-ui"], "2.20.0");
+    const root = JSON.parse(readFileSync(join(app, "package.json"), "utf8"));
+    assert.deepEqual(root.overrides, { cookie: "1.0.0", "bits-ui": "2.20.0" });
+
+    assert.throws(() => assertInstalledVersions(app, pinned), /bits-ui resolved to nothing, not the pinned 2\.20\.0/);
+    mkdirSync(join(app, "node_modules/bits-ui"), { recursive: true });
+    writeFileSync(join(app, "node_modules/bits-ui/package.json"), JSON.stringify({ version: "2.24.0" }));
+    assert.throws(() => assertInstalledVersions(app, pinned), /resolved to 2\.24\.0/);
+    writeFileSync(join(app, "node_modules/bits-ui/package.json"), JSON.stringify({ version: "2.20.0" }));
+    assert.doesNotThrow(() => assertInstalledVersions(app, pinned));
+  } finally {
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
+test("pins the oldest web dependencies only for the pull request smoke suite", () => {
+  const source = readFileSync(join(repoRoot, "scripts/e2e-ci.mjs"), "utf8");
+  assert.match(source, /const pinned = smoke \? pinOldestWebDependencies\(target\) : \{\};/);
+  assert.match(source, /assertInstalledVersions\(target, pinned\);/);
 });

@@ -254,7 +254,11 @@ node scripts/e2e-ci.mjs --grep "magic link"
 ```
 
 - Full mode runs the complete generated feature matrix.
-- `--smoke` runs the risk-based ready-PR subset.
+- `--smoke` runs the risk-based ready-PR subset. It installs the lowest
+  `bits-ui` the template allows, because an existing app keeps the version its
+  lockfile holds and the UI specs depend on how its components render; the full
+  suite installs the newest, as a new app does. The run fails if the install
+  resolves another version.
 - `--package-smoke` checks publish/install/migrate/contract/build/start without
   repeating the browser matrix; Changesets version PRs use it.
 - `--grep` narrows feature scenarios but still performs the faithful package and

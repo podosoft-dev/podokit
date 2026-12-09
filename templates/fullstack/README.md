@@ -97,8 +97,9 @@ Run lifecycle and container commands from a second terminal:
 Watch attached. Both rebuild the images from the current source first, because Compose
 Watch syncs edits into running containers only: a container recreated from an older
 image would lose them. While it watches, `dev watch` also rebuilds a service that
-another command recreated from an older image. Pass `--no-build` to start from the
-existing images.
+another command recreated from an older image, and starts a dependency that Watch
+recreated but left stopped while rebuilding another service. Pass `--no-build` to
+start from the existing images.
 
 The API container applies pending migrations before every start, and Compose Watch
 restarts it when a file under `apps/api/src` changes, so migrations from a pull,

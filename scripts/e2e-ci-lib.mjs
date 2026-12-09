@@ -1,3 +1,7 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { lowestVersion } from "./oldest-bun-types.mjs";
+
 const VALID_MODES = new Set(["full", "smoke", "package-smoke"]);
 
 export function resolveE2eOptions(args, environment = process.env) {
@@ -181,4 +185,47 @@ export function localRegistryEnvironment({ registry, userconfig, cacheDir }, bas
     npm_config_userconfig: userconfig,
     npm_config_cache: cacheDir,
   };
+}
+
+// Web dependencies whose behaviour the shipped UI specs depend on. An app that
+// locked one keeps it through `podo update`, so the pull request smoke suite
+// installs the lowest version the template allows; the nightly full suite
+// installs the newest, as `create` does. bits-ui: Select.Trigger is a
+// combobox only from 2.20.0, and an app locked to 2.19.0 failed a spec that
+// passed with the newest release.
+export const OLDEST_WEB_DEPENDENCIES = ["bits-ui"];
+
+/** Pins the named web dependencies to their lowest allowed versions with root overrides. */
+export function pinOldestWebDependencies(appDir, names = OLDEST_WEB_DEPENDENCIES) {
+  const webPath = join(appDir, "apps/web/package.json");
+  const web = JSON.parse(readFileSync(webPath, "utf8"));
+  const pinned = {};
+  for (const name of names) {
+    const range = web.dependencies?.[name] ?? web.devDependencies?.[name];
+    if (typeof range !== "string") throw new Error(`${webPath} does not declare ${name}.`);
+    pinned[name] = lowestVersion(range, name);
+  }
+  const rootPath = join(appDir, "package.json");
+  const root = JSON.parse(readFileSync(rootPath, "utf8"));
+  root.overrides = { ...(root.overrides ?? {}), ...pinned };
+  writeFileSync(rootPath, `${JSON.stringify(root, null, 2)}\n`);
+  return pinned;
+}
+
+/** Throws unless each pinned dependency is installed at its pinned version. */
+export function assertInstalledVersions(appDir, pinned) {
+  for (const [name, version] of Object.entries(pinned)) {
+    const installed = [join(appDir, "apps/web/node_modules", name), join(appDir, "node_modules", name)]
+      .map((dir) => {
+        try {
+          return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
+        } catch {
+          return undefined;
+        }
+      })
+      .find((value) => value !== undefined);
+    if (installed !== version) {
+      throw new Error(`${name} resolved to ${installed ?? "nothing"}, not the pinned ${version}.`);
+    }
+  }
 }

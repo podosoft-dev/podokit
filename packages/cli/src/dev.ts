@@ -874,7 +874,10 @@ const SYNC_ACTIONS = new Set(["sync", "sync+restart", "sync+exec"]);
 
 interface ComposeConfig {
   name?: unknown;
-  services?: Record<string, { develop?: { watch?: Array<{ action?: unknown; path?: unknown }> } }>;
+  services?: Record<
+    string,
+    { depends_on?: unknown; develop?: { watch?: Array<{ action?: unknown; path?: unknown }> } }
+  >;
 }
 
 /** The Compose project name and, per service, the host paths its Watch syncs. */
@@ -889,6 +892,38 @@ export function watchedSyncPaths(configJson: string): { project: string; service
     if (paths.length > 0) services.set(service, paths);
   }
   return { project: config.name, services };
+}
+
+function dependencyNames(dependsOn: unknown): string[] {
+  if (Array.isArray(dependsOn)) return dependsOn.filter((name): name is string => typeof name === "string");
+  if (dependsOn && typeof dependsOn === "object") return Object.keys(dependsOn);
+  return [];
+}
+
+/**
+ * Per service, every service it depends on, directly or through another one,
+ * dependencies first. Compose writes `depends_on` as a map; a list is accepted.
+ */
+export function serviceDependencies(configJson: string): Map<string, string[]> {
+  const config = JSON.parse(configJson) as ComposeConfig;
+  const direct = new Map<string, string[]>();
+  for (const [service, definition] of Object.entries(config.services ?? {})) {
+    direct.set(service, dependencyNames(definition.depends_on));
+  }
+  const all = new Map<string, string[]>();
+  for (const service of direct.keys()) {
+    const ordered: string[] = [];
+    const visit = (name: string, path: Set<string>): void => {
+      for (const dependency of direct.get(name) ?? []) {
+        if (path.has(dependency) || ordered.includes(dependency)) continue;
+        visit(dependency, new Set([...path, dependency]));
+        ordered.push(dependency);
+      }
+    };
+    visit(service, new Set([service]));
+    all.set(service, ordered);
+  }
+  return all;
 }
 
 // Folders a synced path may hold that Watch ignores or the container builds.
@@ -929,12 +964,51 @@ function imageCreatedAt(containerId: string, runner: CommandRunner): number | nu
 }
 
 /**
- * Runs Compose Watch and rebuilds a service whose container something else
- * recreated from an image older than the synced files, such as `docker compose
- * up --no-build` after a memory limit change. Watch syncs only edits made
- * after it starts, so such a container kept running the source of the last
- * build. A restart keeps the container and its synced files, so only a new
- * container is checked. Resolves with Watch's exit status.
+ * The dependencies of a service whose container exists but was never started.
+ * Compose starts a service only after its dependencies, so a dependency still
+ * in that state once its dependent runs is one Compose did not mean to start.
+ */
+function unstartedDependencies(
+  project: string,
+  dependencies: string[],
+  runner: CommandRunner,
+): string[] {
+  return dependencies.filter((dependency) => {
+    const listed = runner(
+      "docker",
+      [
+        "ps",
+        "--all",
+        "--filter",
+        `label=com.docker.compose.project=${project}`,
+        "--filter",
+        `label=com.docker.compose.service=${dependency}`,
+        "--filter",
+        "label=com.docker.compose.oneoff=False",
+        "--format",
+        "{{.State}}",
+      ],
+      { capture: true },
+    );
+    if (!commandSucceeded(listed)) return false;
+    const states = listed.stdout.split("\n").map((state) => state.trim()).filter(Boolean);
+    return states.includes("created") && !states.includes("running");
+  });
+}
+
+/**
+ * Runs Compose Watch and keeps the stack running behind it. It rebuilds a
+ * service whose container something else recreated from an image older than
+ * the synced files, such as `docker compose up --no-build` after a memory
+ * limit change. Watch syncs only edits made after it starts, so such a
+ * container kept running the source of the last build. A restart keeps the
+ * container and its synced files, so only a new container is checked.
+ *
+ * It also starts a dependency that Watch recreated but left stopped. Watch's
+ * rebuild of a service recreates each dependency whose container differs from
+ * the configuration Watch loaded, for example one `podo dev up` created after
+ * `.env.docker` changed, and then starts only the rebuilt service. Resolves
+ * with Watch's exit status.
  */
 async function superviseWatch(
   runtime: DevRuntime,
@@ -958,6 +1032,7 @@ async function superviseWatch(
     return starter("docker", composeArgs(runtime, watch)).exited;
   }
   const { project, services } = watched;
+  const dependencies = serviceDependencies(config.stdout);
   const listed = runner("docker", composeArgs(runtime, [...profileArgs, "ps", "--all", "--quiet"]), {
     capture: true,
   });
@@ -983,6 +1058,30 @@ async function superviseWatch(
       // not that service: rebuilding the service for it recreated the running one.
       if (!id || !service || oneOff === "True" || known.has(id)) return;
       known.add(id);
+      const unstarted = unstartedDependencies(project, dependencies.get(service) ?? [], runner);
+      if (unstarted.length > 0) {
+        const names = unstarted.join(", ");
+        process.stdout.write(
+          `podo dev: ${service} started while ${names} it depends on did not; starting ${names}. Compose Watch recreates a dependency whose container differs from the configuration Watch loaded, so restart podo dev watch after changing that configuration.\n`,
+        );
+        const start = composeArgs(runtime, [
+          ...profileArgs,
+          "up",
+          "--detach",
+          "--wait",
+          "--wait-timeout",
+          "120",
+          "--no-build",
+          "--no-deps",
+          ...unstarted,
+        ]);
+        const result = runner("docker", start, { capture: false });
+        if (!commandSucceeded(result)) {
+          process.stderr.write(
+            `podo dev: starting ${names} failed with status ${String(result.status)}; run podo dev up -d ${unstarted.join(" ")}.\n`,
+          );
+        }
+      }
       const paths = services.get(service);
       if (!paths) return;
       const created = imageCreatedAt(id, runner);
