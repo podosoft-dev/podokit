@@ -501,3 +501,31 @@ export const JOBS = Symbol.for("@podosoft/podokit/jobs") as ServiceKey<JobQueue>
  * keeps working when rate limiting is not installed.
  */
 export const RATE_LIMIT_ROUTES = Symbol.for("@podosoft/podokit/rate-limit-routes") as ServiceKey<RateLimitRouteRegistry>;
+
+/** One audit entry; the audit-log module's `AuditEntry` has the same shape. */
+export interface AuditRecord {
+  /** Stable semantic action code, e.g. "invoice.paid". */
+  action: string;
+  actorId?: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
+  targetType?: string | null;
+  targetId?: string | null;
+  targetLabel?: string | null;
+  ip?: string | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+/** Records audit entries for modules that must not depend on audit-log. */
+export interface AuditRecorderService {
+  /** Awaits the write; a no-op while the audit log is turned off. */
+  record(entry: AuditRecord): Promise<void>;
+  /** Queues a high-volume, non-security entry and returns at once. */
+  recordLater(entry: AuditRecord): void;
+}
+
+/**
+ * Registered by the audit-log module. Resolve it with `tryResolve` so a module
+ * keeps working when the audit log is not installed.
+ */
+export const AUDIT_RECORDER = Symbol.for("@podosoft/podokit/audit-recorder") as ServiceKey<AuditRecorderService>;

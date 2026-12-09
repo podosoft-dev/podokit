@@ -231,6 +231,9 @@ provider data.
 - `JOBS` / `JobQueue`
 - `RATE_LIMIT_ROUTES` / `RateLimitRouteRegistry`, registered by the `rate-limit`
   module (see [Route profiles](modules.md#route-profiles))
+- `AUDIT_RECORDER` / `AuditRecorderService`, registered by the `audit-log`
+  module, so a module can record audit entries without depending on it
+  (`services.tryResolve(AUDIT_RECORDER)?.record({ action, actorId, targetType, … })`)
 
 Feature modules resolve these keys from the generated service registry. Provider
 modules are the only layer that should import Redis, S3, BullMQ, or local storage
