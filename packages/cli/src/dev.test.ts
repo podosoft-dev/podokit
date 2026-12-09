@@ -633,6 +633,81 @@ describe("PodoKit development gateway", () => {
     await expect(watching).resolves.toBeUndefined();
   });
 
+  it("starts a dependency that Watch recreated but left stopped while rebuilding its dependent", async () => {
+    const root = project();
+    process.env.PODOKIT_DEV_HOME = temporaryDirectory("podokit-dev-home-");
+    const config = JSON.stringify({
+      name: "example-app-dev",
+      services: {
+        web: { depends_on: { api: { condition: "service_started" } } },
+        api: { depends_on: { postgres: { condition: "service_healthy" } } },
+        postgres: {},
+        worker: { depends_on: ["postgres"] },
+      },
+    });
+    // Watch rebuilt web: it recreated api from the configuration it loaded and
+    // started only web, as Compose does when api differs from that configuration.
+    const states: Record<string, string> = { api: "created\n", postgres: "running\n" };
+    const calls: string[][] = [];
+    const runner: CommandRunner = (_command, args) => {
+      calls.push(args);
+      if (args[0] === "info") return { status: 0, stdout: "27.0.0\n", stderr: "" };
+      if (args[0] === "network" && args[1] === "inspect") return { status: 0, stdout: "present\n", stderr: "" };
+      if (args[0] === "inspect") return { status: 0, stdout: "1 true 2\n", stderr: "" };
+      if (args.includes("config")) return { status: 0, stdout: config, stderr: "" };
+      if (args[0] === "ps") {
+        const service = args.find((value) => value.startsWith("label=com.docker.compose.service="))?.split("=").at(-1);
+        return { status: 0, stdout: states[service ?? ""] ?? "", stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    let finishWatch: (status: number | null) => void = () => undefined;
+    let emit: (line: string) => void = () => undefined;
+    const starter: ProcessStarter = (_command, args, onLine) => {
+      calls.push(args);
+      const exited = new Promise<number | null>((resolve) => {
+        if (args[0] === "events") emit = onLine ?? emit;
+        else finishWatch = resolve;
+      });
+      return { exited, stop: () => undefined };
+    };
+
+    const watching = runDevCommand(root, "watch", ["--no-up"], runner, starter);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const starts = (): string[][] => calls.filter((args) => args.includes("--wait"));
+
+    // Only a dependency that exists but never started is started, and only
+    // when a service that depends on it starts.
+    emit("db postgres False");
+    emit("oneoff web True");
+    expect(starts()).toEqual([]);
+
+    emit("rebuilt web False");
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0]?.slice(-8)).toEqual(["up", "--detach", "--wait", "--wait-timeout", "120", "--no-build", "--no-deps", "api"]);
+    const status = calls.filter((args) => args[0] === "ps" && args.includes("label=com.docker.compose.service=api"));
+    expect(status[0]).toEqual(expect.arrayContaining(["label=com.docker.compose.project=example-app-dev", "label=com.docker.compose.oneoff=False"]));
+
+    // A dependency stopped on purpose, or already running, is left alone; so
+    // is a dependency that has another container running.
+    states.api = "exited\n";
+    emit("again web False");
+    states.api = "created\nrunning\n";
+    emit("third web False");
+    emit("worker1 worker False");
+    expect(starts()).toHaveLength(1);
+
+    // Everything stopped below a rebuilt service starts, dependencies first.
+    states.api = "created\n";
+    states.postgres = "created\n";
+    emit("fourth web False");
+    expect(starts()).toHaveLength(2);
+    expect(starts()[1]?.slice(-2)).toEqual(["postgres", "api"]);
+
+    finishWatch(143);
+    await expect(watching).resolves.toBeUndefined();
+  });
+
   it("passes profiles, services, and build choices of podo dev watch to both commands", async () => {
     expect(watchCommands(["--profile", "cache", "web"], ["storage"])).toEqual({
       up: ["--profile", "storage", "--profile", "cache", "up", "--build", "--detach", "web"],

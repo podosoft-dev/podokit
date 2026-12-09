@@ -14,10 +14,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The lowest version an exact, caret, or tilde range allows. */
-export function lowestVersion(range) {
+export function lowestVersion(range, name = "@types/bun") {
   const match = /^[\^~]?(\d+\.\d+\.\d+)$/.exec(range.trim());
   if (!match?.[1]) {
-    throw new Error(`Cannot take the lowest version of "${range}". Declare @types/bun as ^X.Y.Z.`);
+    throw new Error(`Cannot take the lowest version of "${range}". Declare ${name} as ^X.Y.Z.`);
   }
   return match[1];
 }

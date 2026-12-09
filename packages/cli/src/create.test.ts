@@ -699,7 +699,7 @@ describe("create (integration against templates)", () => {
       ) as { devDependencies: Record<string, string> };
       const webPkg = JSON.parse(
         readFileSync(join(target, "apps", "web", "package.json"), "utf8"),
-      ) as { devDependencies: Record<string, string> };
+      ) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
 
       expect(rootPkg.overrides["@sveltejs/kit"]?.cookie).toBe("2.0.1");
       expect(apiPkg.devDependencies["@types/bun"]).toBe("^1.4.0");
@@ -710,6 +710,9 @@ describe("create (integration against templates)", () => {
       expect(webPkg.devDependencies.svelte).toBe("^5.57.1");
       expect(webPkg.devDependencies.vite).toBe("^8.3.5");
       expect(webPkg.devDependencies.vitest).toBe("^4.1.12");
+      // Select.Trigger is a combobox from 2.20.0 on; before it, a plain button
+      // that assistive technology does not announce as a select.
+      expect(webPkg.dependencies["bits-ui"]).toBe("^2.20.0");
     },
   );
 

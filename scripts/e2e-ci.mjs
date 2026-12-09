@@ -17,9 +17,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertCleanMigrationOutput,
+  assertInstalledVersions,
   createPhaseTimer,
   localRegistryEnvironment,
   suiteArguments,
+  pinOldestWebDependencies,
   playwrightWorkers,
   resolveE2eOptions,
   retryTransientInstall,
@@ -218,8 +220,14 @@ async function main() {
     });
   }
 
-  step("install (resolving @podosoft/* from the registry)");
+  // A pull request's smoke suite runs on the oldest versions an existing app
+  // may have locked; the full suite on the newest, as a new app gets them.
+  const pinned = smoke ? pinOldestWebDependencies(target) : {};
+  step(
+    `install (resolving @podosoft/* from the registry${smoke ? `; oldest allowed ${Object.entries(pinned).map(([name, version]) => `${name}@${version}`).join(", ")}` : ""})`,
+  );
   await bunInstallWithRetries(["install", "--cache-dir", bunCacheDir], { cwd: target });
+  assertInstalledVersions(target, pinned);
 
   step("write .env");
   writeFileSync(

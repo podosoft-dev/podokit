@@ -233,7 +233,13 @@ service from an image older than its synced files, such as `docker compose up
 `up --build --detach --no-deps` for that service, and Watch keeps syncing into the
 new container. A restart keeps the container and its synced files, so it is not
 checked, and neither is a one-off `docker compose run` container, such as a
-second API that a test starts. Set memory limits in the project's `.env` rather than only in the
+second API that a test starts. When Watch rebuilds a service, it also recreates
+each dependency whose container differs from the configuration Watch loaded, for
+example an API container that `podo dev up -d` created after `.env.docker`
+changed, and starts only the rebuilt service. `podo dev watch` then starts that
+dependency (`up --detach --wait --no-build --no-deps`) as soon as the service that
+depends on it starts, and says so; restart `podo dev watch` after changing the
+configuration so Watch loads it. Set memory limits in the project's `.env` rather than only in the
 shell of another command, because that rebuild uses `podo dev watch`'s
 environment. Pass `--no-build` to start from the existing images; `podo dev watch
 --no-build` then only reports a stale recreated container. `--no-up` keeps the
