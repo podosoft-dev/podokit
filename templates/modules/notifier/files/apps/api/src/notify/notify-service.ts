@@ -9,6 +9,7 @@ import {
   isTargetChannelType,
   severityRank,
   TARGET_CHANNELS,
+  telegramInteractive,
   type Outgoing,
   type OutgoingLink,
   type Severity,
@@ -37,6 +38,8 @@ export const ACTION_TTL_SECONDS = 24 * 60 * 60;
 export const MAX_ACTION_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const MAX_TARGETS = 100;
 export const MAX_RULES = 200;
+/** Starts a Telegram button's callback data; a short random id of the action follows. */
+export const CALLBACK_PREFIX = "pkn:";
 /** Far longer than every retry's backoff together (5 + 10 + 20 + 40 seconds). */
 export const STALE_DELIVERY_MS = 30 * 60_000;
 
@@ -76,6 +79,15 @@ export type NotifyRequest = {
 
 export type NotifyOutcome = { deliveryIds: string[]; throttled: number };
 
+/** How a Telegram target that answers buttons in the chat is doing. */
+export type InteractiveStatus = {
+  /** Whether a jobs module runs the update reader; without one, messages carry the web links only. */
+  available: boolean;
+  botUsername: string | null;
+  lastPolledAt: string | null;
+  lastError: string | null;
+};
+
 export type TargetView = {
   id: string;
   name: string;
@@ -85,6 +97,8 @@ export type TargetView = {
   settings: TargetSettings;
   /** Which secret settings are stored; secrets are never returned. */
   secrets: Record<string, boolean>;
+  /** Set for a Telegram target whose buttons decide in the chat. */
+  interactive?: InteractiveStatus;
   createdAt: string;
   updatedAt: string;
 };
@@ -264,6 +278,7 @@ type DeliveryRow = {
 
 type ActionRow = {
   id: string;
+  callbackId: string | null;
   groupId: string;
   handler: string;
   label: string;
@@ -277,6 +292,14 @@ type ActionRow = {
 };
 
 type DeliveryPayload = { message: string; links: OutgoingLink[] };
+
+/** The bot's id: the number before the colon of its token. */
+export function telegramBotId(token: string): string | null {
+  const match = /^(\d{1,20}):[A-Za-z0-9_-]{20,}$/.exec(token.trim());
+  return match?.[1] ?? null;
+}
+
+type BotStateRow = { botId: string; username: string | null; lastPolledAt: Date | string | null; lastError: string | null };
 
 function targetView(row: TargetRow): TargetView {
   const channel = isTargetChannelType(row.channel) ? row.channel : "webhook";
@@ -391,6 +414,7 @@ export class NotifyService {
   private readonly channels: Record<string, TargetChannel>;
   private readonly timeoutMs: number;
   private readonly handlers: Map<string, NotifyActionHandler>;
+  private targetsChanged: () => void = () => {};
 
   constructor(options: NotifyServiceOptions) {
     this.sql = options.sql;
@@ -408,6 +432,32 @@ export class NotifyService {
     return new Date(this.now()).toISOString();
   }
 
+  /** Called after a target is added, changed, or removed (the Telegram reader starts or stops). */
+  onTargetsChanged(listener: () => void): void {
+    this.targetsChanged = listener;
+  }
+
+  /** Whether a jobs module is configured; Telegram buttons decide in the chat only with one. */
+  hasJobs(): boolean {
+    return Boolean(this.jobs());
+  }
+
+  /** The bots of enabled Telegram targets whose buttons decide in the chat, once per bot. */
+  async interactiveBots(): Promise<Array<{ botId: string; token: string }>> {
+    const rows = await this.sql<TargetRow[]>`
+      SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
+      FROM "notify_targets" WHERE "channel" = ${"telegram"} ORDER BY "updatedAt" DESC
+    `;
+    const bots = new Map<string, string>();
+    for (const row of rows) {
+      if (!bool(row.enabled) || !telegramInteractive(json<TargetSettings>(row.settings, {}))) continue;
+      const token = (await this.decryptedSettings(row).catch(() => ({} as TargetSettings))).botToken?.trim() ?? "";
+      const botId = telegramBotId(token);
+      if (botId && !bots.has(botId)) bots.set(botId, token);
+    }
+    return [...bots].map(([botId, token]) => ({ botId, token }));
+  }
+
   // ── Actions ───────────────────────────────────────────────────────────────
 
   setActionHandler(name: string, handler: NotifyActionHandler | null): void {
@@ -417,7 +467,7 @@ export class NotifyService {
   private async actionByToken(token: string): Promise<ActionRow | null> {
     if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
     const [row] = await this.sql<ActionRow[]>`
-      SELECT "id", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      SELECT "id", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
       FROM "notify_actions" WHERE "tokenHash" = ${hashToken(token)}
     `;
     return row ?? null;
@@ -425,7 +475,7 @@ export class NotifyService {
 
   private async chosenIn(groupId: string): Promise<ActionRow | null> {
     const [row] = await this.sql<ActionRow[]>`
-      SELECT "id", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      SELECT "id", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
       FROM "notify_actions" WHERE "groupId" = ${groupId} AND "result" IS NOT NULL
     `;
     return row ?? null;
@@ -460,6 +510,38 @@ export class NotifyService {
   async performAction(token: string, userId: string): Promise<ActionView> {
     const row = await this.actionByToken(token);
     if (!row) throw new AppException("ACTION_NOT_FOUND", "This link is not valid", 404);
+    return this.decide(row, userId, "link");
+  }
+
+  private async actionByCallback(callbackId: string): Promise<ActionRow | null> {
+    if (!/^[A-Za-z0-9_-]{8,24}$/.test(callbackId)) return null;
+    const [row] = await this.sql<ActionRow[]>`
+      SELECT "id", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "usedAt", "usedBy", "result"
+      FROM "notify_actions" WHERE "callbackId" = ${callbackId}
+    `;
+    return row ?? null;
+  }
+
+  /**
+   * Take the action behind a Telegram button's callback id as `userId`, the app
+   * user the pressing Telegram account is linked to. The same checks and the same
+   * single claim as `performAction`, so a link and a button decide once in total.
+   */
+  async performCallback(callbackId: string, userId: string): Promise<ActionView> {
+    const row = await this.actionByCallback(callbackId);
+    if (!row) throw new AppException("ACTION_NOT_FOUND", "This button is no longer valid", 404);
+    return this.decide(row, userId, "telegram");
+  }
+
+  /** The choice that answered the notification behind a callback id, once one did. */
+  async answeredByCallback(callbackId: string): Promise<{ label: string; userId: string | null; title: string } | null> {
+    const row = await this.actionByCallback(callbackId);
+    if (!row) return null;
+    const chosen = await this.chosenIn(row.groupId);
+    return chosen ? { label: chosen.label, userId: chosen.usedBy, title: row.title } : null;
+  }
+
+  private async decide(row: ActionRow, userId: string, via: "link" | "telegram"): Promise<ActionView> {
     const state = this.stateOf(row);
     if (state === "used") throw new AppException("ACTION_USED", "This notification was already answered", 409);
     if (state === "expired") throw new AppException("ACTION_EXPIRED", "This link has expired", 410);
@@ -492,7 +574,7 @@ export class NotifyService {
       targetType: "notification-action",
       targetId: row.id,
       targetLabel: row.label,
-      metadata: { handler: row.handler },
+      metadata: { handler: row.handler, via },
     });
     return { title: row.title, label: row.label, style: null, state: "used", chosen: row.label, result };
   }
@@ -558,13 +640,21 @@ export class NotifyService {
     const links: OutgoingLink[] = [];
     for (const action of request.actions) {
       const token = randomBytes(24).toString("base64url");
+      // A Telegram button carries this instead of the token: 16 characters that
+      // name the action row and nothing else (Telegram allows 64 bytes).
+      const callbackId = randomBytes(12).toString("base64url");
       await this.sql`
         INSERT INTO "notify_actions"
-          ("id", "tokenHash", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt")
-        VALUES (${randomUUID()}, ${hashToken(token)}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
+          ("id", "tokenHash", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt")
+        VALUES (${randomUUID()}, ${hashToken(token)}, ${callbackId}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
           ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${this.stamp()})
       `;
-      links.push({ label: action.label.trim(), url: `${origin}/notify/a/${token}`, ...(action.style ? { style: action.style } : {}) });
+      links.push({
+        label: action.label.trim(),
+        url: `${origin}/notify/a/${token}`,
+        ...(action.style ? { style: action.style } : {}),
+        callback: `${CALLBACK_PREFIX}${callbackId}`,
+      });
     }
     return links;
   }
@@ -680,6 +770,9 @@ export class NotifyService {
     } catch (error) {
       return fail(reasonOf(error));
     }
+    // Without a jobs module nothing reads the bot's updates, so a button that decides
+    // in the chat would do nothing: such a target sends its web links only.
+    if (settings.interactive && !this.hasJobs()) settings = { ...settings, interactive: "false" };
     const outgoing: Outgoing = {
       deliveryId: id,
       event: row.event,
@@ -748,6 +841,7 @@ export class NotifyService {
     const cutoff = new Date(this.now() - days * 86_400_000).toISOString();
     await this.sql`DELETE FROM "notify_deliveries" WHERE "createdAt" < ${cutoff}`;
     await this.sql`DELETE FROM "notify_actions" WHERE "expiresAt" < ${cutoff}`;
+    await this.sql`DELETE FROM "notify_telegram_codes" WHERE "expiresAt" < ${this.stamp()}`;
   }
 
   // ── Targets ───────────────────────────────────────────────────────────────
@@ -757,7 +851,26 @@ export class NotifyService {
       SELECT "id", "name", "channel", "enabled", "settings", "secrets", "createdAt", "updatedAt"
       FROM "notify_targets" ORDER BY "name"
     `;
-    return rows.map(targetView);
+    const views = rows.map(targetView);
+    const interactive = rows.filter((row) => row.channel === "telegram" && telegramInteractive(json<TargetSettings>(row.settings, {})));
+    if (interactive.length === 0) return views;
+    const states = await this.sql<BotStateRow[]>`
+      SELECT "botId", "username", "lastPolledAt", "lastError" FROM "notify_telegram_bots"
+    `;
+    for (const row of interactive) {
+      const token = (await this.decryptedSettings(row).catch(() => ({} as TargetSettings))).botToken ?? "";
+      const botId = telegramBotId(token);
+      const state = states.find((entry) => entry.botId === botId);
+      const view = views.find((entry) => entry.id === row.id);
+      if (!view) continue;
+      view.interactive = {
+        available: this.hasJobs(),
+        botUsername: state?.username ?? null,
+        lastPolledAt: iso(state?.lastPolledAt),
+        lastError: botId ? state?.lastError ?? null : "the bot token is not valid",
+      };
+    }
+    return views;
   }
 
   private async targetRow(id: string): Promise<TargetRow> {
@@ -793,6 +906,13 @@ export class NotifyService {
           secrets[field.key] = currentSecrets[field.key] as string;
         }
         if (field.required && !secrets[field.key]) invalid(`${field.key} is required`);
+        continue;
+      }
+      if (field.kind === "switch") {
+        if (value !== undefined && value !== null && !["", "true", "false"].includes(value)) {
+          invalid(`${field.key} must be true or false`);
+        }
+        if (value === undefined ? currentPlain[field.key] === "true" : value === "true") settings[field.key] = "true";
         continue;
       }
       const next = value === undefined ? currentPlain[field.key] ?? "" : value ?? "";
@@ -834,6 +954,7 @@ export class NotifyService {
       throw error;
     }
     this.audit({ action: "notifier.target.create", actorId, targetType: "notification-target", targetId: id, targetLabel: name, metadata: { channel: input.channel } });
+    this.targetsChanged();
     return targetView(await this.targetRow(id));
   }
 
@@ -869,6 +990,7 @@ export class NotifyService {
       // Which settings changed, never their values.
       metadata: { fields: Object.keys(input.settings ?? {}), ...(input.enabled === undefined ? {} : { enabled }) },
     });
+    this.targetsChanged();
     return targetView(await this.targetRow(id));
   }
 
@@ -879,6 +1001,7 @@ export class NotifyService {
       await tx`DELETE FROM "notify_targets" WHERE "id" = ${id}`;
     });
     this.audit({ action: "notifier.target.delete", actorId, targetType: "notification-target", targetId: id, targetLabel: row.name });
+    this.targetsChanged();
   }
 
   // ── Rules ─────────────────────────────────────────────────────────────────

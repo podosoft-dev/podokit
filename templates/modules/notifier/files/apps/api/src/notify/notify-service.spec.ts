@@ -3,6 +3,7 @@ import { SQL } from "bun";
 import type { JobQueue } from "@podosoft/podokit-runtime";
 import type { QueryRunner } from "typeorm";
 import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
+import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
 import { NotifyChannelError } from "./notifier";
 import type { Outgoing, TargetChannel, TargetSettings } from "./notify-channels";
 import {
@@ -37,6 +38,7 @@ async function migrate(sql: SQL): Promise<void> {
     query: (text: string) => sql.unsafe(text),
   } as unknown as QueryRunner;
   await new InitNotifyTargets1792200000000().up(runner);
+  await new NotifyTelegramButtons1792300000000().up(runner);
 }
 
 type Enqueued = { name: string; payload: unknown; options: unknown };

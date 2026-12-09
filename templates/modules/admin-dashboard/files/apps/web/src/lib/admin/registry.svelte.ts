@@ -28,6 +28,15 @@ export type AdminSettingsSection = {
   component: Component;
 };
 
+/** A section a module adds to the signed-in person's account page (not the admin
+ *  Settings page): a nav key, a label resolved from the current locale, and the
+ *  panel component. */
+export type AccountSection = {
+  value: string;
+  label: (t: Messages) => string;
+  component: Component;
+};
+
 /** A switch on the Settings page's Application tab for one of the API's
  *  application flags; see the app-owned app-flags.ts. */
 export type AppFlagSetting = {
@@ -49,4 +58,9 @@ export const moduleSettingsSections: AdminSettingsSection[] = [
   ...(APP_FLAG_SETTINGS.length > 0
     ? [{ value: "application", label: (t: Messages) => t.settings.appFlags.tab, component: AppFlagsSettings }]
     : []),
+];
+
+export const moduleAccountSections: AccountSection[] = [
+  // podokit:begin:account-sections
+  // podokit:end:account-sections
 ];

@@ -1,6 +1,6 @@
 {
   "name": "notifier",
-  "description": "Notifications for the people who run the app. notifyOperators() sends an alert to the default channels (Pushover, email, a webhook) and never throws; notify() sends an event that administrators route with rules to targets — Telegram, Slack, Discord, Microsoft Teams, ntfy, a signed webhook, Pushover, or email — delivered through the job queue with retries and a 30-day delivery log, optionally with one-time action buttons. With auth and admin-dashboard, administrators manage everything on the admin Settings page (secrets stored encrypted); otherwise PUSHOVER_*/NOTIFY_* env.",
+  "description": "Notifications for the people who run the app. notifyOperators() sends an alert to the default channels (Pushover, email, a webhook) and never throws; notify() sends an event that administrators route with rules to targets — Telegram, Slack, Discord, Microsoft Teams, ntfy, a signed webhook, Pushover, or email — delivered through the job queue with retries and a 30-day delivery log, optionally with one-time action buttons, which Telegram targets can answer in the chat. With auth and admin-dashboard, administrators manage everything on the admin Settings page (secrets stored encrypted); otherwise PUSHOVER_*/NOTIFY_* env.",
   "requires": ["mailer"],
   "targetApp": "api",
   "dependencies": {
@@ -50,10 +50,22 @@
       "text": "  { value: \"notifications\", label: (t) => t.settings.notifier.tab, component: NotifierSettings },"
     },
     {
+      "file": "apps/web/src/lib/admin/registry.svelte.ts",
+      "marker": "// podokit:end:admin-nav-imports",
+      "optional": true,
+      "text": "import NotifyTelegramLink from \"#lib/components/settings/notify-telegram-link.svelte\";"
+    },
+    {
+      "file": "apps/web/src/lib/admin/registry.svelte.ts",
+      "marker": "// podokit:end:account-sections",
+      "optional": true,
+      "text": "  { value: \"notifications\", label: (t) => t.account.nav.notifications, component: NotifyTelegramLink },"
+    },
+    {
       "file": "AGENTS.md",
       "marker": "<!-- podokit:end:agents-modules -->",
       "optional": true,
-      "text": "### notifier\n- Alert operators (not end users) with `import { notifyOperators } from \"../notify/notifier\"` (path relative to your file): `await notifyOperators({ title, message, url?, urlTitle?, priority? })`. It never throws and returns each channel's result, so call it after the work it reports has succeeded.\n- For anything administrators should route themselves, send an event: `import { notify } from \"../notify/notify-service\"`, `await notify({ event: \"order.failed\", severity?, title, message, url?, dedupeKey? })`. Rules on the admin Settings page send events to targets (Telegram, Slack, Discord, Teams, ntfy, webhook, Pushover, email); `notifyOperators()` alerts are the event `operators`. `notify()` throws only for an invalid request; delivery is queued and retried. From the BullMQ worker process, add a job to the `notifier.notify` queue with the same request instead.\n- Keep personal data out of notifications where you can: link to the admin page (`url`) instead of copying form contents into `message`.\n- Action buttons: register a handler with `setNotifyActionHandler(name, { authorize?, run })` from `apps/api/src/app.extensions.ts`, then pass `actions: [{ handler, label, payload, style? }]` to `notify()`. A signed-in person confirms on `/notify/a/<token>`; the first choice wins, and `run` must be safe to repeat after a failure.\n- Add or replace a default channel with `setNotifyChannel(name, channel)` from `apps/api/src/app.extensions.ts`; `null` removes one. Do not edit the files under `apps/api/src/notify/`; they are managed.\n"
+      "text": "### notifier\n- Alert operators (not end users) with `import { notifyOperators } from \"../notify/notifier\"` (path relative to your file): `await notifyOperators({ title, message, url?, urlTitle?, priority? })`. It never throws and returns each channel's result, so call it after the work it reports has succeeded.\n- For anything administrators should route themselves, send an event: `import { notify } from \"../notify/notify-service\"`, `await notify({ event: \"order.failed\", severity?, title, message, url?, dedupeKey? })`. Rules on the admin Settings page send events to targets (Telegram, Slack, Discord, Teams, ntfy, webhook, Pushover, email); `notifyOperators()` alerts are the event `operators`. `notify()` throws only for an invalid request; delivery is queued and retried. From the BullMQ worker process, add a job to the `notifier.notify` queue with the same request instead.\n- Keep personal data out of notifications where you can: link to the admin page (`url`) instead of copying form contents into `message`.\n- Action buttons: register a handler with `setNotifyActionHandler(name, { authorize?, run })` from `apps/api/src/app.extensions.ts`, then pass `actions: [{ handler, label, payload, style? }]` to `notify()`. A signed-in person confirms on `/notify/a/<token>`; the first choice wins, and `run` must be safe to repeat after a failure.\n- Telegram targets can answer action buttons in the chat (the target's \"Answer buttons in Telegram\" switch, with a jobs module): a person links their Telegram account under Account → Notifications, and a press goes through the same `authorize` and single claim as the link.\n- Add or replace a default channel with `setNotifyChannel(name, channel)` from `apps/api/src/app.extensions.ts`; `null` removes one. Do not edit the files under `apps/api/src/notify/`; they are managed.\n"
     }
   ],
   "instructions": [
@@ -62,6 +74,7 @@
     "Run migrations to create the notification tables: {{apiRun}} migrate:all{{apiWorkspaceArg}}",
     "With auth and admin-dashboard installed, configure the default channels, targets, and rules under /admin/settings → Notifications, and send a test to each target. Install admin-dashboard before notifier so the Settings tab is registered.",
     "Without auth, set PUSHOVER_APP_TOKEN/PUSHOVER_USER_KEY, NOTIFY_EMAIL_TO, or NOTIFY_WEBHOOK_URL in .env. Email uses the mailer's SMTP settings.",
+    "To answer action buttons inside Telegram, turn on \"Answer buttons in Telegram\" on a Telegram target (needs a jobs module; the app then reads that bot's updates, so no other program or webhook may), and have each person link their Telegram account under Account → Notifications.",
     "Install a jobs module (bullmq or jobs-local) so deliveries are retried; without one each delivery is attempted once."
   ]
 }

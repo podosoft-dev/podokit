@@ -180,7 +180,9 @@ and never returned to the browser.
 The `notifier` module alerts operators about events such as new inquiries
 through Pushover, email, and a webhook: `notifyOperators({ title, message })`
 never throws, and administrators configure the channels and send a test from
-the same Settings page.
+the same Settings page. Its routed notifications can carry one-time action
+buttons, which a Telegram target can answer in the chat for people who linked
+their Telegram account.
 
 The `turnstile` module adds a Cloudflare Turnstile human check to public forms:
 `requireHuman({ token, remoteIp })` guards the API route, a Svelte component

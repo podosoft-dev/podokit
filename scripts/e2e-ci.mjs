@@ -269,6 +269,7 @@ async function main() {
       // the code back; otherwise the app logs it and the spec skips.
       ...(process.env.SMS_WEBHOOK_URL ? [`SMS_WEBHOOK_URL=${process.env.SMS_WEBHOOK_URL}`] : []),
       ...(process.env.PUSHOVER_API_URL ? [`PUSHOVER_API_URL=${process.env.PUSHOVER_API_URL}`] : []),
+      ...(process.env.TELEGRAM_API_URL ? [`TELEGRAM_API_URL=${process.env.TELEGRAM_API_URL}`] : []),
       ...(process.env.NOTIFY_PRIVATE_HOSTS ? [`NOTIFY_PRIVATE_HOSTS=${process.env.NOTIFY_PRIVATE_HOSTS}`] : []),
       // Redis (redis/bullmq/job-progress specs) and S3/Silo (storage/file-upload
       // specs) are wired only when the CI service is present; otherwise those specs
@@ -320,6 +321,8 @@ async function main() {
     // The notifier spec checks Pushover requests captured by the same sink, and
     // notification targets posting to it, which is on a private address.
     PUSHOVER_API_URL: `${smsSinkURL}/hooks/pushover`,
+    // Telegram targets call the sink's Bot API stand-in, which also serves scripted updates.
+    TELEGRAM_API_URL: `${smsSinkURL}/hooks/telegram`,
     NOTIFY_PRIVATE_HOSTS: "localhost",
     // Backend-module runtime config (present only when the CI service is up).
     ...(process.env.REDIS_URL
