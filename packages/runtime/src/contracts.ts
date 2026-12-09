@@ -238,10 +238,109 @@ export interface EventBus {
   close(): void | Promise<void>;
 }
 
-export interface EnqueueOptions {
+/** Completed jobs a queue keeps by default after a job completes. */
+export const DEFAULT_JOB_KEEP_COMPLETED = 100;
+/** Failed jobs a queue keeps by default after a job fails for the last time. */
+export const DEFAULT_JOB_KEEP_FAILED = 1_000;
+
+/**
+ * How many finished jobs a queue keeps. When a job finishes, the queue keeps
+ * the newest `keepCompleted` completed or `keepFailed` failed jobs named like
+ * it, whether `enqueue()` or a schedule added them, and removes the older ones,
+ * by the limits of the job that finished; 0 removes that job itself and no
+ * other job. A failed job counts once it has no attempts left.
+ */
+export interface JobRetentionOptions {
+  /** Defaults to `DEFAULT_JOB_KEEP_COMPLETED`. */
+  keepCompleted?: number;
+  /** Defaults to `DEFAULT_JOB_KEEP_FAILED`. */
+  keepFailed?: number;
+}
+
+/** Finished-job limits with the defaults applied. */
+export type JobRetention = Required<JobRetentionOptions>;
+
+function retention(options: JobRetentionOptions, subject: string): JobRetention {
+  const limits = {
+    keepCompleted: options.keepCompleted ?? DEFAULT_JOB_KEEP_COMPLETED,
+    keepFailed: options.keepFailed ?? DEFAULT_JOB_KEEP_FAILED,
+  };
+  for (const [key, value] of Object.entries(limits)) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`${subject} ${key} must be a whole number of at least 0`);
+    }
+  }
+  return limits;
+}
+
+/** Applies the defaults and throws unless each limit is a whole number of at least 0. */
+export function jobRetention(options: JobRetentionOptions = {}): JobRetention {
+  return retention(options, "A job's");
+}
+
+/** The wait before a failed job's next attempt. */
+export interface BackoffOptions {
+  /**
+   * `fixed` waits `delayMs` before every retry. `exponential` doubles it each
+   * time: after attempt n fails, it waits `delayMs * 2 ** (n - 1)`, so
+   * `delayMs`, then twice, then four times as long.
+   */
+  type: "fixed" | "exponential";
+  /** A whole number of milliseconds of at least 0. */
+  delayMs: number;
+}
+
+const BACKOFF_TYPES: readonly BackoffOptions["type"][] = ["fixed", "exponential"];
+
+export interface EnqueueOptions extends JobRetentionOptions {
+  /** Milliseconds to wait before the first attempt. */
   delayMs?: number;
+  /** How many times the job runs before it fails for good. Defaults to 1. */
   attempts?: number;
   deduplicationKey?: string;
+  /**
+   * The wait between attempts when `attempts` is above 1. Without it, BullMQ
+   * retries at once and the local queue at its next poll.
+   */
+  backoff?: BackoffOptions;
+}
+
+/**
+ * Throws unless `backoff`, when given, has a known type and a whole number of
+ * milliseconds of at least 0, and returns the job's finished-job limits with
+ * the defaults applied (see `JobRetentionOptions`). Providers check
+ * `delayMs` and `attempts` themselves.
+ */
+export function enqueueRetention(options: EnqueueOptions = {}): JobRetention {
+  const { backoff } = options;
+  if (backoff !== undefined) {
+    if (!BACKOFF_TYPES.includes(backoff.type)) {
+      throw new Error(`A job's backoff type must be one of ${BACKOFF_TYPES.join(", ")}`);
+    }
+    if (!Number.isSafeInteger(backoff.delayMs) || backoff.delayMs < 0) {
+      throw new Error("A job's backoff delayMs must be a whole number of at least 0");
+    }
+  }
+  return jobRetention(options);
+}
+
+/** How a `process()` handler runs its jobs. */
+export interface ProcessOptions {
+  /**
+   * The most jobs of this name the handler runs at once in this process, a
+   * whole number of at least 1. Without it, BullMQ runs one job of each name
+   * at a time, and the local queue runs one job at a time among all the
+   * handlers registered without it.
+   */
+  concurrency?: number;
+}
+
+/** Throws unless `concurrency`, when given, is a whole number of at least 1. */
+export function assertProcessOptions(options: ProcessOptions = {}): void {
+  const { concurrency } = options;
+  if (concurrency !== undefined && (!Number.isSafeInteger(concurrency) || concurrency < 1)) {
+    throw new Error("A job handler's concurrency must be a whole number of at least 1");
+  }
 }
 
 export type JobStatus = "waiting" | "active" | "completed" | "failed";
@@ -295,44 +394,39 @@ export function assertRepeatOptions(repeat: RepeatOptions): void {
 }
 
 /** Completed jobs a queue keeps by default after a scheduled run completes. */
-export const DEFAULT_SCHEDULE_KEEP_COMPLETED = 100;
+export const DEFAULT_SCHEDULE_KEEP_COMPLETED = DEFAULT_JOB_KEEP_COMPLETED;
 /** Failed jobs a queue keeps by default after a scheduled run fails. */
-export const DEFAULT_SCHEDULE_KEEP_FAILED = 1_000;
+export const DEFAULT_SCHEDULE_KEEP_FAILED = DEFAULT_JOB_KEEP_FAILED;
 
 /**
- * How many finished jobs a schedule's runs leave behind. When a run finishes,
- * the queue keeps the newest `keepCompleted` completed or `keepFailed` failed
- * jobs named like it, jobs added with `enqueue()` included, and removes the
- * older ones; 0 removes the run itself and no other job.
+ * How many finished jobs a schedule's runs leave behind, with the same meaning
+ * as for jobs added with `enqueue()`; see `JobRetentionOptions`.
  */
-export interface ScheduleOptions {
-  /** Defaults to `DEFAULT_SCHEDULE_KEEP_COMPLETED`. */
-  keepCompleted?: number;
-  /** Defaults to `DEFAULT_SCHEDULE_KEEP_FAILED`. */
-  keepFailed?: number;
-}
+export interface ScheduleOptions extends JobRetentionOptions {}
 
 /** A schedule's finished-job limits with the defaults applied. */
 export type ScheduleRetention = Required<ScheduleOptions>;
 
 /** Applies the defaults and throws unless each limit is a whole number of at least 0. */
 export function scheduleRetention(options: ScheduleOptions = {}): ScheduleRetention {
-  const retention = {
-    keepCompleted: options.keepCompleted ?? DEFAULT_SCHEDULE_KEEP_COMPLETED,
-    keepFailed: options.keepFailed ?? DEFAULT_SCHEDULE_KEEP_FAILED,
-  };
-  for (const [key, value] of Object.entries(retention)) {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new Error(`A job schedule's ${key} must be a whole number of at least 0`);
-    }
-  }
-  return retention;
+  return retention(options, "A job schedule's");
 }
 
 export interface JobQueue {
+  /**
+   * Adds a `name` job with `payload`. Unless `options` sets other limits, the
+   * queue keeps it for `get()` after it finishes until 100 newer jobs of its
+   * name have completed, or 1000 have failed; see `JobRetentionOptions`.
+   */
   enqueue(name: string, payload: unknown, options?: EnqueueOptions): Promise<JobReference>;
+  /** The job, or `null` when it is unknown or the queue has removed it. */
   get(id: string): Promise<JobSnapshot | null>;
-  process(name: string, handler: JobHandler): Promise<Unsubscribe>;
+  /**
+   * Runs `handler` for the jobs named `name` that this process takes, at most
+   * `options.concurrency` at once. Throws when `name` already has a handler or
+   * the concurrency is not a whole number of at least 1.
+   */
+  process(name: string, handler: JobHandler, options?: ProcessOptions): Promise<Unsubscribe>;
   /**
    * Adds a `name` job with `payload` on a repeating schedule and replaces any
    * earlier schedule with the same `id`. The queue keeps its schedules and
@@ -407,3 +501,31 @@ export const JOBS = Symbol.for("@podosoft/podokit/jobs") as ServiceKey<JobQueue>
  * keeps working when rate limiting is not installed.
  */
 export const RATE_LIMIT_ROUTES = Symbol.for("@podosoft/podokit/rate-limit-routes") as ServiceKey<RateLimitRouteRegistry>;
+
+/** One audit entry; the audit-log module's `AuditEntry` has the same shape. */
+export interface AuditRecord {
+  /** Stable semantic action code, e.g. "invoice.paid". */
+  action: string;
+  actorId?: string | null;
+  actorName?: string | null;
+  actorEmail?: string | null;
+  targetType?: string | null;
+  targetId?: string | null;
+  targetLabel?: string | null;
+  ip?: string | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+/** Records audit entries for modules that must not depend on audit-log. */
+export interface AuditRecorderService {
+  /** Awaits the write; a no-op while the audit log is turned off. */
+  record(entry: AuditRecord): Promise<void>;
+  /** Queues a high-volume, non-security entry and returns at once. */
+  recordLater(entry: AuditRecord): void;
+}
+
+/**
+ * Registered by the audit-log module. Resolve it with `tryResolve` so a module
+ * keeps working when the audit log is not installed.
+ */
+export const AUDIT_RECORDER = Symbol.for("@podosoft/podokit/audit-recorder") as ServiceKey<AuditRecorderService>;

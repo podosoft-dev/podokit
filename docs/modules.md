@@ -395,6 +395,8 @@ import { sendMail, actionEmail } from "../mail/mailer"; // path relative to your
 await sendMail({ to: "a@example.com", subject: "Hi", text: "Hello", html: actionEmail(...) });
 // Optional Reply-To, e.g. the visitor who filled in a form:
 await sendMail({ to: "ops@example.com", subject: "Inquiry", text: "...", replyTo: "visitor@example.com" });
+// Optional cancellation, e.g. a deadline:
+await sendMail({ to: "ops@example.com", subject: "Alert", text: "..." }, { signal: AbortSignal.timeout(5_000) });
 ```
 
 - **SMTP resolution** (applied live through the shared settings snapshot, within
@@ -403,6 +405,11 @@ await sendMail({ to: "ops@example.com", subject: "Inquiry", text: "...", replyTo
   grabbable. The transport is rebuilt only when the SMTP settings change.
 - Depends on no other module (reads the DB SMTP config defensively), so `auth`
   can require it without a cycle.
+- **Cancellation**: with `{ signal }`, `sendMail` never hands the message to the
+  transport once the signal has aborted, and rejects with the signal's reason as
+  soon as it aborts. nodemailer's SMTP transport cannot cancel a connection it
+  has already opened, so a send in flight is abandoned and ends at nodemailer's
+  connection, greeting, and socket timeouts.
 - **Override the transport** (e.g. a provider SDK) from the owned DI slot
   `apps/api/src/app.extensions.ts`: `import { setMailTransport } from "./mail/mailer"; setMailTransport(myTransport)`.
 
@@ -425,7 +432,7 @@ const result = await notifyOperators({
   urlTitle: "Open inquiry",
   priority: 0, // -2 (lowest) … 1 (high); values outside are clamped
 });
-// result: { ok, channels: [{ channel: "pushover" | "email" | "webhook", ok, skipped, error? }] }
+// result: { ok, channels: [{ channel: "pushover" | "email" | "webhook" | "targets", ok, skipped, error? }] }
 ```
 
 - **Never throws.** Every enabled channel runs in parallel with a 5-second
@@ -474,7 +481,94 @@ const result = await notifyOperators({
   development sink (`/hooks/<name>`; start the API with
   `PUSHOVER_API_URL=http://localhost:8095/hooks/pushover`) and read email from
   Mailpit.
-- Delivery is inline. Retrying through a job queue is not built in yet.
+- The default channels above deliver inline, once. Events, targets, and rules
+  (below) are delivered through the job queue with retries.
+
+#### Events, targets, and rules
+
+`notifyOperators()` sends one kind of alert to one set of channels. For
+anything else, send an **event** and let administrators decide where it goes:
+
+```ts
+import { notify } from "../notify/notify-service"; // path relative to your file
+await notify({
+  event: "order.failed",            // lowercase letters, digits, and . _ : -
+  severity: "warning",              // "info" (default) | "warning" | "critical"
+  title: "Order 42 failed",
+  message: "The payment was declined.",
+  url: "https://example.com/admin/orders/42",
+  urlTitle: "Open order",
+  dedupeKey: "order-42",            // with a rule's throttle: one delivery per window
+});
+```
+
+- A **target** is one destination with its own settings: Telegram (bot token,
+  chat ID, optional topic ID), Slack, Discord, and Microsoft Teams (webhook URL;
+  Teams takes the URL of a Workflows *Post to a channel when a webhook request
+  is received* flow, which accepts Adaptive Cards only), ntfy (server, topic,
+  optional access token), a signed webhook, Pushover, and email. Secret settings
+  are encrypted with the key derived from `BETTER_AUTH_SECRET` and never
+  returned.
+- A **rule** sends events matching a pattern (`order.failed`, `order.*`, or `*`)
+  at or above a minimum severity to one target, optionally throttled per dedupe
+  key. Alerts sent with `notifyOperators()` are the event `operators`, so rules
+  can route them to targets as well.
+- **Delivery.** `notify()` records one delivery per selected target (the
+  `notify_deliveries` table, also the log shown to administrators) and hands
+  each to the job queue (`notifier.deliver`): up to five attempts with
+  exponential backoff from 5 seconds, retrying only timeouts, 429, and 5xx. A
+  message is cleared from the row once it is sent or has failed; the log keeps
+  the title, status, attempts, and last error for 30 days. Without a jobs
+  module, a delivery is attempted once, at once. `notify()` throws only for an
+  invalid request.
+- **From the BullMQ worker process**, which has no database, add a job to the
+  `notifier.notify` queue (`NOTIFY_JOB`) with the same request; the API process
+  sends it.
+- **Webhook signature.** With a signing secret, the webhook target sends
+  `X-Podokit-Timestamp` and `X-Podokit-Signature: sha256=<hex>`, an HMAC-SHA256
+  of `<timestamp>.<body>`. Recompute it and reject old timestamps.
+- **Private addresses.** A webhook, Slack, Discord, Teams, or ntfy URL whose host
+  resolves to a loopback, private, link-local, or multicast address is refused,
+  so a mistyped URL cannot reach the server's own network. List hosts that may
+  (a self-hosted ntfy) in `NOTIFY_PRIVATE_HOSTS`, comma-separated.
+- **Actions.** A notification can carry buttons that a signed-in person
+  confirms on the web app's `/notify/a/<token>` page (from `admin-dashboard`):
+
+  ```ts
+  import { notify, setNotifyActionHandler } from "./notify/notify-service";
+  // apps/api/src/app.extensions.ts: what the action does.
+  setNotifyActionHandler("refund.decide", {
+    authorize: ({ userId }) => isFinanceUser(userId), // optional; default: any signed-in person
+    run: async ({ payload, userId }) => {
+      await decideRefund(payload as { order: number; approve: boolean }, userId);
+      return "Refund recorded";
+    },
+  });
+  // Anywhere in the API:
+  await notify({ event: "refund.requested", title: "Refund order 42?", message: "…", actions: [
+    { handler: "refund.decide", label: "Approve", payload: { order: 42, approve: true }, style: "primary" },
+    { handler: "refund.decide", label: "Reject", payload: { order: 42, approve: false }, style: "danger" },
+  ] });
+  ```
+
+  Each button is a one-time link (24 hours by default, `actionTtlSeconds` up to
+  7 days); only a hash of its token is stored. The confirmation page and the
+  sign-in it needs come with `admin-dashboard`; without it, serve your own page
+  that calls `GET` and `POST /notify/actions/{token}`. The first confirmed choice
+  answers the notification and later ones get `409 ACTION_USED`; a handler that
+  throws releases it so the person can try again, so make `run` safe to repeat.
+  Links point at `NOTIFY_LINK_ORIGIN`, else the first `CORS_ORIGIN`.
+- **Admin Settings:** the *Notifications* tab has *Default channels*,
+  *Targets* (add, edit, test, remove), *Rules*, and *Delivery log* tabs.
+- **Endpoints:** administrators: `GET /admin/notifier/channels`,
+  `GET`/`POST /admin/notifier/targets`, `PATCH`/`DELETE /admin/notifier/targets/{id}`,
+  `POST /admin/notifier/targets/{id}/test`, `GET`/`POST /admin/notifier/rules`,
+  `PATCH`/`DELETE /admin/notifier/rules/{id}`, `GET /admin/notifier/deliveries`
+  (`status`, `limit`, `before`); any signed-in person: `GET`/`POST /notify/actions/{token}`.
+- Changing the default channels, a target, or a rule, and taking an action, is
+  recorded in the audit log when `audit-log` is installed (which settings
+  changed, never their values).
+- `TELEGRAM_API_URL` points the Telegram channel at a stand-in for tests.
 
 ### `bullmq`
 
@@ -513,6 +607,12 @@ processing shortly after Redis returns. A job whose enqueue timed out may still
 be added if the server resumes; pass `deduplicationKey` when a retried enqueue
 must not create a second job.
 
+Every job `enqueue()` adds carries `removeOnComplete` and `removeOnFail` counts,
+100 completed and 1000 failed by default or the `keepCompleted` and `keepFailed`
+it was given, so jobs that are never scheduled no longer stay in Redis forever;
+`backoff` becomes the job's BullMQ backoff, and `process()` passes `concurrency`
+to its worker. See [Job options](providers.md#job-options).
+
 The worker process (`main-worker.ts`) consumes the demo queue and the queues
 that `configureWorkers(setup)` in the owned `apps/api/src/worker.extensions.ts`
 returns, one BullMQ worker per queue. Open what the processors need there and
@@ -550,6 +650,16 @@ counts as an attempt and one more run is allowed, so a job whose process stops
 again fails with "The process running this job stopped before the job
 finished" instead of looping. Keep handlers idempotent: a job interrupted part
 way runs again from the start.
+
+Handlers registered without a `concurrency` share one slot, so they run one job
+at a time between them; a handler registered with
+`process(name, handler, { concurrency })` runs up to that many of its jobs at
+once beside them. A failed job with attempts left runs again after its
+`backoff`, or at the next poll without one. Each row keeps its finished-job
+limits and backoff in an `options` column, which the worker adds to a table an
+earlier version created. When a job finishes, the older finished jobs of its
+name beyond its limits are deleted, including ones an earlier version left. See
+[Job options](providers.md#job-options).
 
 **Deployment.** The worker is a separate process, so `podo add bullmq` also adds:
 
@@ -1977,7 +2087,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | `jobs-local` | `POST /jobs`<br>`GET /jobs/{id}` |
 | `file-upload` | `POST /files`<br>`GET /files/{key}/url`<br>`POST /files/uploads`<br>`GET /files/uploads/{id}`<br>`PUT /files/uploads/{id}/parts/{partNumber}`<br>`POST /files/uploads/{id}/complete`<br>`DELETE /files/uploads/{id}` |
 | `job-progress` | `POST /progress` |
-| `notifier` | `GET /admin/notifier/config`<br>`PUT /admin/notifier/config`<br>`POST /admin/notifier/test` |
+| `notifier` | `GET /admin/notifier/config`<br>`PUT /admin/notifier/config`<br>`POST /admin/notifier/test`<br>`GET /admin/notifier/channels`<br>`GET`, `POST /admin/notifier/targets`<br>`PATCH`, `DELETE /admin/notifier/targets/{id}`<br>`POST /admin/notifier/targets/{id}/test`<br>`GET`, `POST /admin/notifier/rules`<br>`PATCH`, `DELETE /admin/notifier/rules/{id}`<br>`GET /admin/notifier/deliveries`<br>`GET`, `POST /notify/actions/{token}` |
 | `object-storage-s3` | `PUT /storage/{key}`<br>`GET /storage/{key}`<br>`GET /storage/{key}/presigned` |
 | `object-storage-local` | `GET /files/content/*`<br>`PUT /storage/{key}`<br>`GET /storage/{key}`<br>`GET /storage/{key}/presigned` |
 | `redis` | `PUT /cache/{key}`<br>`GET /cache/{key}` |

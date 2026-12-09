@@ -4,10 +4,15 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   assertPartNumber,
+  assertProcessOptions,
   assertRepeatOptions,
+  type BackoffOptions,
   DATABASE,
+  DEFAULT_JOB_KEEP_COMPLETED,
+  DEFAULT_JOB_KEEP_FAILED,
   DEFAULT_SCHEDULE_KEEP_COMPLETED,
   DEFAULT_SCHEDULE_KEEP_FAILED,
+  enqueueRetention,
   IN_MEMORY_READ_BYTES,
   LOCAL_PROVIDER_SELECTIONS,
   LocalObjectStore,
@@ -144,6 +149,41 @@ describe("job schedules", () => {
     for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => scheduleRetention({ keepCompleted: value })).toThrow("keepCompleted must be a whole number of at least 0");
       expect(() => scheduleRetention({ keepFailed: value })).toThrow("keepFailed must be a whole number of at least 0");
+    }
+  });
+});
+
+describe("job options", () => {
+  it("bounds the finished jobs enqueue() leaves, with the defaults schedules use", () => {
+    expect(enqueueRetention()).toEqual({ keepCompleted: 100, keepFailed: 1_000 });
+    expect(DEFAULT_JOB_KEEP_COMPLETED).toBe(DEFAULT_SCHEDULE_KEEP_COMPLETED);
+    expect(DEFAULT_JOB_KEEP_FAILED).toBe(DEFAULT_SCHEDULE_KEEP_FAILED);
+    expect(enqueueRetention({ attempts: 3, keepCompleted: 0 })).toEqual({ keepCompleted: 0, keepFailed: 1_000 });
+    expect(enqueueRetention({ keepCompleted: 5, keepFailed: 20 })).toEqual({ keepCompleted: 5, keepFailed: 20 });
+    for (const value of [-1, 1.5, Number.NaN]) {
+      expect(() => enqueueRetention({ keepCompleted: value })).toThrow("A job's keepCompleted must be a whole number of at least 0");
+      expect(() => enqueueRetention({ keepFailed: value })).toThrow("A job's keepFailed must be a whole number of at least 0");
+    }
+  });
+
+  it("accepts a fixed or exponential backoff of whole milliseconds", () => {
+    expect(() => enqueueRetention({ attempts: 3, backoff: { type: "fixed", delayMs: 0 } })).not.toThrow();
+    expect(() => enqueueRetention({ attempts: 3, backoff: { type: "exponential", delayMs: 1_000 } })).not.toThrow();
+    const linear = { type: "linear", delayMs: 1_000 } as unknown as BackoffOptions;
+    expect(() => enqueueRetention({ backoff: linear })).toThrow("backoff type must be one of fixed, exponential");
+    for (const delayMs of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => enqueueRetention({ backoff: { type: "fixed", delayMs } })).toThrow(
+        "backoff delayMs must be a whole number of at least 0",
+      );
+    }
+  });
+
+  it("accepts a handler concurrency that is a whole number of at least 1", () => {
+    expect(() => assertProcessOptions()).not.toThrow();
+    expect(() => assertProcessOptions({ concurrency: 1 })).not.toThrow();
+    expect(() => assertProcessOptions({ concurrency: 8 })).not.toThrow();
+    for (const concurrency of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => assertProcessOptions({ concurrency })).toThrow("concurrency must be a whole number of at least 1");
     }
   });
 });

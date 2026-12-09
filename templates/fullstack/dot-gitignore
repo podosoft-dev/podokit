@@ -20,5 +20,8 @@ test-results/
 # local performance reports
 output/lighthouse/
 
+# API unit-test fixtures, kept outside apps/api/src (the specs remove them)
+apps/api/.test-*/
+
 # podo dev generated compose overlay
 .podokit/runtime/

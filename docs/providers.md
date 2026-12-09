@@ -231,11 +231,58 @@ provider data.
 - `JOBS` / `JobQueue`
 - `RATE_LIMIT_ROUTES` / `RateLimitRouteRegistry`, registered by the `rate-limit`
   module (see [Route profiles](modules.md#route-profiles))
+- `AUDIT_RECORDER` / `AuditRecorderService`, registered by the `audit-log`
+  module, so a module can record audit entries without depending on it
+  (`services.tryResolve(AUDIT_RECORDER)?.record({ action, actorId, targetType, … })`)
 
 Feature modules resolve these keys from the generated service registry. Provider
 modules are the only layer that should import Redis, S3, BullMQ, or local storage
 implementation details. Application-owned replacements can use the same
 contracts through `apps/api/src/app.extensions.ts`.
+
+### Job options
+
+`JobQueue.enqueue(name, payload, options)` takes `EnqueueOptions`, and both job
+providers give each option the same meaning:
+
+| Option | Meaning |
+| --- | --- |
+| `delayMs` | Milliseconds to wait before the first attempt |
+| `attempts` | How many times the job runs before it fails for good; 1 by default |
+| `backoff` | `{ type: "fixed" \| "exponential", delayMs }`, the wait before each retry when `attempts` is above 1 |
+| `deduplicationKey` | Adds no second job while one with the same key is kept |
+| `keepCompleted` | Completed jobs of this name kept after this job completes; 100 by default |
+| `keepFailed` | Failed jobs of this name kept after this job fails for the last time; 1000 by default |
+
+A `fixed` backoff waits `delayMs` before every retry; an `exponential` one waits
+`delayMs`, then twice, then four times as long (`delayMs * 2 ** (n - 1)` after
+attempt `n`). Without a backoff, BullMQ retries at once and the local queue at
+its next poll.
+
+```ts
+await jobs.enqueue("send-receipt", { orderId }, { attempts: 5, backoff: { type: "exponential", delayMs: 1_000 } });
+```
+
+Finished jobs do not stay forever. When a job finishes, the queue keeps the
+newest `keepCompleted` completed or `keepFailed` failed jobs of its `name`,
+including those a schedule added, and removes older ones by the limits of the
+job that finished; 0 removes that job itself and no other job. `get(id)` reads
+a recently finished job until enough newer jobs of its name have finished, and
+resolves `null` once the job is removed, so a route that enqueues a job per
+request does not fill Redis or the database. A negative or fractional limit
+rejects, as does a backoff with another type or a negative or fractional
+`delayMs`.
+
+`JobQueue.process(name, handler, { concurrency })` runs at most `concurrency`
+jobs of that name at once in the process that registered the handler; it must
+be a whole number of at least 1. Without it, each provider keeps its earlier
+behaviour: BullMQ runs one job of each name at a time, and the local queue runs
+one job at a time among all the handlers registered without a concurrency. A
+handler registered with one gets slots of its own beside that shared slot.
+
+```ts
+await jobs.process("thumbnail", renderThumbnail, { concurrency: 4 });
+```
 
 ### Repeating jobs
 
@@ -263,20 +310,21 @@ provider adds each job from a timer in the API process, at multiples of
 time, so a time is added once even across restarts. An invalid cron expression
 or time zone rejects.
 
-A schedule does not keep every run. When a run finishes, the queue keeps the
-newest 100 completed and 1000 failed jobs of its `name`, jobs added with
-`enqueue()` included, and removes older ones, so a schedule that runs every
-second does not add 86,400 jobs a day to Redis or the database. Set other
-limits with the fifth argument; 0 removes the finished run itself and no other
-job:
+A schedule does not keep every run. Its runs follow the limits in
+[Job options](#job-options): the queue keeps the newest 100 completed and 1000
+failed jobs of its `name`, jobs added with `enqueue()` included, and removes
+older ones, so a schedule that runs every second does not add 86,400 jobs a day
+to Redis or the database. Set other limits with the fifth argument; 0 removes
+the finished run itself and no other job:
 
 ```ts
 jobs.schedule("heartbeat", "heartbeat", {}, { everyMs: 60_000 }, { keepCompleted: 0, keepFailed: 20 });
 ```
 
-BullMQ applies the limits as the job scheduler's `removeOnComplete` and
-`removeOnFail` counts; the local provider deletes the same rows from
-`podokit_job`. A negative or fractional limit rejects.
+BullMQ applies the limits as the `removeOnComplete` and `removeOnFail` counts of
+each job and of the job scheduler; the local provider stores them with each row
+and deletes the same rows from `podokit_job`. A negative or fractional limit
+rejects.
 
 ### Object storage reads
 

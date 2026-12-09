@@ -12,6 +12,7 @@ import {
   setNotifierConfigSource,
   setNotifierLogger,
   setNotifyChannel,
+  setOperatorRoute,
   webhookChannel,
 } from "./notifier";
 
@@ -68,6 +69,7 @@ afterEach(() => {
   setNotifyChannel("webhook", webhookChannel);
   setNotifyChannel("custom", null);
   setMailTransport(null);
+  setOperatorRoute(null);
 });
 
 describe("normalizeNotification", () => {
@@ -223,5 +225,35 @@ describe("notifyOperators", () => {
     const failed = await notifyOperators({ title: "x", message: "y" });
     expect(failed.channels.at(-1)?.error).toBe("Error");
     expect(JSON.stringify(warnings)).not.toContain("user@example.com");
+  });
+
+  test("also routes through the notification rules without changing the channels' results", async () => {
+    useConfig(config({ pushover: { enabled: false, token: "", userKey: "" }, webhook: { enabled: false, url: "" } }));
+    setNotifyChannel("email", null);
+    const routed: string[] = [];
+    setOperatorRoute(async (notification) => {
+      routed.push(`${notification.title}|${notification.priority}`);
+      return { delivered: 2 };
+    });
+    const result = await notifyOperators({ title: "New inquiry", message: "From the contact form", priority: 1 });
+    expect(routed).toEqual(["New inquiry|1"]);
+    expect(result).toEqual({
+      ok: true,
+      channels: [
+        { channel: "pushover", ok: false, skipped: true },
+        { channel: "webhook", ok: false, skipped: true },
+        { channel: "targets", ok: true, skipped: false },
+      ],
+    });
+
+    setOperatorRoute(async () => ({ delivered: 0 }));
+    expect((await notifyOperators({ title: "x", message: "y" })).channels.at(-1)).toEqual({ channel: "targets", ok: false, skipped: true });
+
+    setOperatorRoute(async () => {
+      throw new Error("relation notify_rules does not exist");
+    });
+    const failed = await notifyOperators({ title: "x", message: "y" });
+    expect(failed.channels.at(-1)).toEqual({ channel: "targets", ok: false, skipped: false, error: "rules unavailable" });
+    expect(JSON.stringify(warnings)).not.toContain("notify_rules");
   });
 });

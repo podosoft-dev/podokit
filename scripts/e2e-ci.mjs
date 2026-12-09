@@ -261,6 +261,7 @@ async function main() {
       // the code back; otherwise the app logs it and the spec skips.
       ...(process.env.SMS_WEBHOOK_URL ? [`SMS_WEBHOOK_URL=${process.env.SMS_WEBHOOK_URL}`] : []),
       ...(process.env.PUSHOVER_API_URL ? [`PUSHOVER_API_URL=${process.env.PUSHOVER_API_URL}`] : []),
+      ...(process.env.NOTIFY_PRIVATE_HOSTS ? [`NOTIFY_PRIVATE_HOSTS=${process.env.NOTIFY_PRIVATE_HOSTS}`] : []),
       // Redis (redis/bullmq/job-progress specs) and S3/Silo (storage/file-upload
       // specs) are wired only when the CI service is present; otherwise those specs
       // self-skip. The api-key spec always has its static key.
@@ -308,8 +309,10 @@ async function main() {
     RATE_LIMIT_RUNTIME_MAX: "10000",
     // Route phone-number OTPs to the local SMS sink so the phone spec can read them.
     SMS_WEBHOOK_URL: `${smsSinkURL}/sms`,
-    // The notifier spec checks Pushover requests captured by the same sink.
+    // The notifier spec checks Pushover requests captured by the same sink, and
+    // notification targets posting to it, which is on a private address.
     PUSHOVER_API_URL: `${smsSinkURL}/hooks/pushover`,
+    NOTIFY_PRIVATE_HOSTS: "localhost",
     // Backend-module runtime config (present only when the CI service is up).
     ...(process.env.REDIS_URL
       ? { REDIS_URL: process.env.REDIS_URL, SSE_TRANSPORT: "redis" }
