@@ -3,6 +3,7 @@ import type { SQL } from "bun";
 import { AppException } from "@podosoft/podokit-contracts";
 import { DEFAULT_TELEGRAM_API_URL } from "./notify-channels";
 import { CALLBACK_PREFIX, hashToken, type AuditNote, type NotifyLogger, type NotifyService } from "./notify-service";
+import { notifyStrings, type NotifyStrings } from "./notify-locale";
 
 // Telegram buttons that decide in the chat. One process at a time reads a bot's
 // updates (getUpdates long polling) under a lease in notify_telegram_bots, which
@@ -275,20 +276,21 @@ export class TelegramUpdates {
     const reply = (text: string): Promise<void> =>
       this.tryCall(token, "sendMessage", { chat_id: message.chat.id, text, link_preview_options: { is_disabled: true } });
     const code = match[1];
+    const chatStrings = async (): Promise<NotifyStrings> => notifyStrings(await this.service.telegramChatLocale(message.chat.id));
     if (message.chat.type !== "private") {
       // Everyone in the chat has now seen it, and a code links whoever sends it.
       if (code && CODE.test(code)) await this.sql`DELETE FROM "notify_telegram_codes" WHERE "codeHash" = ${hashToken(code)}`;
-      if (code) await reply("That code was sent where others can see it, so it no longer works. Create a new one and send it to me in a private chat.");
+      if (code) await reply((await chatStrings()).codeExposed);
       return;
     }
     if (!code) {
-      await reply("To answer notification buttons here, create a link code in your notification settings and send /start <code>.");
+      await reply((await chatStrings()).startHelp);
       return;
     }
+    // Linked, the reply is in the account's language: the chat now resolves to it.
     const name = await this.consumeCode(code, from);
-    await reply(name
-      ? `This Telegram account is linked to ${name}. Buttons you press in notifications now act as that account.`
-      : "This code is not valid or has expired. Create a new one in your notification settings.");
+    const strings = await chatStrings();
+    await reply(name ? strings.linked(name) : strings.codeInvalid);
   }
 
   /** Link the sender to the code's user; the code is used up whether or not it is still valid. */
@@ -390,25 +392,30 @@ export class TelegramUpdates {
 
   // ── Button presses ────────────────────────────────────────────────────────
 
+  // The line added under the message is in the chat's language; a pop-up answer
+  // is in the language of the person who pressed, once their account is known.
   private async handleCallback(token: string, query: TelegramCallback): Promise<void> {
     const answer = (text: string, alert = false): Promise<void> =>
       this.tryCall(token, "answerCallbackQuery", { callback_query_id: query.id, text: truncate(text, ANSWER_LIMIT), show_alert: alert });
+    const chatLocale = await this.service.telegramChatLocale(query.message?.chat.id ?? query.from.id);
+    const chat = notifyStrings(chatLocale);
     const data = query.data ?? "";
-    if (!data.startsWith(CALLBACK_PREFIX)) return answer("This button is not handled here.", true);
+    if (!data.startsWith(CALLBACK_PREFIX)) return answer(chat.notHandled, true);
     const callbackId = data.slice(CALLBACK_PREFIX.length);
     const [link] = await this.sql<{ userId: string }[]>`
       SELECT "userId" FROM "notify_telegram_links" WHERE "telegramUserId" = ${String(query.from.id)}
     `;
-    if (!link) return answer("Link your Telegram account in your notification settings to answer here.", true);
+    if (!link) return answer(chat.linkFirst, true);
+    const presser = notifyStrings((await this.service.locales.user(link.userId)) ?? chatLocale);
     const user = await this.appUser(link.userId);
-    if (!user?.active) return answer("Your account may not answer notifications.", true);
+    if (!user?.active) return answer(presser.accountBlocked, true);
     try {
-      const view = await this.service.performCallback(callbackId, link.userId);
-      await answer(view.result ?? "Done");
-      await this.closeMessage(token, query, `Decided: ${view.chosen ?? view.label} by ${user.name}`);
+      const view = await this.service.performCallback(callbackId, link.userId, chatLocale);
+      await answer(view.result ?? presser.done);
+      await this.closeMessage(token, query, chat.decided(view.chosen ?? view.label, user.name));
     } catch (error) {
       if (!(error instanceof AppException)) throw error;
-      await this.refused(token, query, callbackId, error.code, answer);
+      await this.refused(token, query, callbackId, error.code, answer, { chat, presser, chatLocale });
     }
   }
 
@@ -418,26 +425,22 @@ export class TelegramUpdates {
     callbackId: string,
     code: string,
     answer: (text: string, alert?: boolean) => Promise<void>,
+    language: { chat: NotifyStrings; presser: NotifyStrings; chatLocale: string | null },
   ): Promise<void> {
+    const { chat, presser } = language;
     if (code === "ACTION_USED") {
-      const answered = await this.service.answeredByCallback(callbackId);
-      if (!answered) return answer("This notification is being answered.");
-      const by = answered.userId ? (await this.appUser(answered.userId))?.name : null;
-      const line = `Decided: ${answered.label}${by ? ` by ${by}` : ""}`;
-      await answer(`Already answered. ${line}`);
+      const answered = await this.service.answeredByCallback(callbackId, language.chatLocale);
+      if (!answered) return answer(presser.beingAnswered);
+      const by = answered.userId ? (await this.appUser(answered.userId))?.name ?? null : null;
+      const line = chat.decided(answered.label, by);
+      await answer(presser.alreadyAnswered(line));
       return this.closeMessage(token, query, line);
     }
     if (code === "ACTION_EXPIRED") {
-      await answer("This notification has expired.", true);
-      return this.closeMessage(token, query, "Expired");
+      await answer(presser.expired, true);
+      return this.closeMessage(token, query, chat.expiredLine);
     }
-    const texts: Record<string, string> = {
-      ACTION_NOT_FOUND: "This button is no longer valid.",
-      ACTION_FORBIDDEN: "You may not take this action.",
-      ACTION_UNAVAILABLE: "This action is not available on this server.",
-      ACTION_FAILED: "The action failed; try again.",
-    };
-    return answer(texts[code] ?? "This action could not be taken.", true);
+    return answer(presser.refused[code] ?? presser.cannotTake, true);
   }
 
   /**

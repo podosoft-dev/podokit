@@ -595,6 +595,40 @@ await notify({
     reader: a webhook or another program polling the same bot makes Telegram
     answer `409 Conflict`. The app then backs off (30 seconds, doubling up to 10
     minutes) and shows the error on the target. Webhook mode is not supported.
+- **Languages.** A request can carry its text in other languages, plain JSON
+  that survives the `notifier.notify` queue:
+
+  ```ts
+  await notify({
+    event: "refund.requested",
+    title: "Refund order 42?",                // the app's default language
+    message: "The customer asked for a refund.",
+    url: "https://example.com/admin/orders/42",
+    urlTitle: "Open order",
+    localized: {
+      ko: { title: "주문 42 환불?", message: "고객이 환불을 요청했습니다.", urlTitle: "주문 열기" },
+    },
+    actions: [{ handler: "refund.decide", label: "Approve", labels: { ko: "승인" }, payload: { order: 42 } }],
+  });
+  ```
+
+  Each target is written in one language. A target's *Language* setting
+  (`settings.locale`, every channel) names it; *Automatic* (empty, the default)
+  uses the preferred language of the app account a private Telegram chat is
+  linked to (*Account → Notifications*), or of the one account an email target is
+  addressed to, and otherwise the site language (*Settings → General*). The target
+  gets the `localized` entry for its language (the same tag, then the same base
+  language: `ko` serves `ko-KR`) and each action's `labels` entry; without one it
+  gets `title`, `message`, `urlTitle`, and `label` as sent, so a request without
+  `localized` is delivered as before. Keys are language tags, at most 20; a
+  `localized` entry needs `title` and `message`. The notifier's own words follow
+  the same language, in English and Korean: *&lt;label&gt; on the web*, *Open*,
+  the target test message and its *Open settings* button, *Decided: … by …*,
+  and the bot's replies (a pop-up answer uses the language of the person who
+  pressed). The confirmation page shows the action's title and label in the
+  page's language (`GET`/`POST /notify/actions/{token}?locale=ko`; without
+  `locale`, the viewer's preferred language, then the site's). Languages other
+  than English and Korean get the app's `localized` text with English fixed words.
 - **Admin Settings:** the *Notifications* tab has *Default channels*,
   *Targets* (add, edit, test, remove), *Rules*, and *Delivery log* tabs.
 - **Endpoints:** administrators: `GET /admin/notifier/channels`,
@@ -2049,7 +2083,7 @@ Users & the runtime Settings page:
 | --- | --- |
 | ![Admin users](images/admin-users.png) | ![Admin settings — social login](images/admin-settings-social.png) |
 - Password reset link is logged to the API console in dev; wire a real mailer via `emailAndPassword.sendResetPassword` for production.
-- **i18n**: all pages are localized (English fallback + Korean); a language switch sits on the login screen and in the dashboard header. JSON catalogs are split by module and locale, and the site default is selected in **Settings → General**. See [Localization](localization.md) to add languages with `podo locale`.
+- **i18n**: all pages are localized (English fallback + Korean); a language switch sits on the login screen and in the dashboard header. JSON catalogs are split by module and locale, and the site default is selected in **Settings → General**. Each person can choose a preferred language on the account page (`PUT /account/locale`); signed in, pages render in it from the first page after sign-in, and the language switch saves it. See [Localization](localization.md) for the order and to add languages with `podo locale`.
 
 #### Appearance (runtime theme)
 
@@ -2249,7 +2283,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | --- | --- |
 | Core | `GET /health`<br>`GET /health/ready` |
 | `todo` template | `GET /todos`<br>`GET /todos/{id}`<br>`POST /todos`<br>`PATCH /todos/{id}`<br>`DELETE /todos/{id}` |
-| `auth` application routes | `GET /account/me`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/team-members`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
+| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/team-members`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
 | `admin-dashboard` | `GET /site/settings`<br>`PUT /site/settings`<br>`POST /site/favicon`<br>`GET /site/favicon`<br>`POST /account/profile-image`<br>`DELETE /account/profile-image`<br>`GET /profile-images/{fileName}`<br>`GET /admin/sessions`<br>`DELETE /admin/sessions/{id}` |
 | `api-key-auth` | `GET /machine/ping` |
 | `audit-log` | `GET /audit-logs`<br>`GET /audit-logs/actions` |

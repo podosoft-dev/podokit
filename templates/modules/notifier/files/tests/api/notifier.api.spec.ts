@@ -382,3 +382,59 @@ test("a Telegram account links with a one-time code sent to the bot", { tag: "@e
     await admin.dispose();
   }
 });
+
+// A private chat linked to an account whose preferred language is Korean gets the
+// notifier's words in Korean: the reply that confirms the link, and the target's
+// test message with its button.
+test("a Telegram chat linked to a Korean-speaking account gets Korean text and buttons", { tag: "@exclusive" }, async ({ playwright }) => {
+  const admin = await newContext(playwright);
+  const person = await newContext(playwright);
+  let targetId: string | undefined;
+  try {
+    test.skip(!(await signInAdmin(admin)), "requires the auth module and the seeded administrator");
+    test.skip(!(await reachable(`${SINK}/readyz`)), `no sink answers at ${SINK}`);
+    await fetch(`${SINK}/telegram/updates`, { method: "DELETE" });
+    const email = `${unique("tg-ko")}@example.com`;
+    expect((await person.post("/api/auth/sign-up/email", { data: { email, password: "Podokit3e-Str0ng!pw", name: "Kim" } })).ok()).toBeTruthy();
+    expect(await (await person.put("/api/account/locale", { data: { locale: "ko" } })).json()).toEqual({ locale: "ko" });
+
+    const telegramId = 710_000_000 + Math.floor(Math.random() * 1_000_000);
+    const created = await admin.post("/api/admin/notifier/targets", {
+      data: {
+        name: unique("telegram-ko"),
+        channel: "telegram",
+        enabled: true,
+        settings: { botToken: `4343:${"B".repeat(35)}`, chatId: String(telegramId), interactive: "true" },
+      },
+    });
+    expect(created.status()).toBe(201);
+    targetId = ((await created.json()) as Target).id;
+    const before = (await telegramCalls("sendMessage")).length;
+    const probe = await (await admin.post(`/api/admin/notifier/targets/${targetId}/test`)).json() as { ok: boolean };
+    test.skip(!probe.ok || (await telegramCalls("sendMessage")).length === before, "the API was started without TELEGRAM_API_URL pointing at the sink");
+    const status = await (await person.get("/api/notify/telegram/link")).json() as LinkStatus;
+    test.skip(!status.available, "no jobs module runs the Telegram update reader");
+
+    const { code } = await (await person.post("/api/notify/telegram/link")).json() as { code: string };
+    await scriptUpdate(privateMessage(telegramId, `/start ${code}`));
+    const reply = await waitFor(async () =>
+      (await telegramCalls("sendMessage")).find((call) => call.chat_id === telegramId && String(call.text).includes("Kim")), 30_000);
+    expect(String(reply?.text)).toContain("이 텔레그램 계정이 Kim 계정에 연결되었습니다");
+
+    const sent = (await telegramCalls("sendMessage")).length;
+    expect(await (await admin.post(`/api/admin/notifier/targets/${targetId}/test`)).json()).toEqual({ ok: true });
+    const calls = await telegramCalls("sendMessage");
+    expect(calls.length).toBeGreaterThan(sent);
+    // The sink lists the newest call first; a target sends its chat id as configured (a string).
+    const message = calls.find((call) => String(call.chat_id) === String(telegramId)) as
+      { text: string; reply_markup?: { inline_keyboard: Array<Array<{ text: string; url?: string }>> } } | undefined;
+    expect(message?.text).toMatch(/^테스트 알림\n\n/);
+    expect(message?.reply_markup?.inline_keyboard).toEqual([[{ text: "설정 열기", url: expect.stringMatching(/\/admin\/settings$/) }]]);
+  } finally {
+    if (targetId) await admin.delete(`/api/admin/notifier/targets/${targetId}`).catch(() => {});
+    await person.delete("/api/notify/telegram/link").catch(() => {});
+    await fetch(`${SINK}/telegram/updates`, { method: "DELETE" }).catch(() => {});
+    await admin.dispose();
+    await person.dispose();
+  }
+});

@@ -4,6 +4,7 @@ import type { JobQueue } from "@podosoft/podokit-runtime";
 import type { QueryRunner } from "typeorm";
 import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
 import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
+import { NotifyActionLocales1792400000000 } from "../migrations/1792400000000-NotifyActionLocales";
 import { TARGET_CHANNELS, type Outgoing } from "./notify-channels";
 import { CALLBACK_PREFIX, NotifyService, type NotifyActionHandler } from "./notify-service";
 import { LINK_CODE_TTL_SECONDS, TELEGRAM_LEASE_MS, TelegramUpdates, type TelegramUpdate } from "./notify-telegram";
@@ -78,6 +79,7 @@ async function migrate(sql: SQL): Promise<void> {
   } as unknown as QueryRunner;
   await new InitNotifyTargets1792200000000().up(runner);
   await new NotifyTelegramButtons1792300000000().up(runner);
+  await new NotifyActionLocales1792400000000().up(runner);
   // The auth module's table, reduced to what the notifier reads.
   await sql.unsafe(`CREATE TABLE "user" ("id" text PRIMARY KEY, "name" text NOT NULL, "banned" boolean)`);
   await sql.unsafe(`INSERT INTO "user" ("id", "name", "banned") VALUES ('user-1', 'Alice', 0), ('user-2', 'Bob', 0), ('user-3', 'Mallory', 1)`);
@@ -442,5 +444,53 @@ describe("reading updates", () => {
     await reader(notifier).pollOnce();
     expect(calls("getUpdates")).toHaveLength(before + 1);
     expect((await notifier.listTargets())[0]?.interactive?.lastError).toBeNull();
+  });
+});
+
+describe("languages", () => {
+  test("a private chat linked to a Korean-speaking account gets Korean text, buttons and answers", async () => {
+    await sql.unsafe(`ALTER TABLE "user" ADD COLUMN "locale" text`);
+    await sql.unsafe(`UPDATE "user" SET "locale" = 'ko' WHERE "id" = 'user-1'`);
+    const notifier = service();
+    const updates = reader(notifier);
+    await link(updates, "user-1", 101);
+    expect(calls("sendMessage").at(-1)?.body).toMatchObject({ chat_id: 101, text: expect.stringContaining("이 텔레그램 계정이 Alice 계정에 연결되었습니다") });
+    const target = await notifier.createTarget(
+      { name: "alice", channel: "telegram", settings: { botToken: BOT_TOKEN, chatId: "101", interactive: "true" } },
+      null,
+    );
+    await notifier.createRule({ event: "*", targetId: target.id }, null);
+    const before = calls("sendMessage").length;
+    await notifier.notify({
+      event: "refund.requested",
+      title: "Refund order 42?",
+      message: "The customer asked for a refund.",
+      url: "https://app.example.com/orders/42",
+      urlTitle: "Open order",
+      localized: { ko: { title: "주문 42 환불?", message: "고객이 환불을 요청했습니다.", urlTitle: "주문 열기" } },
+      actions: [{ handler: "refund", label: "Approve", labels: { ko: "승인" } }],
+    });
+    for (let i = 0; i < 100 && calls("sendMessage").length === before; i += 1) await Bun.sleep(5);
+    const sent = calls("sendMessage").at(-1)?.body as { text: string; reply_markup: { inline_keyboard: TelegramButtonRow[] } };
+    expect(sent.text).toBe("주문 42 환불?\n\n고객이 환불을 요청했습니다.");
+    const rows = sent.reply_markup.inline_keyboard;
+    expect(rows.map((row) => row.map((button) => button.text))).toEqual([["주문 열기"], ["승인", "웹에서 승인"]]);
+
+    const data = rows[1]?.[0]?.callback_data as string;
+    const pressed: TelegramUpdate = {
+      update_id: 5000,
+      callback_query: {
+        id: "cq-ko",
+        from: { id: 101, first_name: "Alice" },
+        data,
+        message: { message_id: 9, chat: { id: 101, type: "private" }, text: sent.text, reply_markup: { inline_keyboard: rows } },
+      },
+    };
+    await updates.handle(BOT_TOKEN, pressed);
+    expect(calls("answerCallbackQuery").at(-1)?.body).toMatchObject({ text: "Refunded" });
+    expect((calls("editMessageText").at(-1)?.body as { text: string }).text).toEndWith("\n\n결정됨: 승인 (Alice)");
+    const again = pressed.callback_query as NonNullable<TelegramUpdate["callback_query"]>;
+    await updates.handle(BOT_TOKEN, { update_id: 5001, callback_query: { ...again, id: "cq-ko-2" } });
+    expect(calls("answerCallbackQuery").at(-1)?.body).toMatchObject({ text: "이미 응답했습니다. 결정됨: 승인 (Alice)" });
   });
 });

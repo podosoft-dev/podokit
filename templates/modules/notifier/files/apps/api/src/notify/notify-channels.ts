@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { sendMail } from "../mail/mailer";
 import { NotifyChannelError } from "./notifier";
+import { notifyStrings } from "./notify-locale";
 
 // The channels a notification target can use. A target is one destination (a
 // Telegram chat, a Slack channel's webhook, a topic on an ntfy server) with its
@@ -35,6 +36,11 @@ export type Outgoing = {
   title: string;
   message: string;
   links: OutgoingLink[];
+  /**
+   * The language the delivery is written in (see NotifyLocales); a channel's own
+   * words, such as Telegram's "on the web" buttons, use it. Null or absent: English.
+   */
+  locale?: string | null;
 };
 
 /** `switch` is on when its value is "true". */
@@ -176,7 +182,8 @@ function telegramBody(outgoing: Outgoing, settings: TargetSettings, urlButtons: 
   const buttons = links.flatMap((link): TelegramButton[][] => {
     if (!interactive || !link.callback) return urlButtons ? [[{ text: truncate(link.label, 60), url: link.url }]] : [];
     const chat: TelegramButton = { text: truncate(link.label, 60), callback_data: link.callback };
-    return [urlButtons ? [chat, { text: `${truncate(link.label, 48)} on the web`, url: link.url }] : [chat]];
+    const web = notifyStrings(outgoing.locale).onTheWeb(truncate(link.label, 48));
+    return [urlButtons ? [chat, { text: web, url: link.url }] : [chat]];
   });
   return {
     chat_id: settings.chatId,

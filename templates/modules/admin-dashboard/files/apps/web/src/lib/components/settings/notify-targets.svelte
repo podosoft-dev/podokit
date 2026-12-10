@@ -44,6 +44,7 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
+  import { LOCALES, localeNames } from "#lib/i18n/messages.js";
 
   const i18n = getI18n();
   const t = $derived(i18n.t.settings.notifier);
@@ -61,6 +62,9 @@
   let channel = $state("telegram");
   let enabled = $state(true);
   let values = $state<Record<string, string>>({});
+  // The target's `locale` setting (every channel): AUTO_LOCALE stores an empty value.
+  const AUTO_LOCALE = "auto";
+  let locale = $state(AUTO_LOCALE);
 
   let removing = $state<NotifyTarget | null>(null);
   let removeOpen = $state(false);
@@ -83,6 +87,10 @@
 
   function fieldLabel(type: string, key: string): string {
     return (t.fieldLabels as Record<string, Record<string, string>>)[type]?.[key] ?? key;
+  }
+
+  function localeName(value: string): string {
+    return value === AUTO_LOCALE ? t.targetLocaleAuto : (localeNames[value] ?? value);
   }
 
   function errorText(error: unknown): string {
@@ -109,6 +117,7 @@
     channel = channels[0]?.type ?? "telegram";
     enabled = true;
     values = {};
+    locale = AUTO_LOCALE;
     dialogOpen = true;
   }
 
@@ -118,6 +127,7 @@
     channel = target.channel;
     enabled = target.enabled;
     values = { ...target.settings };
+    locale = target.settings.locale || AUTO_LOCALE;
     dialogOpen = true;
   }
 
@@ -135,6 +145,7 @@
       if (field.kind === "secret" && !value) continue;
       settings[field.key] = field.kind === "switch" ? String(value === "true") : value;
     }
+    settings.locale = locale === AUTO_LOCALE ? "" : locale;
     try {
       if (editing) {
         await api.patch(`/admin/notifier/targets/${editing.id}`, { name: name.trim(), enabled, settings });
@@ -321,6 +332,19 @@
         </div>
         {/if}
       {/each}
+      <div class="flex flex-col gap-1.5">
+        <Label for="notify-target-locale">{t.targetLocale}</Label>
+        <Select.Root type="single" bind:value={locale}>
+          <Select.Trigger id="notify-target-locale" class="w-full">{localeName(locale)}</Select.Trigger>
+          <Select.Content>
+            <Select.Item value={AUTO_LOCALE} label={localeName(AUTO_LOCALE)}>{localeName(AUTO_LOCALE)}</Select.Item>
+            {#each [...new Set([...LOCALES, ...(locale === AUTO_LOCALE ? [] : [locale])])] as code (code)}
+              <Select.Item value={code} label={localeName(code)}>{localeName(code)}</Select.Item>
+            {/each}
+          </Select.Content>
+        </Select.Root>
+        <p class="text-muted-foreground text-xs">{t.targetLocaleHelp}</p>
+      </div>
       <div class="flex items-center justify-between gap-3">
         <Label for="notify-target-enabled">{t.targetEnabled}</Label>
         <Switch id="notify-target-enabled" bind:checked={enabled} />

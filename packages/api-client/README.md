@@ -4,7 +4,7 @@ Typed API client for PodoKit backends. Every frontend talks to the backend
 through this single entry point — never with a raw `fetch`.
 
 - `client.auth` — the [better-auth](https://better-auth.com) client (email/password,
-  sessions, the `signupApproved` user field, and the admin plugin: `listUsers`,
+  sessions, the `signupApproved` and `locale` user fields, and the admin plugin: `listUsers`,
   `updateUser`, `banUser`, `setRole`, `listUserSessions`, …).
 - `client.get/post/put/patch/del` — the app's REST endpoints, parsing the
   standard error envelope and throwing `ApiError` on failure. Bodies are JSON,

@@ -26,7 +26,8 @@
     "signIn": "Admin sign in"
   },
   "language": {
-    "label": "Language"
+    "label": "Language",
+    "saveFailed": "Couldn't save your language. Try again."
   },
   "toolbar": {
     "filter": "Filter",
@@ -457,6 +458,9 @@
       "targetName": "Name",
       "targetChannel": "Channel",
       "targetEnabled": "Enabled",
+      "targetLocale": "Language",
+      "targetLocaleAuto": "Automatic",
+      "targetLocaleHelp": "Automatic uses the preferred language of the person a private Telegram chat is linked to, or of the one account an email goes to, otherwise the site language.",
       "targetOn": "On",
       "targetOff": "Off",
       "targetsEmpty": "No targets yet.",
@@ -727,6 +731,11 @@
     "profileImageTooLarge": "The image must be 2 MB or smaller",
     "profileImageDimensionsInvalid": "The image must not exceed 2048 × 2048 px",
     "profileImageFailed": "Failed to update profile image",
+    "language": "Language",
+    "languageHint": "Pages and the notifications sent to you use this language after you sign in.",
+    "languageSiteDefault": "Site default",
+    "languageSaved": "Language saved",
+    "languageSaveFailed": "Couldn't save your language",
     "name": "Name",
     "username": "Username",
     "phone": "Phone number",

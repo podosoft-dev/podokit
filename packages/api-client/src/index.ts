@@ -199,6 +199,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
         inferAdditionalFields({
           user: {
             signupApproved: { type: "boolean", required: false, defaultValue: true, input: false },
+            locale: { type: "string", required: false, input: false },
           },
         }),
       ],

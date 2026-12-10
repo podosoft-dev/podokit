@@ -42,6 +42,7 @@
   import { moduleAccountSections } from "#lib/admin/registry.svelte.js";
   import ImpersonationBanner from "./impersonation-banner.svelte";
   import UserAvatar from "./user-avatar.svelte";
+  import AccountLanguage from "./account-language.svelte";
   import {
     ApiError,
     PROFILE_IMAGE_DIMENSIONS_INVALID,
@@ -735,6 +736,9 @@
                 {/if}
               </div>
             {/if}
+            <div class="mt-6 max-w-md border-t pt-6">
+              <AccountLanguage value={data.user.locale} />
+            </div>
           </Card.Content>
         </Card.Root>
       {:else if section === "security"}
