@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { ready } from "../helpers/hydration";
-import { ADMIN } from "../helpers/accounts";
+import { ADMIN, userState } from "../helpers/accounts";
 import { paths } from "../helpers/paths";
 
 const PNG = Buffer.from(
@@ -61,6 +61,36 @@ test("account displays profile image limits and updates every avatar", { tag: "@
   await expect(page.getByText(/Profile image removed|프로필 이미지를 제거했습니다/)).toBeVisible();
   await expect(page.getByTestId("profile-image-preview").locator("img")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Upload image|이미지 업로드/ })).toBeVisible();
+});
+
+// The profile image picker is a visually hidden file input opened by a button.
+// shadcn's file Input adds `w-full`, which outweighs `sr-only`: the absolutely
+// positioned input then spans the viewport and the page scrolls sideways. Signed
+// in as a member: the page header is the application's own, and an
+// administrator's carries one more button.
+test.describe("signed in as a member", () => {
+  test.use({ storageState: userState });
+
+  for (const width of [1440, 320]) {
+    test(`account page does not scroll sideways at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await ready(page, "/account");
+      await expect(page.locator("#profile-image")).toBeAttached();
+      const viewport = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+      const input = await page.locator("#profile-image").evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, width: rect.width };
+      });
+      expect(input.width).toBeLessThanOrEqual(1);
+      expect(input.left).toBeGreaterThanOrEqual(-1);
+      expect(input.right).toBeLessThanOrEqual(viewport.innerWidth);
+    });
+  }
 });
 
 test("account rejects invalid profile images before upload", async ({ page }) => {

@@ -130,12 +130,14 @@
     <div class="space-y-2 sm:col-span-2">
       <Label for="blog-cover">{labels.coverImage}</Label>
       <Input id="blog-cover" type="text" bind:value={value.coverImage} maxlength={1000} />
-      <Input
+      <!-- Plain hidden file inputs: shadcn's file Input adds `w-full`, which
+           outweighs `sr-only` and makes the page scroll sideways. -->
+      <input
         id="blog-cover-file"
         type="file"
         accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
         class="sr-only"
-        bind:ref={coverInputRef}
+        bind:this={coverInputRef}
         onchange={uploadCover}
       />
       <div class="flex flex-wrap items-center gap-2">
@@ -189,12 +191,12 @@
       </Tabs.List>
       <Tabs.Content value="write" class="mt-3">
         <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Input
+          <input
             id="blog-image"
             type="file"
             accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
             class="sr-only"
-            bind:ref={imageInputRef}
+            bind:this={imageInputRef}
             onchange={uploadImage}
           />
           <Button
