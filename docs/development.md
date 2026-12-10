@@ -401,6 +401,36 @@ The fullstack template includes `#lib/components/popup-icon.svelte`. Use it with
 
 Keep keyboard navigation and focus management in the shadcn-svelte primitives. See [Lucide for Svelte](https://lucide.dev/guide/svelte).
 
+## Label icons
+
+Every screen the templates generate puts a Lucide icon before a page title, a card
+or section title, a tab, a navigation button, a categorical status badge, and an
+alert, so a person can find a place by its shape as well as its words. Use
+`#lib/components/label-icon.svelte` for the same in your own screens:
+
+| `size` | Where | Drawn as |
+|---|---|---|
+| `page` | before a page's `h1` | 24 pixels, muted |
+| `section` | before a card or section title | 16 pixels, muted |
+| `inline` (default) | inside a tab, button, badge, or alert | sized and coloured by that control |
+
+```svelte
+<script lang="ts">
+  import UsersIcon from "@lucide/svelte/icons/users";
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  let { title }: { title: string } = $props();
+</script>
+
+<h1 class="flex items-center gap-2 text-2xl font-semibold">
+  <LabelIcon icon={UsersIcon} size="page" />{title}
+</h1>
+```
+
+The icon is decorative (`aria-hidden`), so the words stay the accessible name. Use
+one icon per concept across screens: the admin sidebar's icons (`#lib/admin/nav.ts`)
+are also the icons of those pages' titles. A module's admin Settings tab can show an
+icon too: give its `moduleSettingsSections` entry an `icon`.
+
 ## Data tables
 
 Admin list views (users, sessions, audit log, organizations, and the API

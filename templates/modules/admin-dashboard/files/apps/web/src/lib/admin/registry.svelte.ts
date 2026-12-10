@@ -1,3 +1,5 @@
+import type { LucideIcon } from "@lucide/svelte";
+import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
 import type { Component } from "svelte";
 import AppFlagsSettings from "#lib/components/settings/app-flags-settings.svelte";
 import type { Messages } from "#lib/i18n/messages.js";
@@ -21,19 +23,21 @@ export type AdminNavEntry = {
 };
 
 /** A settings tab contributed by a module: a tab value, a label resolved from the
- *  current locale, and the panel component. */
+ *  current locale, an optional icon shown before the label, and the panel component. */
 export type AdminSettingsSection = {
   value: string;
   label: (t: Messages) => string;
+  icon?: LucideIcon;
   component: Component;
 };
 
 /** A section a module adds to the signed-in person's account page (not the admin
- *  Settings page): a nav key, a label resolved from the current locale, and the
- *  panel component. */
+ *  Settings page): a nav key, a label resolved from the current locale, an optional
+ *  icon shown before the label, and the panel component. */
 export type AccountSection = {
   value: string;
   label: (t: Messages) => string;
+  icon?: LucideIcon;
   component: Component;
 };
 
@@ -56,7 +60,7 @@ export const moduleSettingsSections: AdminSettingsSection[] = [
   // podokit:end:admin-settings
   // The application's flags, after every module tab, when app-flags.ts lists any.
   ...(APP_FLAG_SETTINGS.length > 0
-    ? [{ value: "application", label: (t: Messages) => t.settings.appFlags.tab, component: AppFlagsSettings }]
+    ? [{ value: "application", label: (t: Messages) => t.settings.appFlags.tab, icon: ToggleRightIcon, component: AppFlagsSettings }]
     : []),
 ];
 

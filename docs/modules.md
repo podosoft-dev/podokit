@@ -2388,11 +2388,12 @@ and `:admin-settings` markers. The sidebar and the settings page render from the
 arrays, so the admin menu grows and shrinks with the installed module set — no
 edits to `admin-sidebar.svelte` or the settings page. A nav entry is
 `{ href, key, icon, adminOnly? }` (with `key` an i18n `nav` key the module also
-adds); a settings tab is `{ value, label, component }`.
+adds); a settings tab is `{ value, label, icon?, component }`, where `icon` is a
+Lucide icon shown before the tab's label.
 
 A module can also add a section to the signed-in person's own account page
 (`/account`) at the `// podokit:begin/end:account-sections` markers of the same
-file, as `{ value, label, component }`. The account page lists module sections
+file, as `{ value, label, icon?, component }`. The account page lists module sections
 after its own and before the danger zone; `notifier` adds *Notifications* there.
 
 ## Removing a module

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import { onMount } from "svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
@@ -118,7 +120,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <h1 class="text-2xl font-semibold">{i18n.t.audit.title}</h1>
+  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={ScrollTextIcon} size="page" />{i18n.t.audit.title}</h1>
 
   <TableToolbar
     {filters}

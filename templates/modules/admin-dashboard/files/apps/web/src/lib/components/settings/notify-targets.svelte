@@ -18,6 +18,11 @@
 </script>
 
 <script lang="ts">
+  import MousePointerClickIcon from "@lucide/svelte/icons/mouse-pointer-click";
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
   import { untrack } from "svelte";
   import { ApiError } from "@podosoft/podokit-api-client";
   import { BellRing, Pencil, Plus, Send, Trash2 } from "@lucide/svelte";
@@ -180,7 +185,7 @@
 <div class="flex flex-col gap-3" data-testid="notify-targets">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h3 class="text-base font-semibold">{t.targetsTitle}</h3>
+      <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={BellRingIcon} size="section" />{t.targetsTitle}</h3>
       <p class="text-muted-foreground text-sm">{t.targetsDescription}</p>
     </div>
     <Button size="sm" disabled={busy || !loaded} onclick={openAdd}><Plus class="size-4" /> {t.targetAdd}</Button>
@@ -202,12 +207,12 @@
         <span class="flex flex-wrap items-center gap-1.5">
           {channelName(target.channel)}
           {#if target.settings.interactive === "true"}
-            <Badge variant="outline" data-testid="notify-target-interactive">{t.interactiveBadge}</Badge>
+            <Badge variant="outline" data-testid="notify-target-interactive"><LabelIcon icon={MousePointerClickIcon} />{t.interactiveBadge}</Badge>
           {/if}
         </span>
       </Table.Cell>
       <Table.Cell class={ctx.cellClass("enabled")}>
-        <Badge variant={target.enabled ? "secondary" : "outline"}>{target.enabled ? t.targetOn : t.targetOff}</Badge>
+        <Badge variant={target.enabled ? "secondary" : "outline"}><LabelIcon icon={target.enabled ? CircleCheckIcon : CircleMinusIcon} />{target.enabled ? t.targetOn : t.targetOff}</Badge>
       </Table.Cell>
       <Table.Cell class="text-right">
         <DropdownMenu.Root>

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
+  import VenetianMaskIcon from "@lucide/svelte/icons/venetian-mask";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { LogOut, ShieldOff } from "@lucide/svelte";
   import { untrack } from "svelte";
@@ -103,7 +106,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <h1 class="text-2xl font-semibold">{i18n.t.adminSessions.title}</h1>
+  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={MonitorSmartphoneIcon} size="page" />{i18n.t.adminSessions.title}</h1>
 
   <TableToolbar
     {searchFields}
@@ -134,7 +137,7 @@
       <Table.Cell>
         <div class="flex items-center gap-2">
           <div class="font-medium">{r.userName}</div>
-          {#if r.impersonatedBy}<Badge variant="outline">{i18n.t.adminSessions.impersonated}</Badge>{/if}
+          {#if r.impersonatedBy}<Badge variant="outline"><LabelIcon icon={VenetianMaskIcon} />{i18n.t.adminSessions.impersonated}</Badge>{/if}
         </div>
         <div class="text-muted-foreground text-xs">{r.userEmail}</div>
       </Table.Cell>

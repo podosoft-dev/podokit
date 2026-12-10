@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ActivityIcon from "@lucide/svelte/icons/activity";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { api } from "#lib/api.js";
@@ -30,7 +32,7 @@
 
   <Card.Root>
     <Card.Header>
-      <Card.Title>API health</Card.Title>
+      <Card.Title class="flex items-center gap-2"><LabelIcon icon={ActivityIcon} size="section" />API health</Card.Title>
       <Card.Description>Verify that the application service is available.</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">

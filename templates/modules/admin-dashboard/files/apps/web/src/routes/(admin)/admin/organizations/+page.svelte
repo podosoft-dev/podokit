@@ -1,4 +1,6 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import Building2Icon from "@lucide/svelte/icons/building-2";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Building2, Minus } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -164,7 +166,7 @@
 <div class="flex flex-col gap-6">
   <div class="flex items-center justify-between gap-2">
     <div>
-      <h1 class="text-2xl font-semibold">{i18n.t.organizations.title}</h1>
+      <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={Building2Icon} size="page" />{i18n.t.organizations.title}</h1>
       <p class="text-muted-foreground text-sm">{i18n.t.organizations.subtitle}</p>
     </div>
     <Button onclick={() => (createOpen = true)}>{i18n.t.organizations.create}</Button>

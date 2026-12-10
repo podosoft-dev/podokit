@@ -11,6 +11,9 @@
 </script>
 
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import MessageCircleIcon from "@lucide/svelte/icons/message-circle";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import { untrack } from "svelte";
   import { Unlink } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
@@ -99,7 +102,7 @@
 
 <Card.Root data-testid="notify-telegram-link">
   <Card.Header>
-    <Card.Title>{t.telegramTitle}</Card.Title>
+    <Card.Title class="flex items-center gap-2"><LabelIcon icon={MessageCircleIcon} size="section" />{t.telegramTitle}</Card.Title>
     <Card.Description>{t.telegramDescription}</Card.Description>
   </Card.Header>
   <Card.Content class="flex flex-col gap-4">
@@ -107,7 +110,7 @@
       <p class="text-muted-foreground text-sm">{t.loading}</p>
     {:else if status.linked}
       <div class="flex flex-wrap items-center gap-2" data-testid="notify-telegram-linked">
-        <Badge variant="secondary">{t.linked}</Badge>
+        <Badge variant="secondary"><LabelIcon icon={CircleCheckIcon} />{t.linked}</Badge>
         <span class="text-sm">{fmt(t.linkedAs, { name: status.telegramName ?? "" })}</span>
         {#if status.linkedAt}
           <span class="text-muted-foreground text-xs">{fmt(t.linkedSince, { time: formatDateTime(status.linkedAt) })}</span>
