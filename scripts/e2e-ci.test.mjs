@@ -112,7 +112,7 @@ test("tags every spec test that changes server-wide settings @exclusive", () => 
   }
 
   assert.deepEqual(untagged, []);
-  assert.equal(tagged, 47);
+  assert.equal(tagged, 49);
 });
 
 test("publishes and installs external modules in the faithful generated app", () => {
@@ -263,7 +263,7 @@ test("keeps the ready-PR smoke suite within its reviewed risk budget", () => {
     .join("\n");
   const smokeCount = source.match(/@smoke/g)?.length ?? 0;
 
-  assert.equal(smokeCount, 37);
+  assert.equal(smokeCount, 38);
   for (const requiredScenario of [
     "GET /health is public and ok @smoke",
     "GET /healthz answers from the web server without caching or indexing @smoke",
@@ -279,6 +279,7 @@ test("keeps the ready-PR smoke suite within its reviewed risk budget", () => {
     "public posts and comments use paginated envelopes @smoke",
     "blog list renders pagination-ready content @smoke",
     "targets and rules tabs add a target and a rule, and the log lists deliveries @smoke",
+    "the account language applies on the first page after signing in again @smoke",
   ]) {
     assert.match(source, new RegExp(requiredScenario.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }

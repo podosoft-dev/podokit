@@ -26,6 +26,7 @@ import {
   type TargetInput,
 } from "./notify-service";
 import { TELEGRAM_POLL_EVERY_MS, TELEGRAM_POLL_JOB, TelegramUpdates } from "./notify-telegram";
+import { isLocaleTag } from "./notify-locale";
 
 export const NOTIFIER_SETTINGS = Symbol("notifier-settings") as ServiceKey<NotifierSettings>;
 export const NOTIFY_SERVICE = Symbol("notify-service") as ServiceKey<NotifyService>;
@@ -50,6 +51,8 @@ const updateSchema = t.Object({
 
 const idParams = t.Object({ id: t.String({ pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" }) });
 const tokenParams = t.Object({ token: t.String({ pattern: "^[A-Za-z0-9_-]{20,64}$" }) });
+// The language the page is shown in; the app's text in that language when it sent some.
+const actionQuery = t.Object({ locale: t.Optional(t.String({ maxLength: 35 })) });
 const settingsSchema = t.Record(t.String({ maxLength: 64 }), t.Nullable(t.String({ maxLength: 4096 })));
 const severitySchema = t.Union(SEVERITIES.map((severity) => t.Literal(severity)));
 const targetCreateSchema = t.Object({
@@ -227,18 +230,20 @@ export function notifierRoutes(
         description: "Kept for 30 days. Pass the last entry's createdAt as `before` for the next page.",
       },
     })
-    .get("/notify/actions/:token", async ({ request, params }) => {
-      await requireUser(identity, request);
-      return service.describeAction(params.token);
+    .get("/notify/actions/:token", async ({ request, params, query }) => {
+      const userId = await requireUser(identity, request);
+      return service.describeAction(params.token, await viewerLocale(service, userId, query.locale));
     }, {
       params: tokenParams,
+      query: actionQuery,
       detail: { tags: ["notifier"], summary: "Describe a notification action link", description: "Requires a session." },
     })
-    .post("/notify/actions/:token", async ({ request, params }) => {
+    .post("/notify/actions/:token", async ({ request, params, query }) => {
       const userId = await requireUser(identity, request);
-      return service.performAction(params.token, userId);
+      return service.performAction(params.token, userId, await viewerLocale(service, userId, query.locale));
     }, {
       params: tokenParams,
+      query: actionQuery,
       detail: {
         tags: ["notifier"],
         summary: "Take a notification action",
@@ -246,6 +251,12 @@ export function notifierRoutes(
       },
     });
   return telegram ? routes.use(telegramLinkRoutes(identity, telegram)) : routes;
+}
+
+/** The page's language when the web app names it, else the viewer's preferred language, else the site's. */
+async function viewerLocale(service: NotifyService, userId: string, given: string | undefined): Promise<string | null> {
+  if (isLocaleTag(given)) return given;
+  return (await service.locales.user(userId)) ?? service.locales.site();
 }
 
 function telegramLinkRoutes(identity: RequestIdentity, telegram: TelegramUpdates): ElysiaPlugin {

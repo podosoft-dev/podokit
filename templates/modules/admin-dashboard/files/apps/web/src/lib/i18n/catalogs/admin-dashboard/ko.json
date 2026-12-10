@@ -26,7 +26,8 @@
     "signIn": "관리자 로그인"
   },
   "language": {
-    "label": "언어"
+    "label": "언어",
+    "saveFailed": "언어를 저장하지 못했습니다. 다시 시도하세요."
   },
   "toolbar": {
     "filter": "필터",
@@ -457,6 +458,9 @@
       "targetName": "이름",
       "targetChannel": "채널",
       "targetEnabled": "사용",
+      "targetLocale": "언어",
+      "targetLocaleAuto": "자동",
+      "targetLocaleHelp": "자동은 연결된 텔레그램 개인 대화의 사용자, 또는 이메일을 받는 단일 계정의 기본 언어를 쓰고, 그 밖에는 사이트 언어를 씁니다.",
       "targetOn": "켜짐",
       "targetOff": "꺼짐",
       "targetsEmpty": "아직 대상이 없습니다.",
@@ -727,6 +731,11 @@
     "profileImageTooLarge": "이미지는 2MB 이하여야 합니다",
     "profileImageDimensionsInvalid": "이미지는 2048 × 2048px를 초과할 수 없습니다",
     "profileImageFailed": "프로필 이미지 변경에 실패했습니다",
+    "language": "언어",
+    "languageHint": "로그인한 뒤 페이지와 나에게 오는 알림이 이 언어로 표시됩니다.",
+    "languageSiteDefault": "사이트 기본값",
+    "languageSaved": "언어를 저장했습니다",
+    "languageSaveFailed": "언어를 저장하지 못했습니다",
     "name": "이름",
     "username": "사용자명",
     "phone": "전화번호",

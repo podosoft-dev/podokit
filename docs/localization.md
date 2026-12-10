@@ -68,10 +68,35 @@ Later entries override earlier entries, so a missing selected-locale key falls
 back to the site default and then English. The site default is stored in runtime
 site settings and can be changed from **Admin → Settings → General → Language**.
 
-The language switch stores the selected locale in a cookie. Server rendering
-uses that cookie before the site default and rewrites the existing `<html lang>`
-value, so applications may own `app.html` and choose any static default without
-breaking a different selected language on reload.
+The language a page renders in is, in order:
+
+1. a signed-in person's preferred language (the `locale` column on the user),
+2. the `locale` cookie,
+3. the site default,
+4. the app default (`en`).
+
+A preference or cookie naming a locale the app has no enabled catalog for is
+skipped. Server rendering rewrites the existing `<html lang>` value, so
+applications may own `app.html` and choose any static default without breaking
+a different selected language on reload; a client navigation that changes the
+language (the switch, the first page after signing in) updates it in the browser.
+
+People choose their language under **Account → Profile → Language** (*Site
+default* or one of the enabled locales); the language switch in the header also
+saves it while signed in, and writes the cookie either way. Signed in, the server
+moves the cookie to the preference, so the first page after any sign-in (email,
+social, passkey, magic link) is already in that language, and so are pages
+rendered later without a session. *Site default* stores `null` and removes the
+cookie. The API is `GET /account/locale` and `PUT /account/locale` with
+`{ "locale": "ko" }` or `{ "locale": null }`; it checks that the value is a
+language tag, and the web app offers only its own locales. The same preference
+picks the language of notifications sent to the person (see the `notifier` module).
+
+An application that owns its account page keeps the choice by rendering
+`<AccountLanguage value={data.user.locale} />` from
+`#lib/components/account-language.svelte`; one that owns its own language switch
+calls `PUT /account/locale` while signed in before writing the cookie with
+`writeLocaleCookie()` from `#lib/i18n/locale-cookie.js`.
 
 This message fallback is independent from localized application records. Content
 such as articles, FAQs, or collection entries needs locale-aware persistence,
