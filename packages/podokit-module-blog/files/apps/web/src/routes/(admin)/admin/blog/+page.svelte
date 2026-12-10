@@ -1,4 +1,8 @@
 <script lang="ts">
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import UserIcon from "@lucide/svelte/icons/user";
   import { invalidateAll } from "$app/navigation";
   import { toast } from "svelte-sonner";
   import {
@@ -24,10 +28,10 @@
   let saving = $state(false);
 
   const columns = $derived<DataTableColumn<BlogPost>[]>([
-    { key: "title", label: i18n.t.blog.postTitle, sortable: true },
-    { key: "author", label: i18n.t.blog.author, sortable: true },
-    { key: "status", label: i18n.t.blog.status, sortable: true },
-    { key: "publishedAt", label: i18n.t.blog.published, sortable: true, value: (post) => post.publishedAt ?? "" },
+    { key: "title", label: i18n.t.blog.postTitle, icon: TypeIcon, sortable: true },
+    { key: "author", label: i18n.t.blog.author, icon: UserIcon, sortable: true },
+    { key: "status", label: i18n.t.blog.status, icon: CircleDotIcon, sortable: true },
+    { key: "publishedAt", label: i18n.t.blog.published, icon: CalendarIcon, sortable: true, value: (post) => post.publishedAt ?? "" },
     { key: "actions", label: "" },
   ]);
   const labels = $derived<BlogEditorLabels>({

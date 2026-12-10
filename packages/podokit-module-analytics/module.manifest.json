@@ -61,7 +61,7 @@
     {
       "file": "apps/web/src/lib/admin/registry.svelte.ts",
       "marker": "// podokit:end:admin-settings",
-      "text": "  { value: \"analytics\", label: (t) => t.analytics.settings.tab, component: AnalyticsSettings },"
+      "text": "  { value: \"analytics\", label: (t) => t.analytics.settings.tab, icon: ChartNoAxesCombinedIcon, component: AnalyticsSettings },"
     },
     {
       "file": "apps/web/src/lib/components/site-runtime.svelte",

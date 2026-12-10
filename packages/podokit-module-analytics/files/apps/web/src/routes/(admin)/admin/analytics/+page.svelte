@@ -1,4 +1,13 @@
 <script lang="ts">
+  import ActivityIcon from "@lucide/svelte/icons/activity";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import EyeIcon from "@lucide/svelte/icons/eye";
+  import FileTextIcon from "@lucide/svelte/icons/file-text";
+  import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
+  import RadioIcon from "@lucide/svelte/icons/radio";
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import UsersIcon from "@lucide/svelte/icons/users";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -48,25 +57,29 @@
   let error = $state(false);
 
   const trendColumns = $derived<DataTableColumn<AnalyticsTrendRow>[]>([
-    { key: "date", label: i18n.t.analytics.dashboard.date, sortable: true },
+    { key: "date", label: i18n.t.analytics.dashboard.date, icon: CalendarIcon, sortable: true },
     {
       key: "activeUsers",
       label: i18n.t.analytics.dashboard.activeUsers,
+      icon: UsersIcon,
       sortable: true,
     },
     {
       key: "sessions",
       label: i18n.t.analytics.dashboard.sessions,
+      icon: ActivityIcon,
       sortable: true,
     },
     {
       key: "views",
       label: i18n.t.analytics.dashboard.views,
+      icon: EyeIcon,
       sortable: true,
     },
     {
       key: "keyEvents",
       label: i18n.t.analytics.dashboard.keyEvents,
+      icon: ZapIcon,
       sortable: true,
     },
   ]);
@@ -74,22 +87,26 @@
     {
       key: "path",
       label: i18n.t.analytics.dashboard.page,
+      icon: FileTextIcon,
       sortable: true,
     },
     {
       key: "title",
       label: i18n.t.analytics.dashboard.pageTitle,
+      icon: TypeIcon,
       sortable: true,
       hideBelow: "md",
     },
     {
       key: "views",
       label: i18n.t.analytics.dashboard.views,
+      icon: EyeIcon,
       sortable: true,
     },
     {
       key: "activeUsers",
       label: i18n.t.analytics.dashboard.activeUsers,
+      icon: UsersIcon,
       sortable: true,
     },
   ]);
@@ -97,21 +114,25 @@
     {
       key: "channel",
       label: i18n.t.analytics.dashboard.channel,
+      icon: RadioIcon,
       sortable: true,
     },
     {
       key: "sessions",
       label: i18n.t.analytics.dashboard.sessions,
+      icon: ActivityIcon,
       sortable: true,
     },
     {
       key: "activeUsers",
       label: i18n.t.analytics.dashboard.activeUsers,
+      icon: UsersIcon,
       sortable: true,
     },
     {
       key: "keyEvents",
       label: i18n.t.analytics.dashboard.keyEvents,
+      icon: ZapIcon,
       sortable: true,
     },
   ]);
@@ -119,16 +140,19 @@
     {
       key: "device",
       label: i18n.t.analytics.dashboard.device,
+      icon: MonitorSmartphoneIcon,
       sortable: true,
     },
     {
       key: "activeUsers",
       label: i18n.t.analytics.dashboard.activeUsers,
+      icon: UsersIcon,
       sortable: true,
     },
     {
       key: "sessions",
       label: i18n.t.analytics.dashboard.sessions,
+      icon: ActivityIcon,
       sortable: true,
     },
   ]);
@@ -305,8 +329,8 @@
         <h2 class="text-lg font-semibold">{i18n.t.analytics.dashboard.realtimePages}</h2>
         <DataTable
           columns={[
-            { key: "path", label: i18n.t.analytics.dashboard.page, sortable: true },
-            { key: "activeUsers", label: i18n.t.analytics.dashboard.activeUsers, sortable: true },
+            { key: "path", label: i18n.t.analytics.dashboard.page, icon: FileTextIcon, sortable: true },
+            { key: "activeUsers", label: i18n.t.analytics.dashboard.activeUsers, icon: UsersIcon, sortable: true },
           ]}
           rows={realtime?.topPages ?? []}
           getKey={(row) => row.path}

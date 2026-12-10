@@ -455,6 +455,8 @@ Define columns and render each row's cells with a `row` snippet:
 
 ```svelte
 <script lang="ts">
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
   import * as Table from "#lib/components/ui/table/index.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import { cn } from "#lib/utils.js";
@@ -464,9 +466,9 @@ Define columns and render each row's cells with a `row` snippet:
   let sort = $state<SortState | null>({ key: "createdAt", dir: "desc" });
 
   const columns: DataTableColumn<Item>[] = [
-    { key: "name", label: "Name", sortable: true },
-    { key: "createdAt", label: "Created", sortable: true, hideBelow: "md" },
-    { key: "actions", label: "", class: "w-10" }, // non-sortable
+    { key: "name", label: "Name", icon: TypeIcon, sortable: true },
+    { key: "createdAt", label: "Created", icon: CalendarIcon, sortable: true, hideBelow: "md" },
+    { key: "actions", label: "", class: "w-10" }, // non-sortable, no icon
   ];
 </script>
 
@@ -496,7 +498,41 @@ responsive column behavior is needed. Give each table an `ariaLabel` when a
 page or dialog can contain more than one table; tests should scope pagination
 and row assertions to that table.
 
-A column's `head` snippet replaces its label and sort button in the header, for
+Give every data column an `icon`, a Lucide component drawn before the label the
+way Notion marks a property's type: 14 pixels and muted, the size of the sort
+arrows, so a header never grows taller or wraps. The icon is hidden from
+assistive technology (`aria-hidden`), so the label stays the header's accessible
+name. Leave it out of an actions column. Use the icon the other tables give the
+same concept:
+
+| Concept | Icon | Columns in the generated screens |
+|---|---|---|
+| name, title | `Type` | users, organizations, teams, members, passkeys, API keys, notification targets and deliveries, blog posts, analytics page titles |
+| email address | `AtSign` | users, team members |
+| role | `ShieldUser` | users |
+| status | `CircleDot` | users, account sessions, notification deliveries, blog posts |
+| any date or time | `Calendar` | joined, created, since, expires, when, updated, published, analytics date |
+| IP address | `Globe` | sessions, account sessions, audit log |
+| device | `MonitorSmartphone` | sessions, account sessions, analytics devices |
+| user, actor, author | `User` | sessions, audit log, blog posts |
+| action, event | `Zap` | audit log, notification rules and deliveries, analytics key events |
+| audit target | `Target` | audit log |
+| count | `Hash` | notification delivery attempts |
+| error | `CircleAlert` | notification deliveries |
+| organization | `Building2` | parent organization |
+| slug | `Tag` | organizations |
+| API key | `KeyRound` | API keys |
+| notification channel | `Radio` | notification targets, analytics channels |
+| notification target | `BellRing` | notification rules and deliveries |
+| on/off switch | `ToggleRight` | notification targets and rules |
+| severity | `Gauge` | notification rules |
+| throttle | `Timer` | notification rules |
+| analytics metric | `Users` · `Activity` · `Eye` · `FileText` | active users · sessions · views · page path |
+
+Most of these icons already name the same thing elsewhere in the app: the admin
+sidebar, the notifier's tabs, and the account page's cards.
+
+A column's `head` snippet replaces its label, icon, and sort button in the header, for
 example a select-all checkbox for bulk actions. Give the control its own
 accessible name:
 

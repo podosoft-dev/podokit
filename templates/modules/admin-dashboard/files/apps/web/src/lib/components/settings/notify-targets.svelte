@@ -27,6 +27,9 @@
   import { ApiError } from "@podosoft/podokit-api-client";
   import { BellRing, Pencil, Plus, Send, Trash2 } from "@lucide/svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import RadioIcon from "@lucide/svelte/icons/radio";
+  import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
@@ -64,9 +67,9 @@
 
   const fields = $derived(channels.find((entry) => entry.type === channel)?.fields ?? []);
   const columns = $derived<DataTableColumn<NotifyTarget>[]>([
-    { key: "name", label: t.targetName, sortable: true },
-    { key: "channel", label: t.targetChannel, sortable: true, value: (row) => channelName(row.channel) },
-    { key: "enabled", label: t.targetEnabled, sortable: true, hideBelow: "sm" },
+    { key: "name", label: t.targetName, icon: TypeIcon, sortable: true },
+    { key: "channel", label: t.targetChannel, icon: RadioIcon, sortable: true, value: (row) => channelName(row.channel) },
+    { key: "enabled", label: t.targetEnabled, icon: ToggleRightIcon, sortable: true, hideBelow: "sm" },
     { key: "actions", label: t.actions, class: "w-12 text-right" },
   ]);
 

@@ -7,6 +7,11 @@
   import { ApiError } from "@podosoft/podokit-api-client";
   import { ListFilter, Pencil, Plus, Trash2 } from "@lucide/svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import GaugeIcon from "@lucide/svelte/icons/gauge";
+  import TimerIcon from "@lucide/svelte/icons/timer";
+  import ToggleRightIcon from "@lucide/svelte/icons/toggle-right";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
@@ -51,11 +56,11 @@
   let enabled = $state(true);
 
   const columns = $derived<DataTableColumn<NotifyRule>[]>([
-    { key: "event", label: t.ruleEvent, sortable: true },
-    { key: "target", label: t.ruleTarget, sortable: true, value: (rule) => targetName(rule.targetId) },
-    { key: "minSeverity", label: t.ruleMinSeverity, sortable: true, hideBelow: "md", value: (rule) => SEVERITIES.indexOf(rule.minSeverity) },
-    { key: "throttleSeconds", label: t.ruleThrottle, sortable: true, hideBelow: "lg" },
-    { key: "enabled", label: t.ruleEnabled, sortable: true, hideBelow: "sm" },
+    { key: "event", label: t.ruleEvent, icon: ZapIcon, sortable: true },
+    { key: "target", label: t.ruleTarget, icon: BellRingIcon, sortable: true, value: (rule) => targetName(rule.targetId) },
+    { key: "minSeverity", label: t.ruleMinSeverity, icon: GaugeIcon, sortable: true, hideBelow: "md", value: (rule) => SEVERITIES.indexOf(rule.minSeverity) },
+    { key: "throttleSeconds", label: t.ruleThrottle, icon: TimerIcon, sortable: true, hideBelow: "lg" },
+    { key: "enabled", label: t.ruleEnabled, icon: ToggleRightIcon, sortable: true, hideBelow: "sm" },
     { key: "actions", label: t.actions, class: "w-12 text-right" },
   ]);
 
