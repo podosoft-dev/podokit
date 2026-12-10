@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import HouseIcon from "@lucide/svelte/icons/house";
+  import LayoutDashboardIcon from "@lucide/svelte/icons/layout-dashboard";
   import AccountPage from "#lib/components/account-page.svelte";
   import LanguageSwitch from "#lib/components/language-switch.svelte";
   import SiteFooter from "#lib/components/site-footer.svelte";
@@ -19,10 +22,10 @@
 
 <div class="flex min-h-svh flex-col">
   <header class="flex h-14 items-center gap-2 border-b px-4">
-    <Button href="/" variant="ghost">{i18n.t.nav.home}</Button>
+    <Button href="/" variant="ghost"><LabelIcon icon={HouseIcon} />{i18n.t.nav.home}</Button>
     <div class="flex-1"></div>
     {#if data.user.role === "admin"}
-      <Button href="/admin" variant="outline">{i18n.t.common.appName}</Button>
+      <Button href="/admin" variant="outline"><LabelIcon icon={LayoutDashboardIcon} />{i18n.t.common.appName}</Button>
     {/if}
     <LanguageSwitch />
     <ThemeToggle />

@@ -1,4 +1,21 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import UserIcon from "@lucide/svelte/icons/user";
+  import IdCardIcon from "@lucide/svelte/icons/id-card";
+  import ShieldIcon from "@lucide/svelte/icons/shield";
+  import Link2Icon from "@lucide/svelte/icons/link-2";
+  import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import RectangleEllipsisIcon from "@lucide/svelte/icons/rectangle-ellipsis";
+  import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
+  import FingerprintIcon from "@lucide/svelte/icons/fingerprint";
+  import UserRoundCheckIcon from "@lucide/svelte/icons/user-round-check";
+  import MailCheckIcon from "@lucide/svelte/icons/mail-check";
+  import MailWarningIcon from "@lucide/svelte/icons/mail-warning";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { KeyRound, Trash2 } from "@lucide/svelte";
   import { goto, invalidateAll } from "$app/navigation";
@@ -17,6 +34,7 @@
   import { KeysetPages } from "#lib/admin/sessions.js";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
   import { untrack } from "svelte";
+  import type { LucideIcon } from "@lucide/svelte";
   import type { SessionUser } from "../../app.d.ts";
   import { moduleAccountSections } from "#lib/admin/registry.svelte.js";
   import ImpersonationBanner from "./impersonation-banner.svelte";
@@ -53,6 +71,14 @@
   const caps = $derived(data.capabilities);
 
   type SectionKey = "profile" | "security" | "connected" | "sessions" | "apiKeys" | "danger";
+  const navIcons: Record<SectionKey, LucideIcon> = {
+    profile: IdCardIcon,
+    security: ShieldIcon,
+    connected: Link2Icon,
+    sessions: MonitorSmartphoneIcon,
+    apiKeys: KeyRoundIcon,
+    danger: TriangleAlertIcon,
+  };
   // Built-in sections, then the ones modules register (registry.svelte.ts), then the danger zone.
   let section = $state<string>("profile");
   const navItems = $derived<string[]>([
@@ -69,6 +95,11 @@
   function navLabel(key: string): string {
     const extra = moduleAccountSections.find((entry) => entry.value === key);
     return extra ? extra.label(i18n.t) : i18n.t.account.nav[key as SectionKey];
+  }
+
+  function navIcon(key: string): LucideIcon | undefined {
+    const extra = moduleAccountSections.find((entry) => entry.value === key);
+    return extra ? extra.icon : navIcons[key as SectionKey];
   }
 
   // Profile — seed the editable fields from the initial user value.
@@ -573,18 +604,19 @@
   {#if data.showImpersonationBanner}
     <ImpersonationBanner email={data.user.email} class="rounded-md" />
   {/if}
-  <h1 class="text-2xl font-semibold">{i18n.t.account.title}</h1>
+  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={UserIcon} size="page" />{i18n.t.account.title}</h1>
 
   <div class="flex flex-col gap-6 lg:flex-row">
     <nav class="flex shrink-0 flex-wrap gap-1 lg:w-48 lg:flex-col">
       {#each navItems as key (key)}
+        {@const icon = navIcon(key)}
         <Button
           variant="ghost"
           onclick={() => (section = key)}
           aria-current={section === key ? "page" : undefined}
           class="h-auto justify-start px-3 py-2 text-sm font-medium {section === key ? 'bg-muted' : 'text-muted-foreground'}"
         >
-          {navLabel(key)}
+          {#if icon}<LabelIcon {icon} />{/if}{navLabel(key)}
         </Button>
       {/each}
     </nav>
@@ -592,7 +624,7 @@
     <div class="min-w-0 flex-1">
       {#if section === "profile"}
         <Card.Root>
-          <Card.Header><Card.Title>{i18n.t.account.profile}</Card.Title></Card.Header>
+          <Card.Header><Card.Title class="flex items-center gap-2"><LabelIcon icon={IdCardIcon} size="section" />{i18n.t.account.profile}</Card.Title></Card.Header>
           <Card.Content>
             <div class="mb-6 flex max-w-md items-center gap-4 border-b pb-6">
               <div data-testid="profile-image-preview">
@@ -658,7 +690,7 @@
                   <Input id="email" type="email" bind:value={newEmail} required />
                   {#if caps.emailVerification}
                     <Badge variant={data.user.emailVerified ? "outline" : "secondary"} class={data.user.emailVerified ? "text-green-600 dark:text-green-400" : ""}>
-                      {data.user.emailVerified ? i18n.t.account.verified : i18n.t.account.unverified}
+                      <LabelIcon icon={data.user.emailVerified ? MailCheckIcon : MailWarningIcon} />{data.user.emailVerified ? i18n.t.account.verified : i18n.t.account.unverified}
                     </Badge>
                   {/if}
                 </div>
@@ -686,7 +718,7 @@
                 <div class="flex items-center gap-2">
                   <Label for="phone">{i18n.t.account.phone}</Label>
                   {#if data.user.phoneNumberVerified}
-                    <Badge variant="outline" class="text-green-600 dark:text-green-400">{i18n.t.account.verified}</Badge>
+                    <Badge variant="outline" class="text-green-600 dark:text-green-400"><LabelIcon icon={CircleCheckIcon} />{i18n.t.account.verified}</Badge>
                   {/if}
                 </div>
                 <Input id="phone" type="tel" bind:value={phone} autocomplete="tel" />
@@ -705,7 +737,7 @@
       {:else if section === "security"}
         <div class="flex flex-col gap-6">
           <Card.Root>
-            <Card.Header><Card.Title>{i18n.t.account.changePassword}</Card.Title></Card.Header>
+            <Card.Header><Card.Title class="flex items-center gap-2"><LabelIcon icon={RectangleEllipsisIcon} size="section" />{i18n.t.account.changePassword}</Card.Title></Card.Header>
             <Card.Content>
               <form class="flex max-w-md flex-col gap-4" onsubmit={changePassword}>
                 <div class="flex flex-col gap-2">
@@ -729,10 +761,10 @@
             <Card.Root>
               <Card.Header class="flex flex-row items-center justify-between gap-2">
                 <div>
-                  <Card.Title>{i18n.t.account.twoFactorTitle}</Card.Title>
+                  <Card.Title class="flex items-center gap-2"><LabelIcon icon={ShieldCheckIcon} size="section" />{i18n.t.account.twoFactorTitle}</Card.Title>
                   <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.twoFactorDesc}</p>
                 </div>
-                <Badge variant={twoFaOn ? "default" : "secondary"}>{twoFaOn ? i18n.t.account.twoFactorOn : i18n.t.account.twoFactorOff}</Badge>
+                <Badge variant={twoFaOn ? "default" : "secondary"}><LabelIcon icon={twoFaOn ? CircleCheckIcon : CircleMinusIcon} />{twoFaOn ? i18n.t.account.twoFactorOn : i18n.t.account.twoFactorOff}</Badge>
               </Card.Header>
               <Card.Content class="flex max-w-md flex-col gap-4">
                 {#if twoFaOn}
@@ -790,7 +822,7 @@
           {#if caps.passkey}
             <Card.Root>
               <Card.Header>
-                <Card.Title>{i18n.t.passkeys.title}</Card.Title>
+                <Card.Title class="flex items-center gap-2"><LabelIcon icon={FingerprintIcon} size="section" />{i18n.t.passkeys.title}</Card.Title>
                 <Card.Description>{i18n.t.passkeys.subtitle}</Card.Description>
               </Card.Header>
               <Card.Content class="flex flex-col gap-4">
@@ -826,7 +858,7 @@
       {:else if section === "connected"}
         <Card.Root>
           <Card.Header>
-            <Card.Title>{i18n.t.account.connectedTitle}</Card.Title>
+            <Card.Title class="flex items-center gap-2"><LabelIcon icon={Link2Icon} size="section" />{i18n.t.account.connectedTitle}</Card.Title>
             <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.connectedDesc}</p>
           </Card.Header>
           <Card.Content class="flex flex-col gap-3">
@@ -835,7 +867,7 @@
               <div class="flex items-center justify-between gap-4 rounded-md border p-3">
                 <div class="flex items-center gap-2">
                   <span class="font-medium capitalize">{provider}</span>
-                  <Badge variant={isLinked ? "outline" : "secondary"}>{isLinked ? i18n.t.account.connected : i18n.t.account.notConnected}</Badge>
+                  <Badge variant={isLinked ? "outline" : "secondary"}><LabelIcon icon={isLinked ? CircleCheckIcon : CircleMinusIcon} />{isLinked ? i18n.t.account.connected : i18n.t.account.notConnected}</Badge>
                 </div>
                 {#if isLinked}
                   <Button variant="outline" size="sm" onclick={() => disconnect(provider)}>{i18n.t.account.disconnect}</Button>
@@ -849,7 +881,7 @@
       {:else if section === "sessions"}
         {#if caps.multiSession && deviceSessions.filter((d) => d.user.id !== data.user.id).length}
           <Card.Root>
-            <Card.Header><Card.Title>{i18n.t.sessions.accountsTitle}</Card.Title></Card.Header>
+            <Card.Header><Card.Title class="flex items-center gap-2"><LabelIcon icon={UserRoundCheckIcon} size="section" />{i18n.t.sessions.accountsTitle}</Card.Title></Card.Header>
             <Card.Content class="flex flex-col gap-2">
               {#each deviceSessions.filter((d) => d.user.id !== data.user.id) as d (d.session.token)}
                 <div class="flex items-center justify-between gap-4 rounded-md border p-3">
@@ -865,7 +897,7 @@
         {/if}
         <Card.Root>
           <Card.Header class="flex flex-row items-center justify-between gap-2">
-            <Card.Title>{i18n.t.sessions.title}</Card.Title>
+            <Card.Title class="flex items-center gap-2"><LabelIcon icon={MonitorSmartphoneIcon} size="section" />{i18n.t.sessions.title}</Card.Title>
             <Button variant="outline" size="sm" disabled={busy || sessionsStale || sessionsTotal <= 1} onclick={signOutOthers}>{i18n.t.sessions.signOutOthers}</Button>
           </Card.Header>
           <Card.Content>
@@ -899,7 +931,7 @@
                 <Table.Cell class="max-w-xs truncate" title={s.userAgent ?? ""}>{deviceLabel(s.userAgent) ?? s.userAgent ?? i18n.t.sessions.unknown}</Table.Cell>
                 <Table.Cell class="text-muted-foreground">{s.ipAddress ?? "—"}</Table.Cell>
                 <Table.Cell class="text-muted-foreground">{formatDateTime(s.createdAt)}</Table.Cell>
-                <Table.Cell>{#if s.current}<Badge>{i18n.t.sessions.current}</Badge>{/if}</Table.Cell>
+                <Table.Cell>{#if s.current}<Badge><LabelIcon icon={CircleDotIcon} />{i18n.t.sessions.current}</Badge>{/if}</Table.Cell>
                 <Table.Cell>
                   <Button variant="ghost" size="sm" disabled={busy || s.current} onclick={() => revoke(s.id)}>{i18n.t.sessions.revoke}</Button>
                 </Table.Cell>
@@ -911,7 +943,7 @@
       {:else if section === "apiKeys"}
         <Card.Root>
           <Card.Header>
-            <Card.Title>{i18n.t.apiKeys.title}</Card.Title>
+            <Card.Title class="flex items-center gap-2"><LabelIcon icon={KeyRoundIcon} size="section" />{i18n.t.apiKeys.title}</Card.Title>
             <Card.Description>{i18n.t.apiKeys.subtitle}</Card.Description>
           </Card.Header>
           <Card.Content class="flex flex-col gap-4">
@@ -959,7 +991,7 @@
       {:else if section === "danger"}
         <Card.Root class="border-destructive/50">
           <Card.Header>
-            <Card.Title class="text-destructive">{i18n.t.account.dangerTitle}</Card.Title>
+            <Card.Title class="text-destructive flex items-center gap-2"><LabelIcon icon={TriangleAlertIcon} size="section" class="text-destructive" />{i18n.t.account.dangerTitle}</Card.Title>
             <p class="text-muted-foreground mt-1 text-sm">{i18n.t.account.dangerDesc}</p>
           </Card.Header>
           <Card.Content>

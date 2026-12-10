@@ -1,4 +1,7 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import HouseIcon from "@lucide/svelte/icons/house";
+  import LayoutDashboardIcon from "@lucide/svelte/icons/layout-dashboard";
   import { page } from "$app/state";
   import AccountMenu from "#lib/components/account-menu.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -19,10 +22,10 @@
   </header>
   <main class="flex flex-1 flex-col items-center justify-center gap-6 px-4 text-center">
     <div class="flex flex-col gap-3">
-      <h1 class="text-3xl font-semibold">{i18n.t.landing.title}</h1>
+      <h1 class="flex items-center justify-center gap-2 text-3xl font-semibold"><LabelIcon icon={HouseIcon} size="page" />{i18n.t.landing.title}</h1>
       <p class="text-muted-foreground max-w-md">{i18n.t.landing.subtitle}</p>
     </div>
-    <Button href="/admin">{i18n.t.landing.openAdmin}</Button>
+    <Button href="/admin"><LabelIcon icon={LayoutDashboardIcon} />{i18n.t.landing.openAdmin}</Button>
   </main>
   <SiteFooter />
 </div>

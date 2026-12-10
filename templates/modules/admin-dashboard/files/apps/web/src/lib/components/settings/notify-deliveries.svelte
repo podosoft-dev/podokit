@@ -1,4 +1,10 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import SendIcon from "@lucide/svelte/icons/send";
+  import HourglassIcon from "@lucide/svelte/icons/hourglass";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleXIcon from "@lucide/svelte/icons/circle-x";
+  import type { LucideIcon } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { RefreshCw } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
@@ -49,6 +55,8 @@
     return (t.channelNames as Record<string, string>)[type] ?? type;
   }
 
+  const statusIcons: Record<DeliveryStatus, LucideIcon> = { queued: HourglassIcon, sent: CircleCheckIcon, failed: CircleXIcon };
+
   function statusVariant(value: DeliveryStatus): "secondary" | "outline" | "destructive" {
     if (value === "sent") return "secondary";
     if (value === "failed") return "destructive";
@@ -83,7 +91,7 @@
 <div class="flex flex-col gap-3" data-testid="notify-deliveries">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h3 class="text-base font-semibold">{t.deliveriesTitle}</h3>
+      <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={SendIcon} size="section" />{t.deliveriesTitle}</h3>
       <p class="text-muted-foreground text-sm">{t.deliveriesDescription}</p>
     </div>
     <div class="flex items-end gap-2">
@@ -119,7 +127,7 @@
       <Table.Cell class={ctx.cellClass("target")}>
         {delivery.targetName} <span class="text-muted-foreground">· {channelName(delivery.channel)}</span>
       </Table.Cell>
-      <Table.Cell><Badge variant={statusVariant(delivery.status)}>{t.status[delivery.status]}</Badge></Table.Cell>
+      <Table.Cell><Badge variant={statusVariant(delivery.status)}><LabelIcon icon={statusIcons[delivery.status]} />{t.status[delivery.status]}</Badge></Table.Cell>
       <Table.Cell class={ctx.cellClass("attempts")}>{delivery.attempts}</Table.Cell>
       <Table.Cell class={`${ctx.cellClass("lastError") ?? ""} text-muted-foreground max-w-64 truncate`} title={delivery.lastError ?? ""}>
         {delivery.lastError ?? "—"}

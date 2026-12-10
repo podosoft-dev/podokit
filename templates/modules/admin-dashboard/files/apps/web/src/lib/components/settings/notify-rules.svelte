@@ -1,4 +1,8 @@
 <script lang="ts">
+  import LabelIcon from "#lib/components/label-icon.svelte";
+  import ListFilterIcon from "@lucide/svelte/icons/list-filter";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
   import { untrack } from "svelte";
   import { ApiError } from "@podosoft/podokit-api-client";
   import { ListFilter, Pencil, Plus, Trash2 } from "@lucide/svelte";
@@ -145,7 +149,7 @@
 <div class="flex flex-col gap-3" data-testid="notify-rules">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h3 class="text-base font-semibold">{t.rulesTitle}</h3>
+      <h3 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={ListFilterIcon} size="section" />{t.rulesTitle}</h3>
       <p class="text-muted-foreground text-sm">{t.rulesDescription}</p>
     </div>
     <Button size="sm" disabled={busy || targets.length === 0} onclick={openAdd}><Plus class="size-4" /> {t.ruleAdd}</Button>
@@ -173,7 +177,7 @@
       <Table.Cell class={ctx.cellClass("minSeverity")}>{severityName(rule.minSeverity)}</Table.Cell>
       <Table.Cell class={ctx.cellClass("throttleSeconds")}>{rule.throttleSeconds}</Table.Cell>
       <Table.Cell class={ctx.cellClass("enabled")}>
-        <Badge variant={rule.enabled ? "secondary" : "outline"}>{rule.enabled ? t.targetOn : t.targetOff}</Badge>
+        <Badge variant={rule.enabled ? "secondary" : "outline"}><LabelIcon icon={rule.enabled ? CircleCheckIcon : CircleMinusIcon} />{rule.enabled ? t.targetOn : t.targetOff}</Badge>
       </Table.Cell>
       <Table.Cell class="text-right">
         <DropdownMenu.Root>
