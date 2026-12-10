@@ -639,14 +639,17 @@
                 <p id="profile-image-hint" class="text-muted-foreground text-xs" data-testid="profile-image-hint">
                   {profileImageHint}
                 </p>
-                <Input
+                <!-- A plain input: shadcn's file Input adds `w-full`, which outweighs
+                     `sr-only`, so the hidden input spans the viewport and the page
+                     scrolls sideways. The button below opens it. -->
+                <input
                   id="profile-image"
                   type="file"
                   accept={profileImageAccept}
                   class="sr-only"
                   aria-describedby="profile-image-hint"
                   disabled={profileImageBusy}
-                  bind:ref={profileImageInput}
+                  bind:this={profileImageInput}
                   onchange={uploadProfileImage}
                 />
                 <div class="flex flex-wrap gap-2">

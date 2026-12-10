@@ -47,6 +47,31 @@ test.describe("signed-in blog author", () => {
     await expect(page.getByRole("menuitem", { name: /account|계정/i })).toBeVisible();
   });
 
+  // The image pickers are visually hidden file inputs opened by buttons; they
+  // must not widen the page (shadcn's file Input `w-full` outweighs `sr-only`).
+  for (const width of [1440, 320]) {
+    test(`the editor does not scroll sideways at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await ready(page, "/blog/write");
+      await expect(page.locator("#blog-image")).toBeAttached();
+      const viewport = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+      for (const id of ["#blog-image", "#blog-cover-file"]) {
+        const input = await page.locator(id).evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, width: rect.width };
+        });
+        expect(input.width, id).toBeLessThanOrEqual(1);
+        expect(input.left, id).toBeGreaterThanOrEqual(-1);
+        expect(input.right, id).toBeLessThanOrEqual(viewport.innerWidth);
+      }
+    });
+  }
+
   test("renders the same safe Markdown before and after publishing", async ({
     page,
   }) => {
