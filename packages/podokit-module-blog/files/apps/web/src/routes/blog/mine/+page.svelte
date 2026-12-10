@@ -1,4 +1,7 @@
 <script lang="ts">
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import { goto } from "$app/navigation";
   import type { BlogPost } from "#lib/blog.js";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
@@ -13,9 +16,9 @@
   let sort = $state<SortState | null>({ key: "updatedAt", dir: "desc" });
 
   const columns = $derived<DataTableColumn<BlogPost>[]>([
-    { key: "title", label: i18n.t.blog.postTitle, sortable: true },
-    { key: "status", label: i18n.t.blog.status, sortable: true },
-    { key: "updatedAt", label: i18n.t.blog.updated, sortable: true },
+    { key: "title", label: i18n.t.blog.postTitle, icon: TypeIcon, sortable: true },
+    { key: "status", label: i18n.t.blog.status, icon: CircleDotIcon, sortable: true },
+    { key: "updatedAt", label: i18n.t.blog.updated, icon: CalendarIcon, sortable: true },
     { key: "actions", label: "" },
   ]);
 </script>

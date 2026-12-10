@@ -16,6 +16,9 @@
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
   import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { KeyRound, Trash2 } from "@lucide/svelte";
   import { goto, invalidateAll } from "$app/navigation";
@@ -375,8 +378,8 @@
   let passkeysPage = $state(1);
   let passkeysSort = $state<SortState | null>(null);
   const passkeysColumns: DataTableColumn<Passkey>[] = [
-    { key: "name", label: i18n.t.passkeys.name, sortable: true, value: (p) => p.name ?? "" },
-    { key: "createdAt", label: i18n.t.passkeys.created, sortable: true, value: (p) => new Date(p.createdAt).getTime() },
+    { key: "name", label: i18n.t.passkeys.name, icon: TypeIcon, sortable: true, value: (p) => p.name ?? "" },
+    { key: "createdAt", label: i18n.t.passkeys.created, icon: CalendarIcon, sortable: true, value: (p) => new Date(p.createdAt).getTime() },
     { key: "actions", label: "", class: "w-10" },
   ];
   let newPasskeyName = $state("");
@@ -459,10 +462,10 @@
   let busy = $state(false);
   let latestSessionsRequest = 0;
   const sessionsColumns: DataTableColumn<Session>[] = [
-    { key: "userAgent", label: i18n.t.sessions.device },
-    { key: "ipAddress", label: i18n.t.sessions.ip },
-    { key: "createdAt", label: i18n.t.sessions.since },
-    { key: "status", label: i18n.t.sessions.status },
+    { key: "userAgent", label: i18n.t.sessions.device, icon: MonitorSmartphoneIcon },
+    { key: "ipAddress", label: i18n.t.sessions.ip, icon: GlobeIcon },
+    { key: "createdAt", label: i18n.t.sessions.since, icon: CalendarIcon },
+    { key: "status", label: i18n.t.sessions.status, icon: CircleDotIcon },
     { key: "actions", label: "", class: "w-10" },
   ];
   /**
@@ -554,9 +557,9 @@
   let apiKeysPage = $state(1);
   let apiKeysSort = $state<SortState | null>(null);
   const apiKeysColumns: DataTableColumn<ApiKey>[] = [
-    { key: "name", label: i18n.t.apiKeys.name, sortable: true, value: (k) => k.name ?? "" },
-    { key: "keyColumn", label: i18n.t.apiKeys.keyColumn },
-    { key: "createdAt", label: i18n.t.apiKeys.created, sortable: true, value: (k) => new Date(k.createdAt).getTime() },
+    { key: "name", label: i18n.t.apiKeys.name, icon: TypeIcon, sortable: true, value: (k) => k.name ?? "" },
+    { key: "keyColumn", label: i18n.t.apiKeys.keyColumn, icon: KeyRoundIcon },
+    { key: "createdAt", label: i18n.t.apiKeys.created, icon: CalendarIcon, sortable: true, value: (k) => new Date(k.createdAt).getTime() },
     { key: "actions", label: "", class: "w-10" },
   ];
   let newKeyName = $state("");

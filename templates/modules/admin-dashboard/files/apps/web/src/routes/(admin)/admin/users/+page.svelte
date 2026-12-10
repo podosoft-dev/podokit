@@ -23,6 +23,13 @@
   import TableToolbar, { type ToolbarFilter, type ToolbarSearchField } from "#lib/components/table-toolbar.svelte";
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import AtSignIcon from "@lucide/svelte/icons/at-sign";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
+  import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
+  import ShieldUserIcon from "@lucide/svelte/icons/shield-user";
+  import TypeIcon from "@lucide/svelte/icons/type";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
@@ -78,13 +85,14 @@
   let appliedFilters = $state<Record<string, string>>({ role: "", status: "" });
 
   const columns = $derived<DataTableColumn<Row>[]>([
-    { key: "name", label: i18n.t.users.name, sortable: true },
-    { key: "email", label: i18n.t.users.email, sortable: true },
-    { key: "role", label: i18n.t.users.role, sortable: true, hideBelow: "md" },
-    { key: "status", label: i18n.t.users.status, hideBelow: "lg" },
+    { key: "name", label: i18n.t.users.name, icon: TypeIcon, sortable: true },
+    { key: "email", label: i18n.t.users.email, icon: AtSignIcon, sortable: true },
+    { key: "role", label: i18n.t.users.role, icon: ShieldUserIcon, sortable: true, hideBelow: "md" },
+    { key: "status", label: i18n.t.users.status, icon: CircleDotIcon, hideBelow: "lg" },
     {
       key: "createdAt",
       label: i18n.t.users.joined,
+      icon: CalendarIcon,
       sortable: true,
       hideBelow: "lg",
       value: (u) => (u.createdAt ? new Date(u.createdAt).getTime() : 0),
@@ -240,9 +248,9 @@
   let mSessionsPage = $state(1);
   let mSessionsSort = $state<SortState | null>(null);
   const mSessionsColumns: DataTableColumn<AdminSession>[] = [
-    { key: "userAgent", label: i18n.t.adminSessions.device, sortable: true, value: (s) => deviceLabel(s.userAgent) ?? s.userAgent ?? "" },
-    { key: "ipAddress", label: i18n.t.adminSessions.ip, sortable: true },
-    { key: "createdAt", label: i18n.t.adminSessions.since, sortable: true, value: (s) => new Date(s.createdAt).getTime() },
+    { key: "userAgent", label: i18n.t.adminSessions.device, icon: MonitorSmartphoneIcon, sortable: true, value: (s) => deviceLabel(s.userAgent) ?? s.userAgent ?? "" },
+    { key: "ipAddress", label: i18n.t.adminSessions.ip, icon: GlobeIcon, sortable: true },
+    { key: "createdAt", label: i18n.t.adminSessions.since, icon: CalendarIcon, sortable: true, value: (s) => new Date(s.createdAt).getTime() },
     { key: "actions", label: "", class: "w-10" },
   ];
   // danger

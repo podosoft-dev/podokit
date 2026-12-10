@@ -4,6 +4,13 @@
   import HourglassIcon from "@lucide/svelte/icons/hourglass";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
+  import HashIcon from "@lucide/svelte/icons/hash";
+  import TypeIcon from "@lucide/svelte/icons/type";
+  import ZapIcon from "@lucide/svelte/icons/zap";
   import type { LucideIcon } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { RefreshCw } from "@lucide/svelte";
@@ -42,13 +49,13 @@
 
   // Newest first from the server; the table keeps that order.
   const columns = $derived<DataTableColumn<Delivery>[]>([
-    { key: "createdAt", label: t.deliveryTime, hideBelow: "sm" },
-    { key: "title", label: t.deliveryTitle },
-    { key: "event", label: t.deliveryEvent, hideBelow: "lg" },
-    { key: "target", label: t.deliveryTarget, hideBelow: "md" },
-    { key: "status", label: t.deliveryStatus },
-    { key: "attempts", label: t.deliveryAttempts, hideBelow: "lg" },
-    { key: "lastError", label: t.deliveryError, hideBelow: "md" },
+    { key: "createdAt", label: t.deliveryTime, icon: CalendarIcon, hideBelow: "sm" },
+    { key: "title", label: t.deliveryTitle, icon: TypeIcon },
+    { key: "event", label: t.deliveryEvent, icon: ZapIcon, hideBelow: "lg" },
+    { key: "target", label: t.deliveryTarget, icon: BellRingIcon, hideBelow: "md" },
+    { key: "status", label: t.deliveryStatus, icon: CircleDotIcon },
+    { key: "attempts", label: t.deliveryAttempts, icon: HashIcon, hideBelow: "lg" },
+    { key: "lastError", label: t.deliveryError, icon: CircleAlertIcon, hideBelow: "md" },
   ]);
 
   function channelName(type: string): string {
