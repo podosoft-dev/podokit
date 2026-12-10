@@ -14,7 +14,8 @@
     "# ── Mailer (SMTP) — optional ──",
     "# With auth installed, configure SMTP on the admin Settings page (stored",
     "# encrypted in the DB, applied live). These env vars are a fallback/override;",
-    "# with no SMTP configured at all the mailer logs messages to the console.",
+    "# with no SMTP configured at all the mailer logs messages to the console in",
+    "# development, and in production only a warning that nothing was delivered.",
     "# Local dev uses Mailpit: docker compose --profile dev up → http://localhost:8025",
     "# SMTP_HOST=localhost",
     "# SMTP_PORT=1025",
@@ -25,7 +26,7 @@
       "file": "AGENTS.md",
       "marker": "<!-- podokit:end:agents-modules -->",
       "optional": true,
-      "text": "### mailer\n- Send email with `import { sendMail, actionEmail } from \"../mail/mailer\"` (path relative to your file). `sendMail({ to, subject, text, html?, replyTo? }, { signal? })`; the promise rejects as soon as `signal` aborts.\n- SMTP comes from the admin Settings page (when auth is installed) or `SMTP_*` env; with neither, messages are logged to the console (dev links are grabbable from logs).\n- To use a provider SDK instead of SMTP, call `setMailTransport(...)` from `apps/api/src/app.extensions.ts`.\n"
+      "text": "### mailer\n- Send email with `import { sendMail, actionEmail } from \"../mail/mailer\"` (path relative to your file). `sendMail({ to, subject, text, html?, replyTo? }, { signal? })`; the promise rejects as soon as `signal` aborts.\n- SMTP comes from the admin Settings page (when auth is installed) or `SMTP_*` env; with neither, messages are logged to the console in development (dev links are grabbable from logs) and production logs only a warning, never the message.\n- To use a provider SDK instead of SMTP, call `setMailTransport(...)` from `apps/api/src/app.extensions.ts`.\n"
     }
   ],
   "instructions": [

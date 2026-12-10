@@ -402,7 +402,9 @@ await sendMail({ to: "ops@example.com", subject: "Alert", text: "..." }, { signa
 - **SMTP resolution** (applied live through the shared settings snapshot, within
   about 3 seconds): admin Settings page (DB, when `auth` is installed) → `SMTP_*`
   env → none, in which case messages are logged to the console so dev links stay
-  grabbable. The transport is rebuilt only when the SMTP settings change.
+  grabbable. In production (`NODE_ENV=production`) only a warning that nothing was
+  delivered is logged, never the message: it carries what people typed and sign-in
+  links. The transport is rebuilt only when the SMTP settings change.
 - Depends on no other module (reads the DB SMTP config defensively), so `auth`
   can require it without a cycle.
 - **Cancellation**: with `{ signal }`, `sendMail` never hands the message to the
