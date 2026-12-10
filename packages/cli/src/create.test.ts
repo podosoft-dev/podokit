@@ -348,6 +348,11 @@ describe("create (integration against templates)", () => {
     const appCss = readFileSync(join(target, "apps", "web", "src", "app.css"), "utf8");
     expect(appCss.trimEnd().endsWith('@import "./app.extensions.css";')).toBe(true);
     expect(readFilesLock(target)?.files["apps/web/src/app.extensions.css"]?.tier).toBe("owned");
+    // SvelteKit environment variables live in an owned file that modules insert into.
+    const webEnv = readFileSync(join(target, "apps", "web", "src", "env.ts"), "utf8");
+    expect(webEnv).toContain("export const variables = defineEnvVars({");
+    expect(webEnv).toContain("// podokit:end:web-env");
+    expect(readFilesLock(target)?.files["apps/web/src/env.ts"]?.tier).toBe("owned");
     expect(existsSync(join(target, "infra", "k3s", "ingress.yaml"))).toBe(true);
     const gitignore = readFileSync(join(target, ".gitignore"), "utf8");
     expect(gitignore).toContain("playwright/.auth/");

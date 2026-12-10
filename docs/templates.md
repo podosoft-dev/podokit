@@ -544,6 +544,7 @@ ships it, and never overwritten.
 | File | Export | Purpose |
 | --- | --- | --- |
 | `apps/web/vite.extensions.ts` | `appViteConfig`, `appSvelteKitConfig` | Vite options merged into the managed `vite.config.ts`, and SvelteKit options passed to `sveltekit()` |
+| `apps/web/src/env.ts` | `variables` | Environment variables the web server reads, including those modules declare ([Environment variables](#environment-variables)) |
 | `apps/web/src/app.extensions.css` | | Styles the managed `app.css` imports last: `@source` paths, theme variable overrides, `@theme` entries, base styles ([UI foundation](#ui-foundation)) |
 | `apps/web/src/lib/server/proxy-headers.ts` | `APP_FORWARDED_REQUEST_HEADERS`, `APP_RELAYED_RESPONSE_HEADERS` | [Proxy headers](#proxy-headers) |
 | `apps/web/src/lib/server/body-limits.ts` | `APP_BODY_LIMITS` | [Request body limits](#request-body-limits) |
@@ -590,6 +591,30 @@ A function receives Vite's `{ command, mode }`. `PODOKIT_BUILD_ORIGIN` still set
 [cross-site form check](#cross-site-form-check) and sets SvelteKit's own to
 `["*"]`, and `["*"]` in your list turns the check off everywhere. The generated `compose.dev.yaml` restarts the web
 container when the file changes.
+
+#### Environment variables
+
+SvelteKit's `$app/env/public` and `$app/env/private` expose only the variables
+that `apps/web/src/env.ts` declares with `defineEnvVars`. A `public: true`
+variable is imported from `$app/env/public` and also sent to the browser; the
+others come from `$app/env/private` on the server only. Values are read when the web server
+starts, so one image serves every deployment. A variable without a `schema`
+must be set; return `undefined` from `schema` to make it optional:
+
+```ts
+export const variables = defineEnvVars({
+  PUBLIC_SUPPORT_EMAIL: { public: true, schema: (value: string | undefined): string | undefined => value || undefined },
+  // podokit:end:web-env
+});
+```
+
+The file is application-owned. `podo add` inserts the variables a module reads,
+such as `turnstile`'s `PUBLIC_TURNSTILE_SITE_KEY`, above the marker, and
+`podo remove` takes them out again. A project created before the file existed
+gets it from `podo update --apply`, which a module that declares a variable
+asks for. The web container of `podo dev` receives `.env.docker`, a deployed web
+server its profile's `runtimeConfig` and web secret, and `bun run --cwd apps/web
+dev` the process environment and `apps/web/.env`.
 
 #### WebSocket paths in host development
 

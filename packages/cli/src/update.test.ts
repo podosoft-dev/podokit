@@ -1999,6 +1999,7 @@ describe("app-owned web extension seams", () => {
   ];
   const VITE_SEED = "apps/web/vite.extensions.ts";
   const STYLE_SEED = "apps/web/src/app.extensions.css";
+  const ENV_SEED = "apps/web/src/env.ts";
 
   // The fullstack and admin-dashboard layouts before they shipped these seams.
   function templatesWithoutSeams(): string {
@@ -2012,6 +2013,7 @@ describe("app-owned web extension seams", () => {
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     rmSync(join(dir, "fullstack", VITE_SEED));
     rmSync(join(dir, "fullstack", STYLE_SEED));
+    rmSync(join(dir, "fullstack", ENV_SEED));
     return dir;
   }
 
@@ -2024,12 +2026,12 @@ describe("app-owned web extension seams", () => {
     if (!manifest) throw new Error("expected manifest");
     writeManifest(project, {
       ...manifest,
-      ownedGlobs: manifest.ownedGlobs.filter((glob) => glob !== VITE_SEED && glob !== STYLE_SEED),
+      ownedGlobs: manifest.ownedGlobs.filter((glob) => ![VITE_SEED, STYLE_SEED, ENV_SEED].includes(glob)),
     });
-    for (const seed of [...MODULE_SEEDS, VITE_SEED, STYLE_SEED]) expect(existsSync(join(project, seed))).toBe(false);
+    for (const seed of [...MODULE_SEEDS, VITE_SEED, STYLE_SEED, ENV_SEED]) expect(existsSync(join(project, seed))).toBe(false);
 
     const plan = planUpdate(project, REPO_TEMPLATES);
-    for (const seed of [...MODULE_SEEDS, VITE_SEED, STYLE_SEED]) {
+    for (const seed of [...MODULE_SEEDS, VITE_SEED, STYLE_SEED, ENV_SEED]) {
       expect(plan.changes.find((change) => change.path === seed)).toMatchObject({ action: "add", tier: "owned" });
     }
     const result = applyUpdate(project, REPO_TEMPLATES, { oldTemplatesDir: oldTemplates });
@@ -2039,7 +2041,7 @@ describe("app-owned web extension seams", () => {
       'import { appHandle } from "#lib/server/app-hooks.js";',
     );
     expect(readFileSync(join(project, "apps/web/vite.config.ts"), "utf8")).toContain('from "./vite.extensions.ts"');
-    for (const seed of [...MODULE_SEEDS, VITE_SEED, STYLE_SEED]) {
+    for (const seed of [...MODULE_SEEDS, VITE_SEED, STYLE_SEED, ENV_SEED]) {
       expect(readFilesLock(project)?.files[seed]?.tier).toBe("owned");
     }
 

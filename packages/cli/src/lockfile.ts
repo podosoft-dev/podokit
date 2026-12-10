@@ -145,6 +145,8 @@ export const DEFAULT_OWNED_GLOBS = [
   "apps/web/src/lib/server/proxy-timeouts.ts",
   // Owned additions to the managed Vite and SvelteKit configuration.
   "apps/web/vite.extensions.ts",
+  // Owned SvelteKit environment variables; modules insert theirs at a marker.
+  "apps/web/src/env.ts",
   // Owned styles the managed app.css imports last.
   "apps/web/src/app.extensions.css",
   // Owned fallback page SvelteKit serves when the root layout or a hook fails.
