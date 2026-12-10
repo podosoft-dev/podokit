@@ -1,5 +1,11 @@
 # @podosoft/podokit
 
+## 1.10.1
+
+### Patch Changes
+
+- [#344](https://github.com/podosoft-dev/podokit/pull/344) [`7214937`](https://github.com/podosoft-dev/podokit/commit/7214937f53c7cfdbf9644a95a93c1a6e619bc159) Thanks [@korone00](https://github.com/korone00)! - Bundle the web dependencies into the production server build only. Since 1.9.4 the managed `apps/web/vite.config.ts` also applied `ssr.noExternal` to the dev server, where Vite runs each listed package through its ESM module runner, so a CommonJS dependency used during server rendering (such as `sanitize-html`) failed with `require is not defined` and those pages answered 500 under `podo dev`. Production builds were not affected. Run `podo update` to get the fix.
+
 ## 1.10.0
 
 ### Minor Changes
