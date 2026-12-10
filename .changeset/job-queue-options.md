@@ -1,6 +1,0 @@
----
-"@podosoft/podokit": minor
-"@podosoft/podokit-runtime": minor
----
-
-Add concurrency, backoff, and retention to the jobs contract. `JobQueue.process(name, handler, { concurrency })` runs at most that many jobs of the name at once in the process; without it BullMQ still runs one job of each name at a time and the local queue one job at a time among handlers registered without it. `EnqueueOptions.backoff` (`{ type: "fixed" | "exponential", delayMs }`) sets the wait between attempts. Jobs added with `enqueue()` are no longer kept forever: like schedule runs, the queue keeps the newest 100 completed and 1000 failed jobs of a name, or the `keepCompleted` and `keepFailed` given to `enqueue()`, so `get(id)` still reads a recent job. BullMQ sets the job's `removeOnComplete` and `removeOnFail` counts; the local queue stores the limits and backoff in a new `options` column of `podokit_job`, adds it to an existing table at startup, and trims finished jobs an earlier version left once a job of the same name finishes. The runtime package exports `ProcessOptions`, `BackoffOptions`, `JobRetentionOptions`, `JobRetention`, `jobRetention()`, `enqueueRetention()`, `assertProcessOptions()`, `DEFAULT_JOB_KEEP_COMPLETED`, and `DEFAULT_JOB_KEEP_FAILED`.
