@@ -1,5 +1,15 @@
 # @podosoft/podokit
 
+## 1.11.1
+
+### Patch Changes
+
+- [#351](https://github.com/podosoft-dev/podokit/pull/351) [`88e26fa`](https://github.com/podosoft-dev/podokit/commit/88e26fa7a12b634196d28d0dfedef7f0f15fd27c) Thanks [@korone00](https://github.com/korone00)! - Keep the new language specs passing on apps whose site default language is not English. `account-language.ui.spec.ts` expected the English account page after choosing *Site default*; it now reads the site default from `GET /api/site/settings` and takes the expected words from the app's own catalogs, and a new exclusive test runs the same flow with the site default set to Korean. The notifier API spec expects the notifier's own words (the target test title, the Telegram bot's replies) in the language the notifier resolves, from `notify-locale.ts`, instead of English. Run `podo update` to receive the managed spec files.
+
+- [#351](https://github.com/podosoft-dev/podokit/pull/351) [`a854250`](https://github.com/podosoft-dev/podokit/commit/a854250183284d5d0d5d955713d22e806d663dfd) Thanks [@korone00](https://github.com/korone00)! - Stop the account page from scrolling sideways. The profile image picker is a visually hidden file input opened by the *Upload image* button, but shadcn's file `Input` adds `w-full`, which outweighs `sr-only`, so the absolutely positioned input was as wide as the viewport and pushed the page width past the screen (592px of sideways scroll at 1440px). It is now a plain `<input type="file" class="sr-only">`: still focusable and labelled, and opened by the same button. The blog editor's image and cover pickers had the same markup and get the same fix. Run `podo update` to receive both.
+
+- [#353](https://github.com/podosoft-dev/podokit/pull/353) [`815b910`](https://github.com/podosoft-dev/podokit/commit/815b91009ae4e010fc6f7729761f42718bea447a) Thanks [@korone00](https://github.com/korone00)! - Write the admin dashboard's Korean labels in plain Korean. Words that were joined with a middle dot (`이메일·비밀번호`, `보안·정책`, `수행자·대상` and three more) now use commas, `과` or `또는`, and the phone number setting no longer says `실발송` or `프로바이더`. A repository test keeps the Korean catalogs and notification strings free of middle-dot joins and of words that have plainer replacements. Run `podo update` to receive the new wording.
+
 ## 1.11.0
 
 ### Minor Changes
