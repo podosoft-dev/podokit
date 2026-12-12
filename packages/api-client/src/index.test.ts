@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  API_KEY_FORBIDDEN,
+  API_KEY_INVALID,
+  API_KEY_PREFIX,
+  API_KEY_TIERS,
   ApiError,
   PROFILE_IMAGE_POLICY,
   PUBLIC_SIGNUP_DISABLED,
@@ -20,6 +24,11 @@ describe("createApiClient", () => {
   });
   it("exports the closed public sign-up error code", () => {
     expect(PUBLIC_SIGNUP_DISABLED).toBe("PUBLIC_SIGNUP_DISABLED");
+  });
+  it("re-exports the personal API key contract", () => {
+    expect(API_KEY_PREFIX).toBe("pdk_");
+    expect(API_KEY_TIERS).toEqual(["read", "write", "admin"]);
+    expect([API_KEY_FORBIDDEN, API_KEY_INVALID]).toEqual(["API_KEY_FORBIDDEN", "API_KEY_INVALID"]);
   });
   it("re-exports the profile-image policy", () => {
     expect(PROFILE_IMAGE_POLICY.maxBytes).toBe(2_097_152);

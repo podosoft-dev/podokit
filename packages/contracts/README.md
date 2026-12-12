@@ -14,6 +14,12 @@ SvelteKit frontend must agree on, in one place so they cannot drift:
 - `PROFILE_IMAGE_POLICY` / `ProfileImageResponse` — the shared profile-image
   limits and upload/remove response.
 - `PROFILE_IMAGE_*` — stable profile-image validation and lookup error codes.
+- `API_KEY_PREFIX` / `API_KEY_TIERS` / `ApiKeyTier` — personal API keys: the
+  `pdk_` prefix and the `read`, `write`, and `admin` access tiers.
+- `ApiKeyScope` / `ApiKeyView` / `CreatedApiKey` — a scope an app registers, and a
+  key as `GET /account/api-keys` and `POST /account/api-keys` return it.
+- `API_KEY_FORBIDDEN` / `API_KEY_INVALID` / `ApiKeyForbiddenReason` — the stable
+  refusal codes of key-authenticated requests and the reasons in `error.details`.
 
 Pure types and small classes, zero runtime dependencies.
 

@@ -7,7 +7,8 @@
     "previous": "이전",
     "next": "다음",
     "previousPage": "이전 페이지로 이동",
-    "nextPage": "다음 페이지로 이동"
+    "nextPage": "다음 페이지로 이동",
+    "page": "{page}페이지"
   },
   "landing": {
     "title": "환영합니다",
@@ -214,7 +215,7 @@
   },
   "apiKeys": {
     "title": "API 키",
-    "subtitle": "프로그래밍 방식 접근용 개인 키. x-api-key 헤더로 전송합니다.",
+    "subtitle": "스크립트와 AI 도구가 쓰는 개인 키입니다. x-api-key 헤더로 보내면, 정한 권한 안에서 내 계정으로 동작합니다.",
     "name": "이름",
     "namePlaceholder": "예: CI 파이프라인",
     "create": "키 생성",
@@ -230,7 +231,22 @@
     "createdDesc": "지금 복사하세요 — 다시 볼 수 없습니다.",
     "copy": "복사",
     "copied": "클립보드에 복사됨",
-    "done": "완료"
+    "done": "완료",
+    "tier": "권한",
+    "tiers": {
+      "read": "읽기만",
+      "write": "읽기와 쓰기",
+      "admin": "관리자"
+    },
+    "tierHints": {
+      "read": "내가 볼 수 있는 것을 읽을 수 있습니다. 아무것도 바꿀 수 없습니다.",
+      "write": "관리 작업과 로그인, 키, 세션 관리를 뺀 나머지 작업을 할 수 있습니다.",
+      "admin": "읽기와 쓰기에 더해, 내가 관리자인 동안 관리 작업도 할 수 있습니다."
+    },
+    "noAccess": "권한 없음",
+    "scopes": "범위",
+    "loadFailed": "API 키를 불러오지 못했습니다",
+    "nameRequired": "키 이름을 입력하세요"
   },
   "general": {
     "tab": "일반",

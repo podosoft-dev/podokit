@@ -165,8 +165,8 @@ origins stay server-side.
 ### Proxy headers
 
 The managed `apps/web/src/lib/server/backend-proxy.ts` forwards an allowlist of
-request headers to the API (cookies, authorization, content negotiation,
-conditional and range requests, the user agent) and relays an allowlist of
+request headers to the API (cookies, authorization, `x-api-key`, content
+negotiation, conditional and range requests, the user agent) and relays an allowlist of
 response headers back (content and caching headers, `location`, rate-limit
 headers, `x-next-cursor`, and `set-cookie`). Every other header is dropped.
 
@@ -180,7 +180,7 @@ Add the headers your own API uses to the application-owned
 `apps/web/src/lib/server/proxy-headers.ts`:
 
 ```ts
-export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = ["x-api-key", "mcp-session-id"];
+export const APP_FORWARDED_REQUEST_HEADERS: readonly string[] = ["mcp-session-id"];
 export const APP_RELAYED_RESPONSE_HEADERS: readonly string[] = ["x-checksum-sha256", "www-authenticate"];
 ```
 

@@ -370,6 +370,74 @@ migration Job before a rolling deployment.
     | awk -F': ' 'tolower($1)=="set-auth-token"{print $2}' | tr -d '\r')
   curl -H "Authorization: Bearer $TOKEN" localhost:5002/account/me
   ```
+- **Personal API keys**: a user creates a key under Account → API keys, or with
+  `POST /account/api-keys` from a signed-in session, and sends it as
+  `X-API-Key: pdk_…`. The key then acts as that user, so a script or an AI tool can do
+  what the person does, within the key's **tier**:
+
+  | Tier | Allowed |
+  |---|---|
+  | `read` | `GET`, `HEAD`, and `OPTIONS` requests only; anything else is refused |
+  | `write` | Every method, except routes guarded by `requireAdmin()` (refused even for an administrator) |
+  | `admin` | Also `requireAdmin()` routes, while the user is an administrator at request time |
+
+  ```bash
+  # from a signed-in session (cookie), once
+  curl -b cookies.txt -XPOST localhost:5002/account/api-keys \
+    -H 'content-type: application/json' -d '{"name":"ci","tier":"write","expiresInDays":90}'
+  # then, from the tool
+  curl -H 'x-api-key: pdk_…' localhost:5002/account/me
+  ```
+
+  - **Access is set by the server only.** The tier and scopes are stored in Better
+    Auth's `permissions` field as `{ "access": ["write"], "scopes": ["workflow:approve"] }`,
+    and the key's organization in `metadata` as `{ "organizationId": "…" | null }`.
+    Better Auth's own `/api/auth/api-key/create` and `/api-key/update` are refused to
+    HTTP callers (`API_KEY_FORBIDDEN`, reason `issue-through-account`), so no client
+    can grant itself access. `admin` keys and `adminOnly` scopes can be issued only by
+    a user who is an administrator. Keys made before tiers existed have no tier and do
+    not authenticate; create a new one.
+  - **Keys never manage credentials.** A key request is refused with 403
+    `API_KEY_FORBIDDEN` (reason `account-management`) when it would create, update,
+    or delete a key, change the password or email, enable or disable two-factor or
+    passkeys, sign in or out, revoke a session, delete the account, impersonate, or
+    read session tokens (`/list-sessions`). Guard your own routes of that kind with
+    `AuthService.requireInteractiveSession(request)`.
+  - **Organizations.** A key records the creating session's active organization. Its
+    session carries it as `session.activeOrganizationId` (null when there was none).
+    When the user is no longer a member of that organization, the key is refused
+    (403, reason `organization`) instead of falling back to the personal scope.
+  - **Scopes.** An app registers the extra capabilities a key can carry during module
+    configuration, and checks them in a route:
+
+    ```ts
+    services.resolve(API_KEY_SCOPES).register({ id: "workflow:approve", labelKey: "workflows.scopes.approve", adminOnly: false });
+    // in a handler: a signed-in person passes; a key needs the scope
+    await auth.requireScope(request, "workflow:approve");
+    ```
+
+    `GET /account/api-key-scopes` lists them; the account page shows them as
+    checkboxes with the `labelKey` message, hiding `adminOnly` scopes from users who
+    are not administrators. An `adminOnly` scope applies only while the user is one.
+  - **Reading the key.** `AuthService.apiKey(request)` returns the key's
+    `ApiKeyIdentity` (`keyId`, `name`, `userId`, `tier`, `scopes`, `organizationId`) or
+    null. For a key that arrives some other way, such as `Authorization: Bearer` on an
+    MCP endpoint, `verifyApiKey(plaintext)` from `apps/api/src/auth/api-keys.ts`
+    returns the identity, or null for an unknown, disabled, or expired key, and throws
+    `API_KEY_FORBIDDEN` when the account is banned or the organization membership
+    ended. The prefix is `API_KEY_PREFIX` (`pdk_`) from
+    `@podosoft/podokit-contracts`, which also exports the tiers and error codes.
+  - **Errors.** An unknown, revoked, disabled, or expired key is 401 `API_KEY_INVALID`;
+    it never falls back to a cookie sent with it. A refusal is 403
+    `API_KEY_FORBIDDEN` with `details.reason` (`read-only`, `admin-tier`,
+    `account-management`, `organization`, `scope`, `account-unavailable`).
+  - **Audit.** With the `audit-log` module, entries written while a key acts record the
+    key's `id` and `name` in `metadata.apiKey`, next to the user.
+  - **Limits.** Better Auth re-reads the stored session for its own admin endpoints
+    (`/api/auth/admin/*`), and a key session has none, so keys cannot call them; admin
+    keys act on the application's `requireAdmin()` routes. The `rate-limit` module
+    counts personal-key requests by client address. The web app's `/api` proxy forwards
+    `X-API-Key`.
 - **Two-factor with backup codes**: when 2FA is enabled, the login page shows a
   second-factor step with a **"use a backup code"** option, so a user without
   their authenticator can still sign in with a one-time code. The account page
@@ -377,7 +445,8 @@ migration Job before a rolling deployment.
 - **Require two-factor** (admin Settings toggle, off by default): forces every
   user to enrol in 2FA before using the app — un-enrolled users are redirected to
   `/setup-2fa`, and the API rejects their requests (`TWO_FACTOR_REQUIRED`, via a
-  global guard) until they do. Machine clients (api-key/bearer) are exempt.
+  global guard) until they do. Machine clients (api-key/bearer) are exempt. A
+  personal API key acts as its user, so it is refused like that user's sessions.
 - Security/audit modules build on this (they require `auth`).
 
 
@@ -1513,6 +1582,8 @@ session expires (at most 10,000 sessions, oldest first). As a result:
   session is revoked; it expires with the session.
 - Without `BETTER_AUTH_SECRET` (for example, an app without `auth`), every request
   without a validated API key is counted by client address.
+- A personal API key of the `auth` module (`pdk_…`) is not a static key, so its
+  requests are counted by client address.
 
 Better Auth's own per-address limits on sign-in, sign-up, and password endpoints
 still apply in production, so creating new sessions remains limited by address.
@@ -1770,11 +1841,13 @@ SHA-256 before using a fixed-length, constant-time comparison.
 > |---|---|---|
 > | Holder | Your own machines/services | End users |
 > | Source of keys | Static allowlist in `API_KEYS` (env) | Users mint them in the account UI |
-> | Storage | None (env only) | Database, per user |
-> | Use it to | Protect internal `@ApiKeyProtected()` routes | Let users script against their own account |
+> | Storage | None (env only) | Database, per user, with a tier and scopes |
+> | Use it to | Protect routes registered as `api-key` | Let users and their tools act on their own account |
 >
 > The personal keys are part of the `auth` module (toggle on the admin Settings page,
-> manage under Account → API keys) and authenticate as the issuing user. Use both
+> manage under Account → API keys) and authenticate as the issuing user within their
+> tier; see [Personal API keys](#auth). They start with `pdk_`, which is how the auth
+> module tells them apart: other `X-API-Key` values are left to this module. Use both
 > together when you have both service-to-service traffic and user-facing API access.
 
 ### `admin-dashboard`
@@ -2283,7 +2356,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | --- | --- |
 | Core | `GET /health`<br>`GET /health/ready` |
 | `todo` template | `GET /todos`<br>`GET /todos/{id}`<br>`POST /todos`<br>`PATCH /todos/{id}`<br>`DELETE /todos/{id}` |
-| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/team-members`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
+| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/team-members`<br>`GET /account/api-key-scopes`<br>`GET /account/api-keys`<br>`POST /account/api-keys`<br>`DELETE /account/api-keys/{id}`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
 | `admin-dashboard` | `GET /site/settings`<br>`PUT /site/settings`<br>`POST /site/favicon`<br>`GET /site/favicon`<br>`POST /account/profile-image`<br>`DELETE /account/profile-image`<br>`GET /profile-images/{fileName}`<br>`GET /admin/sessions`<br>`DELETE /admin/sessions/{id}` |
 | `api-key-auth` | `GET /machine/ping` |
 | `audit-log` | `GET /audit-logs`<br>`GET /audit-logs/actions` |

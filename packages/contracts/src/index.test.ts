@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  API_KEY_FORBIDDEN,
+  API_KEY_INVALID,
+  API_KEY_PREFIX,
+  API_KEY_TIERS,
   AppException,
   PROFILE_IMAGE_DIMENSIONS_INVALID,
   PROFILE_IMAGE_NOT_FOUND,
@@ -73,5 +77,17 @@ describe("contract shapes", () => {
     expect(SIGNUP_APPROVAL_REQUIRED).toBe("SIGNUP_APPROVAL_REQUIRED");
     expect(PUBLIC_SIGNUP_DISABLED).toBe("PUBLIC_SIGNUP_DISABLED");
     expect(envelope.error.code).toBe("X");
+  });
+});
+
+describe("personal API keys", () => {
+  it("names the tiers least to most and keeps the prefix free of session-token characters", () => {
+    expect(API_KEY_TIERS).toEqual(["read", "write", "admin"]);
+    // Better Auth session tokens are alphanumeric and signed cookies are
+    // `<token>.<signature>`; the underscore keeps a key distinguishable.
+    expect(API_KEY_PREFIX).toBe("pdk_");
+    expect(API_KEY_PREFIX).toMatch(/_$/);
+    expect(API_KEY_FORBIDDEN).toBe("API_KEY_FORBIDDEN");
+    expect(API_KEY_INVALID).toBe("API_KEY_INVALID");
   });
 });
