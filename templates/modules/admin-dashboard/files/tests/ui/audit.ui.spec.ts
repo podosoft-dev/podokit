@@ -53,6 +53,8 @@ test("admin pages through the audit log", async ({ page }) => {
   );
   await next.click();
   expect((await pageTwo).ok()).toBeTruthy();
-  await expect(table.locator('[aria-current="page"]')).toHaveText("2");
+  // The page button holds its translated name ("Page 2") in a visually hidden span,
+  // so check the accessible name rather than the text content.
+  await expect(table.locator('[aria-current="page"]')).toHaveAccessibleName(/\b2\b/);
   expect(await table.locator("tbody tr").first().innerText()).not.toBe(firstPage);
 });
