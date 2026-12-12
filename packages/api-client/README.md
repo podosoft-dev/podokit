@@ -81,6 +81,9 @@ becomes an `ApiError` with code `HTTP_ERROR` and the response status.
 provider-independent registration-policy handling.
 The profile-image policy, response type, and stable validation error codes are
 also re-exported so account UIs can display the exact limits enforced by the API.
+The personal API key prefix, tiers, scope and key types, and the
+`API_KEY_FORBIDDEN` and `API_KEY_INVALID` codes are re-exported for account UIs and
+clients that call the API with a key.
 
 ## Authentication upgrades
 

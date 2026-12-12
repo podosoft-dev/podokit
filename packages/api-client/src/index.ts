@@ -30,6 +30,10 @@ export type { Capabilities } from "@podosoft/podokit-contracts";
 
 /** Stable authentication policy error codes re-exported for browser clients. */
 export {
+  API_KEY_FORBIDDEN,
+  API_KEY_INVALID,
+  API_KEY_PREFIX,
+  API_KEY_TIERS,
   PROFILE_IMAGE_DIMENSIONS_INVALID,
   PROFILE_IMAGE_NOT_FOUND,
   PROFILE_IMAGE_POLICY,
@@ -40,6 +44,11 @@ export {
   SIGNUP_APPROVAL_REQUIRED,
 } from "@podosoft/podokit-contracts";
 export type {
+  ApiKeyForbiddenReason,
+  ApiKeyScope,
+  ApiKeyTier,
+  ApiKeyView,
+  CreatedApiKey,
   ProfileImageMimeType,
   ProfileImageResponse,
 } from "@podosoft/podokit-contracts";
