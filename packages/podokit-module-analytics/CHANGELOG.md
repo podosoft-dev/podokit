@@ -1,5 +1,11 @@
 # @podosoft/podokit-module-analytics
 
+## 1.2.1
+
+### Patch Changes
+
+- [#358](https://github.com/podosoft-dev/podokit/pull/358) [`eff404b`](https://github.com/podosoft-dev/podokit/commit/eff404b65d4ccbbae0b1e5769bb88471a4759391) Thanks [@korone00](https://github.com/korone00)! - The analytics dashboard and the blog admin page follow PodoKit's design rules: the shared page header, figures at `text-xl` and section titles at `text-base` (were `text-3xl`, `text-2xl` and `text-lg`), the blog's delete button as `variant="destructive"`, and the blog editor's error text as `text-status-danger`. An app on PodoKit 1.13.0 with either module no longer fails the design-rules check. Both modules now need the page header from PodoKit 1.13.0: on an older project, `podo add` asks for `podo update --apply` first.
+
 ## 1.2.0
 
 ### Minor Changes
