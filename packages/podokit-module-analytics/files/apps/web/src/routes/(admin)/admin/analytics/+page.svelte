@@ -10,6 +10,7 @@
   import ZapIcon from "@lucide/svelte/icons/zap";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -186,14 +187,8 @@
 </script>
 
 <div class="flex flex-col gap-6">
-  <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-    <div>
-      <h1 class="text-2xl font-semibold">{i18n.t.analytics.dashboard.title}</h1>
-      <p class="text-muted-foreground text-sm">
-        {i18n.t.analytics.dashboard.description}
-      </p>
-    </div>
-    <div class="flex flex-wrap items-end gap-2">
+  <PageHeader title={i18n.t.analytics.dashboard.title} description={i18n.t.analytics.dashboard.description}>
+    {#snippet actions()}
       <Button variant="outline" size="sm" onclick={() => preset(7)}>7</Button>
       <Button variant="outline" size="sm" onclick={() => preset(28)}>28</Button>
       <Button variant="outline" size="sm" onclick={() => preset(90)}>90</Button>
@@ -202,8 +197,8 @@
       <Button size="sm" disabled={loading} onclick={load}>
         {i18n.t.analytics.dashboard.apply}
       </Button>
-    </div>
-  </div>
+    {/snippet}
+  </PageHeader>
 
   {#if error}
     <Card.Root>
@@ -226,55 +221,55 @@
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.realtime}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(realtime?.activeUsers ?? 0)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(realtime?.activeUsers ?? 0)}</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.activeUsers}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(report.totals.activeUsers)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(report.totals.activeUsers)}</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.sessions}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(report.totals.sessions)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(report.totals.sessions)}</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.views}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(report.totals.views)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(report.totals.views)}</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.newUsers}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(report.totals.newUsers)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(report.totals.newUsers)}</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.engagementRate}</Card.Description>
-          <Card.Title class="text-3xl">{percent.format(report.totals.engagementRate)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{percent.format(report.totals.engagementRate)}</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.averageSession}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(Math.round(report.totals.averageSessionDuration))}s</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(Math.round(report.totals.averageSessionDuration))}s</Card.Title>
         </Card.Header>
       </Card.Root>
       <Card.Root>
         <Card.Header class="pb-2">
           <Card.Description>{i18n.t.analytics.dashboard.keyEvents}</Card.Description>
-          <Card.Title class="text-3xl">{number.format(report.totals.keyEvents)}</Card.Title>
+          <Card.Title class="text-xl font-semibold tabular-nums">{number.format(report.totals.keyEvents)}</Card.Title>
         </Card.Header>
       </Card.Root>
     </section>
 
     <section class="flex flex-col gap-3">
-      <h2 class="text-lg font-semibold">{i18n.t.analytics.dashboard.trend}</h2>
+      <h2 class="text-base font-semibold">{i18n.t.analytics.dashboard.trend}</h2>
       <DataTable
         columns={trendColumns}
         rows={report.trend}
@@ -294,7 +289,7 @@
 
     <section class="grid gap-6 xl:grid-cols-2">
       <div class="flex min-w-0 flex-col gap-3">
-        <h2 class="text-lg font-semibold">{i18n.t.analytics.dashboard.topPages}</h2>
+        <h2 class="text-base font-semibold">{i18n.t.analytics.dashboard.topPages}</h2>
         <DataTable columns={pageColumns} rows={report.topPages} getKey={(row) => `${row.path}:${row.title}`} empty={i18n.t.analytics.dashboard.empty}>
           {#snippet row(item, { cellClass })}
             <Table.Cell class={cellClass("path")}>{item.path}</Table.Cell>
@@ -305,7 +300,7 @@
         </DataTable>
       </div>
       <div class="flex min-w-0 flex-col gap-3">
-        <h2 class="text-lg font-semibold">{i18n.t.analytics.dashboard.channels}</h2>
+        <h2 class="text-base font-semibold">{i18n.t.analytics.dashboard.channels}</h2>
         <DataTable columns={channelColumns} rows={report.channels} getKey={(row) => row.channel} empty={i18n.t.analytics.dashboard.empty}>
           {#snippet row(item)}
             <Table.Cell>{item.channel}</Table.Cell>
@@ -316,7 +311,7 @@
         </DataTable>
       </div>
       <div class="flex min-w-0 flex-col gap-3">
-        <h2 class="text-lg font-semibold">{i18n.t.analytics.dashboard.devices}</h2>
+        <h2 class="text-base font-semibold">{i18n.t.analytics.dashboard.devices}</h2>
         <DataTable columns={deviceColumns} rows={report.devices} getKey={(row) => row.device} empty={i18n.t.analytics.dashboard.empty}>
           {#snippet row(item)}
             <Table.Cell>{item.device}</Table.Cell>
@@ -326,7 +321,7 @@
         </DataTable>
       </div>
       <div class="flex min-w-0 flex-col gap-3">
-        <h2 class="text-lg font-semibold">{i18n.t.analytics.dashboard.realtimePages}</h2>
+        <h2 class="text-base font-semibold">{i18n.t.analytics.dashboard.realtimePages}</h2>
         <DataTable
           columns={[
             { key: "path", label: i18n.t.analytics.dashboard.page, icon: FileTextIcon, sortable: true },

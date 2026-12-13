@@ -300,6 +300,7 @@ legacy PodoKit 0.x applications.
 - [Runtime providers](docs/providers.md)
 - [Updating](docs/updating.md)
 - [Development](docs/development.md)
+- [Design principles](docs/design.md)
 - [Testing](docs/testing.md)
 - [Deployment](docs/deployment.md)
 - [Reporting a bug](docs/reporting-bugs.md)

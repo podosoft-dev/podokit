@@ -10,7 +10,8 @@
   ],
   "requiredProjectFiles": [
     "apps/web/src/lib/components/ui/textarea/index.ts",
-    "apps/web/src/lib/components/ui/textarea/textarea.svelte"
+    "apps/web/src/lib/components/ui/textarea/textarea.svelte",
+    "apps/web/src/lib/components/page-header.svelte"
   ],
   "targetApp": "web",
   "dependencies": {

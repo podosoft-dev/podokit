@@ -1,4 +1,6 @@
 <script lang="ts">
+  import StatusChip from "#lib/components/status-chip.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import MonitorSmartphoneIcon from "@lucide/svelte/icons/monitor-smartphone";
   import VenetianMaskIcon from "@lucide/svelte/icons/venetian-mask";
@@ -18,6 +20,7 @@
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import { KeysetPages, listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
+  import RowDetails from "#lib/components/row-details.svelte";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
   import { deviceLabel } from "#lib/device-label.js";
 
@@ -42,9 +45,9 @@
   const columns = $derived<DataTableColumn<AdminSession>[]>([
     { key: "user", label: i18n.t.adminSessions.user, icon: UserIcon },
     { key: "device", label: i18n.t.adminSessions.device, icon: MonitorSmartphoneIcon },
-    { key: "ip", label: i18n.t.adminSessions.ip, icon: GlobeIcon },
-    { key: "createdAt", label: i18n.t.adminSessions.since, icon: CalendarIcon },
-    { key: "expiresAt", label: i18n.t.adminSessions.expires, icon: CalendarIcon },
+    { key: "ip", label: i18n.t.adminSessions.ip, icon: GlobeIcon, hideBelow: "md" },
+    { key: "createdAt", label: i18n.t.adminSessions.since, icon: CalendarIcon, hideBelow: "lg" },
+    { key: "expiresAt", label: i18n.t.adminSessions.expires, icon: CalendarIcon, hideBelow: "md" },
     { key: "actions", label: "", class: "w-10" },
   ]);
 
@@ -109,7 +112,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <h1 class="flex items-center gap-2 text-2xl font-semibold"><LabelIcon icon={MonitorSmartphoneIcon} size="page" />{i18n.t.adminSessions.title}</h1>
+  <PageHeader title={i18n.t.adminSessions.title} />
 
   <TableToolbar
     {searchFields}
@@ -140,11 +143,13 @@
       <Table.Cell>
         <div class="flex items-center gap-2">
           <div class="font-medium">{r.userName}</div>
-          {#if r.impersonatedBy}<Badge variant="outline"><LabelIcon icon={VenetianMaskIcon} />{i18n.t.adminSessions.impersonated}</Badge>{/if}
+          {#if r.impersonatedBy}<StatusChip kind="info" icon={VenetianMaskIcon}>{i18n.t.adminSessions.impersonated}</StatusChip>{/if}
         </div>
         <div class="text-muted-foreground text-xs">{r.userEmail}</div>
       </Table.Cell>
-      <Table.Cell class="max-w-xs truncate" title={r.userAgent ?? ""}>{deviceLabel(r.userAgent) ?? r.userAgent ?? i18n.t.adminSessions.unknown}</Table.Cell>
+      <Table.Cell class="max-w-xs">
+        <div class="md:truncate" title={r.userAgent ?? ""}>{deviceLabel(r.userAgent) ?? r.userAgent ?? i18n.t.adminSessions.unknown}</div>
+      </Table.Cell>
       <Table.Cell class="text-muted-foreground">{r.ipAddress ?? "—"}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{formatDateTime(r.createdAt)}</Table.Cell>
       <Table.Cell class="text-muted-foreground">{formatDateTime(r.expiresAt)}</Table.Cell>
@@ -161,6 +166,13 @@
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </Table.Cell>
+    {/snippet}
+    {#snippet details(r)}
+      <!-- The columns a phone hides, repeated below the row. -->
+      <RowDetails items={[
+        { label: i18n.t.adminSessions.ip, value: r.ipAddress ?? "—" },
+        { label: i18n.t.adminSessions.expires, value: formatDateTime(r.expiresAt, { short: true }) },
+      ]} />
     {/snippet}
   </DataTable>
 </div>

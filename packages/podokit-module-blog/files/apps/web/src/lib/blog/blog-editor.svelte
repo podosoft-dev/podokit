@@ -158,7 +158,7 @@
         {/if}
       </div>
       {#if coverError}
-        <p class="text-destructive text-sm" role="alert">{coverError}</p>
+        <p class="text-status-danger text-sm" role="alert">{coverError}</p>
       {/if}
       {#if value.coverImage}
         <img

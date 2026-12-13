@@ -302,6 +302,22 @@ describe("create (integration against templates)", () => {
       files: Record<string, { tier: string }>;
     };
     expect(lock.files["AGENTS.md"].tier).toBe("owned");
+    // The design guide, its skill and the design-rules check travel with the app.
+    for (const path of [
+      "docs/DESIGN.md",
+      ".claude/skills/podokit-design/SKILL.md",
+      ".agents/skills/podokit-design/SKILL.md",
+      "apps/web/src/lib/design/design-rules.test.ts",
+      "apps/web/src/lib/design/contrast.test.ts",
+    ]) {
+      expect(lock.files[path]?.tier, path).toBe("managed");
+    }
+    expect(lock.files["apps/web/design-rules.json"]?.tier).toBe("owned");
+    expect(readFileSync(join(withAi, "AGENTS.md"), "utf8")).toContain("[`docs/DESIGN.md`](docs/DESIGN.md)");
+    const designSkill = readFileSync(join(withAi, ".claude/skills/podokit-design/SKILL.md"), "utf8");
+    expect(designSkill).toContain("name: podokit-design");
+    expect(designSkill).toContain("bun run --cwd apps/web test");
+    expect(designSkill).not.toContain("{{");
 
     const noAi = join(tmp(), "no-ai");
     create({ name: "no-ai", templatesDir: REPO_TEMPLATES, targetDir: noAi, ai: false });

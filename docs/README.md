@@ -24,6 +24,7 @@ The default server choices are PostgreSQL, Redis, S3, Redis events, and BullMQ.
 | --- | --- |
 | [Development](development.md) | Host/container development, template work, and release preparation |
 | [Testing](testing.md) | Unit, API, browser, and package-path verification |
+| [Design principles](design.md) | Tokens, type scale, status colours, page header, popups, contrast, and the design-rules check |
 | [Localization](localization.md) | JSON catalogs and locale commands |
 | [OAuth development](oauth-development.md) | Stable HTTPS callback origins and auth setup |
 | [Updating](updating.md) | Managed file ownership, update previews, and applying changes |

@@ -99,7 +99,7 @@ describe("owned files whose template changed", () => {
     expect(action(dir, "apps/api/src/main.ts")).toBe("review");
   });
 
-  it("counts owned files a lock without template hashes cannot judge, then records them", () => {
+  it("names owned files a lock without template hashes cannot judge, then records them", () => {
     const dir = project(REPO_TEMPLATES);
     writeFileSync(join(dir, HOME_PAGE), "<h1>Mine</h1>\n");
     const lock = readFilesLock(dir)!;
@@ -108,7 +108,10 @@ describe("owned files whose template changed", () => {
 
     const plan = planUpdate(dir, REPO_TEMPLATES);
     expect(plan.ownedWithoutTemplate).toEqual([HOME_PAGE]);
-    expect(plan.changes.find((change) => change.path === HOME_PAGE)?.action).toBe("skip");
+    expect(plan.changes.find((change) => change.path === HOME_PAGE)).toMatchObject({
+      action: "review",
+      note: `owned; differs from this version's template, see podo diff ${HOME_PAGE}`,
+    });
 
     applyUpdate(dir, REPO_TEMPLATES);
     expect(planUpdate(dir, REPO_TEMPLATES).ownedWithoutTemplate).toEqual([]);

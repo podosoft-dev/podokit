@@ -546,6 +546,7 @@ ships it, and never overwritten.
 | `apps/web/vite.extensions.ts` | `appViteConfig`, `appSvelteKitConfig` | Vite options merged into the managed `vite.config.ts`, and SvelteKit options passed to `sveltekit()` |
 | `apps/web/src/env.ts` | `variables` | Environment variables the web server reads, including those modules declare ([Environment variables](#environment-variables)) |
 | `apps/web/src/app.extensions.css` | | Styles the managed `app.css` imports last: `@source` paths, theme variable overrides, `@theme` entries, base styles ([UI foundation](#ui-foundation)) |
+| `apps/web/design-rules.json` | | Paths, ownership tiers, and the baseline of the design-rules check ([Design principles](design.md#design-rules-check)) |
 | `apps/web/src/lib/server/proxy-headers.ts` | `APP_FORWARDED_REQUEST_HEADERS`, `APP_RELAYED_RESPONSE_HEADERS` | [Proxy headers](#proxy-headers) |
 | `apps/web/src/lib/server/body-limits.ts` | `APP_BODY_LIMITS` | [Request body limits](#request-body-limits) |
 | `apps/web/src/lib/server/proxy-timeouts.ts` | `APP_PROXY_TIMEOUTS` | [Proxy deadlines per route](#proxy-deadlines-per-route) |
@@ -739,6 +740,17 @@ whose built components use Tailwind classes, since Tailwind does not scan
   --primary: oklch(0.48 0.2 300);
 }
 ```
+The managed `app.css` also defines the shared design tokens: derived surfaces
+(`bg-surface`, `bg-surface-recess`, `border-line-soft`, `bg-state-hover`,
+`bg-state-selected`, `bg-track`, `bg-scrim`), status colours
+(`text-status-success` and the other four kinds), the attention badge
+(`bg-attention text-attention-foreground`), and two type sizes, `text-2xs`
+(11px) and `text-ui` (13px). `#lib/components/status-chip.svelte` and
+`#lib/components/page-header.svelte` use them. See
+[Design principles](design.md); the generated app has the same guide in
+`docs/DESIGN.md` and a design-rules check configured by
+`apps/web/design-rules.json`.
+
 mode-watcher puts `dark` on `<html>` in dark mode and `light` in light mode, so a
 component library that follows either class, and falls back to the system
 setting without one, matches the theme the visitor chose.

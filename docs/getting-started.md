@@ -245,7 +245,8 @@ Kubernetes cluster. See [Deployment](deployment.md).
 ## AI coding agents
 
 Generated repositories include `AGENTS.md`, `CLAUDE.md`, editor pointers, and
-skills for Elysia, SvelteKit, modules, updates, and deployment. `.mcp.json`
+skills for Elysia, SvelteKit, design, modules, updates, and deployment, and the
+managed design guide `docs/DESIGN.md` that the design skill follows. `.mcp.json`
 configures `@podosoft/podokit-mcp` so compatible agents can inspect and manage
 the project without guessing its conventions. `AGENTS.md`, `CLAUDE.md`, and
 skills you add are yours; the `podokit-*` skills under `.claude/skills/` and

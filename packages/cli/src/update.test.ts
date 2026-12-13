@@ -573,6 +573,79 @@ describe("applyUpdate", () => {
     );
   });
 
+  it("gives an existing app the design guide, skill and check without touching owned files", () => {
+    const oldTemplates = oldTemplatesCopy();
+    const added = [
+      "docs/DESIGN.md",
+      ".claude/skills/podokit-design/SKILL.md",
+      ".agents/skills/podokit-design/SKILL.md",
+      "apps/web/src/lib/design/design-rules.ts",
+      "apps/web/src/lib/design/design-rules.test.ts",
+    ];
+    const config = "apps/web/design-rules.json";
+    // Template paths spell dotfiles as `dot-<name>`.
+    for (const path of [...added, config]) {
+      rmSync(join(oldTemplates, "fullstack", path.replace(/^\.(claude|agents)\//, "dot-$1/")));
+    }
+    const project = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: oldTemplates, targetDir: project });
+    for (const path of [...added, config]) expect(existsSync(join(project, path)), path).toBe(false);
+    const agents = join(project, "AGENTS.md");
+    writeFileSync(agents, "# My own agent guidance\n");
+
+    const plan = planUpdate(project, REPO_TEMPLATES);
+    for (const path of added) {
+      expect(plan.changes.find((change) => change.path === path), path).toMatchObject({
+        action: "add",
+        tier: "managed",
+      });
+    }
+    expect(plan.changes.find((change) => change.path === "docs/DESIGN.md")?.note).toContain("adopt");
+    expect(plan.changes.find((change) => change.path === config)).toMatchObject({
+      action: "add",
+      tier: "owned",
+    });
+
+    applyUpdate(project, REPO_TEMPLATES);
+    for (const path of [...added, config]) expect(existsSync(join(project, path)), path).toBe(true);
+    expect(readFileSync(agents, "utf8")).toBe("# My own agent guidance\n");
+    expect(readFilesLock(project)?.files[config]?.tier).toBe("owned");
+  });
+
+  it("keeps the back-to-home link in an app whose owned admin layout predates the header link", () => {
+    const oldTemplates = oldTemplatesCopy();
+    const layoutPath = "apps/web/src/routes/(admin)/+layout.svelte";
+    const sidebarPath = "apps/web/src/lib/components/admin-sidebar.svelte";
+    // The layout of an earlier version: no header link, the sidebar keeps its own.
+    const oldLayout = join(oldTemplates, "modules/admin-dashboard/files", layoutPath);
+    writeFileSync(
+      oldLayout,
+      readFileSync(oldLayout, "utf8")
+        .replace(/\s*<Button[^>]*data-testid="admin-back-to-app"[\s\S]*?<\/Button>/, "")
+        .replace(" backLink={false}", ""),
+    );
+    const project = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: oldTemplates, targetDir: project });
+    addModule({ projectRoot: project, module: "admin-dashboard", modulesDir: join(oldTemplates, "modules") });
+    const before = readFileSync(join(project, layoutPath), "utf8");
+    expect(before).not.toContain("admin-back-to-app");
+
+    applyUpdate(project, REPO_TEMPLATES);
+
+    // The owned layout is untouched, so it still relies on the sidebar…
+    const layout = readFileSync(join(project, layoutPath), "utf8");
+    expect(layout).toBe(before);
+    expect(layout).not.toContain("backLink={false}");
+    // …and the updated managed sidebar still draws the link unless told not to.
+    const sidebar = readFileSync(join(project, sidebarPath), "utf8");
+    expect(sidebar).toMatch(/backLink = true/);
+    expect(sidebar).toMatch(/\{#if backLink\}[\s\S]*data-testid="admin-back-to-app"[\s\S]*\{\/if\}/);
+    // The layout PodoKit generates now draws it in the header and turns the sidebar's off.
+    const fresh = readFileSync(join(REPO_TEMPLATES, "modules/admin-dashboard/files", layoutPath), "utf8");
+    expect(fresh).toContain('data-testid="admin-back-to-app"');
+    expect(fresh).toContain("backLink={false}");
+  });
+
   function legacyAdminProject(): string {
     const templates = legacyAdminTemplatesCopy();
     const project = join(tmp(), "legacy-admin-app");
@@ -962,7 +1035,9 @@ describe("applyUpdate", () => {
     expect(action(updateSkill)).toBe("update");
     // The app edited it and the template did not change, so the edit stays.
     expect(action(deploySkill)).toBe("keep");
-    expect(action(routeSkill)).toBe("skip");
+    // Claimed by the app and edited; the lock has no template for it yet, so it
+    // is named for review and never written.
+    expect(action(routeSkill)).toBe("review");
     expect(action(appSkill)).toBeUndefined();
 
     const result = applyUpdate(dir, REPO_TEMPLATES, { oldTemplatesDir: oldTemplates });

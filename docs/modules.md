@@ -1513,6 +1513,14 @@ SvelteKit proxy relays the header to browser code. A cursor the API did not
 issue returns `400 INVALID_CURSOR`. `GET /audit-logs/actions` lists the recorded
 action codes for filter menus. The admin **Audit log** page uses both.
 
+The page shows each action by name, with the code as quiet text below it. PodoKit's
+actions are named in the `admin-dashboard` catalogues under `auditActions`, keyed by
+the code with dots as underscores. Name the actions your app records the same way in
+your own catalogue, `apps/web/src/lib/i18n/catalogs/app/<code>.json`, in every locale
+(`{ "auditActions": { "invoice_paid": "Paid an invoice" } }`). The app catalogue
+merges last, so the page finds your name before it falls back to the code; an action
+nobody names shows its code.
+
 The `IndexAuditLogFilters` migration backs these queries with
 `("createdAt", "id")`, `("action", "createdAt")`, `("actorEmail", "createdAt")`,
 and `("targetLabel", "createdAt")` indexes, replacing the initial single-column

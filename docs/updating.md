@@ -163,9 +163,13 @@ podo update --from ./previous-podokit/templates
 Copy what you want by hand. `--apply` leaves these files as they are, lists them
 again, and records the new template, so the next update reports only later
 changes. A file you ejected is reported the same way. Locks written before this
-record existed cannot tell an edit from a template change; the plan counts the
-owned files that differ from the new templates, and applying the update starts
-the record.
+record existed cannot tell an edit from a template change; the plan lists each
+owned file that differs from the new template as `review` too, with its own note,
+and applying the update starts the record:
+
+```text
+  review    AGENTS.md  (owned; differs from this version's template, see podo diff AGENTS.md)
+```
 
 The target module graph is authoritative. If a module gains a requirement,
 PodoKit applies the dependency first so services, imports, package dependencies,

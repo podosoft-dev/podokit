@@ -1117,6 +1117,32 @@ async function superviseWatch(
   }
 }
 
+/**
+ * Whether any of this project's containers is still running. A Compose client
+ * that ends abnormally (killed to get a shell back, a lost terminal) leaves the
+ * containers up; removing the gateway route then would break a running stack.
+ */
+function projectContainersRunning(runtime: DevRuntime, runner: CommandRunner): boolean {
+  const result = runner("docker", composeArgs(runtime, ["ps", "--status", "running", "--quiet"]), { capture: true });
+  return commandSucceeded(result) && result.stdout.trim().length > 0;
+}
+
+/**
+ * Remove the route when the Compose client ended, unless the project's
+ * containers are still running: then keep it, so the dev URL keeps working,
+ * and say how to stop the stack for real.
+ */
+function releaseRouteUnlessRunning(runtime: DevRuntime, runner: CommandRunner): void {
+  if (projectContainersRunning(runtime, runner)) {
+    process.stderr.write(
+      "The containers are still running, so the gateway route stays. Stop them with `podo dev down`; use `podo dev up -d` to run them without a terminal.\n",
+    );
+    return;
+  }
+  unregisterRoute(runtime);
+  stopGatewayWhenUnused(runner);
+}
+
 function stopGatewayWhenUnused(runner: CommandRunner): void {
   if (activeEntries().length > 0) return;
   runner("docker", ["rm", "--force", GATEWAY_CONTAINER], { capture: true });
@@ -1188,8 +1214,7 @@ export async function runDevCommand(
         throw new Error(`docker compose ${commands.watch.join(" ")} exited with status ${String(status)}.`);
       }
     } catch (error) {
-      unregisterRoute(runtime);
-      stopGatewayWhenUnused(runner);
+      releaseRouteUnlessRunning(runtime, runner);
       throw error;
     }
     return;
@@ -1203,8 +1228,7 @@ export async function runDevCommand(
       printDevUrls(runtime);
       runCompose(runtime, composeCommand("up", args, profiles), runner);
     } catch (error) {
-      unregisterRoute(runtime);
-      stopGatewayWhenUnused(runner);
+      releaseRouteUnlessRunning(runtime, runner);
       throw error;
     }
     return;

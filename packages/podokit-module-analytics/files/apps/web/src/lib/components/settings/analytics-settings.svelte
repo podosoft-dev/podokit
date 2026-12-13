@@ -95,7 +95,7 @@
 
 <div class="flex flex-col gap-4">
   <div>
-    <h2 class="text-lg font-semibold">{i18n.t.analytics.settings.title}</h2>
+    <h2 class="text-base font-semibold">{i18n.t.analytics.settings.title}</h2>
     <p class="text-muted-foreground text-sm">
       {i18n.t.analytics.settings.description}
     </p>

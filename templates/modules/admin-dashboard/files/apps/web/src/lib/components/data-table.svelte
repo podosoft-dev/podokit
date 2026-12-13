@@ -35,6 +35,24 @@
     xl: "max-xl:hidden",
   };
 
+  // A row's cells come from the page's snippet, so the table hides the cells of
+  // a `hideBelow` column by position. Tailwind only generates classes it finds
+  // written out, hence the literal list: the first twelve columns.
+  const HIDE_CELL_BELOW_CLASS: Record<DataTableBreakpoint, string[]> = {
+    sm: ["max-sm:[&>td:nth-child(1)]:hidden", "max-sm:[&>td:nth-child(2)]:hidden", "max-sm:[&>td:nth-child(3)]:hidden", "max-sm:[&>td:nth-child(4)]:hidden", "max-sm:[&>td:nth-child(5)]:hidden", "max-sm:[&>td:nth-child(6)]:hidden", "max-sm:[&>td:nth-child(7)]:hidden", "max-sm:[&>td:nth-child(8)]:hidden", "max-sm:[&>td:nth-child(9)]:hidden", "max-sm:[&>td:nth-child(10)]:hidden", "max-sm:[&>td:nth-child(11)]:hidden", "max-sm:[&>td:nth-child(12)]:hidden"],
+    md: ["max-md:[&>td:nth-child(1)]:hidden", "max-md:[&>td:nth-child(2)]:hidden", "max-md:[&>td:nth-child(3)]:hidden", "max-md:[&>td:nth-child(4)]:hidden", "max-md:[&>td:nth-child(5)]:hidden", "max-md:[&>td:nth-child(6)]:hidden", "max-md:[&>td:nth-child(7)]:hidden", "max-md:[&>td:nth-child(8)]:hidden", "max-md:[&>td:nth-child(9)]:hidden", "max-md:[&>td:nth-child(10)]:hidden", "max-md:[&>td:nth-child(11)]:hidden", "max-md:[&>td:nth-child(12)]:hidden"],
+    lg: ["max-lg:[&>td:nth-child(1)]:hidden", "max-lg:[&>td:nth-child(2)]:hidden", "max-lg:[&>td:nth-child(3)]:hidden", "max-lg:[&>td:nth-child(4)]:hidden", "max-lg:[&>td:nth-child(5)]:hidden", "max-lg:[&>td:nth-child(6)]:hidden", "max-lg:[&>td:nth-child(7)]:hidden", "max-lg:[&>td:nth-child(8)]:hidden", "max-lg:[&>td:nth-child(9)]:hidden", "max-lg:[&>td:nth-child(10)]:hidden", "max-lg:[&>td:nth-child(11)]:hidden", "max-lg:[&>td:nth-child(12)]:hidden"],
+    xl: ["max-xl:[&>td:nth-child(1)]:hidden", "max-xl:[&>td:nth-child(2)]:hidden", "max-xl:[&>td:nth-child(3)]:hidden", "max-xl:[&>td:nth-child(4)]:hidden", "max-xl:[&>td:nth-child(5)]:hidden", "max-xl:[&>td:nth-child(6)]:hidden", "max-xl:[&>td:nth-child(7)]:hidden", "max-xl:[&>td:nth-child(8)]:hidden", "max-xl:[&>td:nth-child(9)]:hidden", "max-xl:[&>td:nth-child(10)]:hidden", "max-xl:[&>td:nth-child(11)]:hidden", "max-xl:[&>td:nth-child(12)]:hidden"],
+  };
+
+  /** Classes for a body row that hide the cells of each `hideBelow` column. */
+  export function getDataTableRowClass<Row>(columns: DataTableColumn<Row>[]): string {
+    return columns
+      .flatMap((column, index) => (column.hideBelow ? [HIDE_CELL_BELOW_CLASS[column.hideBelow][index] ?? ""] : []))
+      .filter(Boolean)
+      .join(" ");
+  }
+
   export function getDataTableColumnClass<Row>(
     column: DataTableColumn<Row>,
   ): string | undefined {
@@ -65,6 +83,9 @@
     columns: DataTableColumn<Row>[];
     rows: Row[];
     row: Snippet<[Row, DataTableRowContext]>; // renders the <Table.Cell>s for one row
+    // What a phone hides with `hideBelow`, repeated for the row (usually a
+    // <RowDetails>). Drawn below the row across its full width, below `md` only.
+    details?: Snippet<[Row]>;
     getKey?: (row: Row, index: number) => string | number;
     empty?: string;
     ariaLabel?: string;
@@ -81,6 +102,7 @@
     columns,
     rows,
     row,
+    details,
     getKey = (_r, i) => i,
     empty = "No data.",
     ariaLabel,
@@ -110,6 +132,7 @@
   }
 
   const rowContext: DataTableRowContext = { cellClass };
+  const rowHideClass = $derived(getDataTableRowClass(columns));
 
   // The sort arrows' size, so an icon never makes a header taller than its row.
   const COLUMN_ICON_CLASS = "text-muted-foreground size-3.5";
@@ -137,19 +160,19 @@
   const count = $derived(total ?? rows.length);
 </script>
 
-<div class="rounded-md border">
+<div class="overflow-hidden rounded-lg border">
   <Table.Root aria-label={ariaLabel}>
-    <Table.Header>
-      <Table.Row>
+    <Table.Header class="bg-surface">
+      <Table.Row class="hover:bg-transparent">
         {#each columns as col (col.key)}
           <Table.Head
-            class={getDataTableColumnClass(col)}
+            class={cn("text-muted-foreground h-9 text-xs font-medium", getDataTableColumnClass(col))}
             aria-sort={sort?.key === col.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
           >
             {#if col.head}
               {@render col.head()}
             {:else if col.sortable}
-              <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 font-medium" onclick={() => toggle(col)}>
+              <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 text-xs font-medium" onclick={() => toggle(col)}>
                 {#if col.icon}<LabelIcon icon={col.icon} class={COLUMN_ICON_CLASS} />{/if}
                 {col.label}
                 {#if sort?.key === col.key}
@@ -173,10 +196,20 @@
     </Table.Header>
     <Table.Body>
       {#each view as r, i (getKey(r, i))}
-        <Table.Row>{@render row(r, rowContext)}</Table.Row>
+        <!-- On a phone a cell wraps, anywhere if it must (a long address), so a
+             row never scrolls sideways; wider screens keep one line per cell. -->
+        <Table.Row class={cn("text-ui h-11 [&>td]:py-1 max-md:[&>td]:whitespace-normal max-md:[&>td]:wrap-anywhere", details && "max-md:border-b-0", rowHideClass)}>{@render row(r, rowContext)}</Table.Row>
+        {#if details}
+          <!-- ⚠ A row of its own, not a list inside the first cell: a phone gives that
+               cell a third of the screen, which cut a date and time ("Expires 12/1…").
+               Spanning every column, a value gets the row's full width. -->
+          <Table.Row data-slot="row-details-row" class="hover:bg-transparent md:hidden">
+            <Table.Cell colspan={columns.length} class="pt-0 pb-2">{@render details(r)}</Table.Cell>
+          </Table.Row>
+        {/if}
       {:else}
         <Table.Row>
-          <Table.Cell colspan={columns.length} class="text-muted-foreground py-8 text-center">{empty}</Table.Cell>
+          <Table.Cell colspan={columns.length} class="text-muted-foreground text-ui py-8 text-center">{empty}</Table.Cell>
         </Table.Row>
       {/each}
     </Table.Body>

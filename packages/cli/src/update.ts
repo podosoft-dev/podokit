@@ -59,6 +59,11 @@ import {
  * merging) is a later step (see ADR-0009).
  */
 
+/** Notes for files whose first arrival asks the reader to do something. */
+const ADDED_NOTES: Record<string, string> = {
+  "docs/DESIGN.md": "new in this version: the design principles; read it, and follow its last section to adopt them",
+};
+
 /**
  * What an update does to a file. `keep` is an edited file with nothing to merge
  * into it (its template did not change, or this version stops generating it);
@@ -66,6 +71,7 @@ import {
  * merges it. `conflict` is a known blocker: a module path migration that cannot
  * apply, or a merge that `predictMerges` found would leave conflict markers.
  */
+
 export type Action =
   | "review"
   | "update"
@@ -500,7 +506,19 @@ export function planUpdate(
             continue;
           }
           // The lock never records files under .podokit/, so only judge tracked files.
-          if (!recorded && locked) ownedWithoutTemplate.push(path);
+          // A lock written before template hashes were recorded cannot tell a
+          // template change from the application's own edit: name the file
+          // anyway, so the owner sees which owned files to compare.
+          if (!recorded && locked) {
+            ownedWithoutTemplate.push(path);
+            changes.push({
+              path,
+              tier,
+              action: "review",
+              note: `owned; differs from this version's template, see podo diff ${path}`,
+            });
+            continue;
+          }
         }
       }
       const explicitlyOwned = ownedGlobs.some(
@@ -535,7 +553,7 @@ export function planUpdate(
 
     // New file added upstream.
     if (disk === null) {
-      changes.push({ path, tier, action: "add", note: "new in this version" });
+      changes.push({ path, tier, action: "add", note: ADDED_NOTES[path] ?? "new in this version" });
       continue;
     }
 
