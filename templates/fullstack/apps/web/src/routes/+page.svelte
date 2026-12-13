@@ -26,7 +26,7 @@
 
 <main class="mx-auto flex min-h-full max-w-2xl flex-col gap-6 p-8">
   <div>
-    <h1 class="text-3xl font-bold">{{projectName}}</h1>
+    <h1 class="text-xl font-semibold">{{projectName}}</h1>
     <p class="text-muted-foreground text-sm">Your PodoKit application is ready.</p>
   </div>
 

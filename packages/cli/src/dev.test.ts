@@ -454,6 +454,37 @@ describe("PodoKit development gateway", () => {
     );
   });
 
+  it.each([
+    ["keeps", "abc123\n", true],
+    ["removes", "", false],
+  ])("%s the gateway route when an attached up ends abnormally", async (_label, running, kept) => {
+    const root = project();
+    const devHome = temporaryDirectory("podokit-dev-home-");
+    process.env.PODOKIT_DEV_HOME = devHome;
+    let gatewayExists = false;
+    const runner: CommandRunner = (_command, args) => {
+      if (args[0] === "info") return { status: 0, stdout: "27.0.0\n", stderr: "" };
+      if (args[0] === "inspect") return { status: gatewayExists ? 0 : 1, stdout: gatewayExists ? "1 true 2\n" : "", stderr: "" };
+      if (args[0] === "run") gatewayExists = true;
+      // The attached Compose client was killed (SIGKILL); the containers may still run.
+      if (args[0] === "compose" && args.includes("up")) return { status: 137, stdout: "", stderr: "" };
+      if (args[0] === "compose" && args.includes("ps")) return { status: 0, stdout: running, stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const runtime = resolveDevRuntime(root);
+    const errors: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => (errors.push(String(chunk)), true)) as typeof process.stderr.write;
+    try {
+      await expect(runDevCommand(root, "up", [], runner)).rejects.toThrow(/status 137/);
+    } finally {
+      process.stderr.write = write;
+    }
+    expect(existsSync(join(devHome, "routes", `${runtime.routeId}.yml`))).toBe(kept);
+    expect(existsSync(join(devHome, "projects", `${runtime.routeId}.json`))).toBe(kept);
+    expect(errors.join("").includes("podo dev down")).toBe(kept);
+  });
+
   it("starts a detached stack through the shared gateway", async () => {
     const root = project();
     const devHome = temporaryDirectory("podokit-dev-home-");

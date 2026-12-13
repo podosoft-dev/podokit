@@ -12,7 +12,7 @@ test("the first render does not embed the message catalogs", async ({ page }) =>
   const response = await page.request.get("/admin");
   expect(response.ok()).toBeTruthy();
   const html = await response.text();
-  expect(html).toContain("Dashboard");
+  expect(html).toContain("Overview");
   // A catalog key name only appears in serialized catalog data, never in markup.
   expect(html).not.toContain("namePlaceholder");
 });
@@ -32,14 +32,14 @@ test("client navigation keeps the server checks without resending messages", asy
     },
   );
   await ready(page, "/admin");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
 
   const sidebar = page.locator('[data-sidebar="sidebar"]');
   const stops: Array<[link: string, path: string, heading: string]> = [
     ["Users", "/admin/users", "Users"],
-    ["Sessions", "/admin/sessions", "User sessions"],
+    ["Sessions", "/admin/sessions", "Sessions"],
     ["Settings", "/admin/settings", "Settings"],
-    ["Overview", "/admin", "Dashboard"],
+    ["Overview", "/admin", "Overview"],
   ];
   for (const [link, path, heading] of stops) {
     const data = new Promise<string>((resolve) => pending.set(`${path}/__data.json`, resolve));
@@ -47,8 +47,8 @@ test("client navigation keeps the server checks without resending messages", asy
     const body = await data;
     expect(body).not.toContain('"messages"');
     expect(body.length).toBeLessThan(20_000);
-    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
   }
 
-  await expect(sidebar.getByRole("link", { name: "Back to home" })).toBeVisible();
+  await expect(page.getByTestId("admin-back-to-app")).toBeVisible();
 });

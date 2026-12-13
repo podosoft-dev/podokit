@@ -2,7 +2,7 @@ import { createRawSnippet } from "svelte";
 import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import TypeIcon from "@lucide/svelte/icons/type";
-import DataTable, { type DataTableColumn, type DataTableRowContext } from "./data-table.svelte";
+import DataTable, { getDataTableRowClass, type DataTableColumn, type DataTableRowContext } from "./data-table.svelte";
 
 type Row = { name: string };
 
@@ -11,6 +11,38 @@ const row = createRawSnippet<[Row, DataTableRowContext]>((item) => ({
 }));
 
 describe("DataTable", () => {
+  it("hides the body cells of a hideBelow column by its position", () => {
+    const columns: DataTableColumn<Row>[] = [
+      { key: "name", label: "Name" },
+      { key: "ip", label: "IP", hideBelow: "md" },
+    ];
+
+    const { body } = render(DataTable<Row>, { props: { columns, rows: [{ name: "Ada" }], row, perPage: 0 } });
+
+    const bodyRow = body.match(/<tbody[\s\S]*?<tr\b[^>]*?class="([^"]*)"/)?.[1] ?? "";
+    expect(bodyRow).toContain("max-md:[&amp;>td:nth-child(2)]:hidden");
+    expect(bodyRow).not.toContain("nth-child(1)");
+    expect(getDataTableRowClass(columns)).toBe("max-md:[&>td:nth-child(2)]:hidden");
+  });
+
+  it("draws a row's details below it across every column, on a phone only", () => {
+    const columns: DataTableColumn<Row>[] = [
+      { key: "name", label: "Name" },
+      { key: "ip", label: "IP", hideBelow: "md" },
+    ];
+    const details = createRawSnippet<[Row]>((item) => ({ render: () => `<dl>${item().name} details</dl>` }));
+
+    const { body } = render(DataTable<Row>, { props: { columns, rows: [{ name: "Ada" }], row, details, perPage: 0 } });
+
+    const rows = body.match(/<tbody[\s\S]*<\/tbody>/)?.[0].match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("max-md:border-b-0");
+    expect(rows[1]).toContain('data-slot="row-details-row"');
+    expect(rows[1]).toContain("md:hidden");
+    expect(rows[1]).toMatch(/<td\b[^>]*colspan="2"/);
+    expect(rows[1]).toContain("Ada details");
+  });
+
   it("renders a column's header snippet in place of its label and sort button", () => {
     const head = createRawSnippet(() => ({ render: () => '<input type="checkbox" aria-label="Select all rows">' }));
     const columns: DataTableColumn<Row>[] = [

@@ -490,10 +490,12 @@ Define columns and render each row's cells with a `row` snippet:
 </DataTable>
 ```
 
-For responsive tables, set `hideBelow` to `sm`, `md`, `lg`, or `xl` and apply
-the row context's `cellClass(columnKey)` to the matching cell. The header and
-cell then share the same static Tailwind class, so hiding a column cannot shift
-the remaining cells. Existing one-argument row snippets remain valid when no
+For responsive tables, set `hideBelow` to `sm`, `md`, `lg`, or `xl`. `DataTable`
+hides the column's header and, by position, its cell in every row, so hiding a
+column cannot shift the remaining cells; the row context's `cellClass(columnKey)`
+still applies the same class when a snippet wants it. Below `md` cells wrap, so a
+table never scrolls sideways on a phone; repeat the values a phone hides inside
+the row or its menu (docs/design.md, "Lists"). Existing one-argument row snippets remain valid when no
 responsive column behavior is needed. Give each table an `ariaLabel` when a
 page or dialog can contain more than one table; tests should scope pagination
 and row assertions to that table.
@@ -579,9 +581,15 @@ Pair a `TableToolbar` with the `DataTable` for list views that need search or
 filters, so the toolbar looks and behaves the same everywhere:
 
 ```
-Filter | Role [select]  Status [select]
-Search | [Email v] [input]  [ Search ]
+[Email v] [input        ] [ Search ]   [Role  All v] [Status  All v]
 ```
+
+It is one quiet row with no box: the search group first, the filters after it,
+wrapping only when the row does not fit. On a phone the search group takes the
+first row and each filter its own, all from the same left edge, 44px tall on
+touch. A filter's name is part of its control ("Role All"); `filterHeading` and
+`searchHeading` name the filter group and the search form for screen readers.
+Without filters or search fields the toolbar renders nothing.
 
 - The **search field is a `select`** (`searchFields`), so a page can search by
   Email, Name, ... — free-text columns that can't be a filter.

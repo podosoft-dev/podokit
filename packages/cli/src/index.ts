@@ -289,9 +289,9 @@ function writeOwnedTemplateNotes(plan: UpdatePlan, templatesDir: string, from?: 
   }
   if (plan.ownedWithoutTemplate.length) {
     process.stdout.write(
-      `\n${plan.ownedWithoutTemplate.length} owned file(s) differ from this version's templates, and the lock does not record ` +
-        "the template they came from. podo diff <path> shows the difference; applying this update records the template " +
-        "so the next update reports only real template changes.\n",
+      `\n${plan.ownedWithoutTemplate.length} owned file(s) marked "differs from this version's template" come from a lock ` +
+        "that does not record their template, so podo cannot tell a template change from your own edit. podo diff <path> " +
+        "shows the difference; applying this update records the template so the next update reports only real template changes.\n",
     );
   }
 }
@@ -868,7 +868,7 @@ async function main(argv: string[]): Promise<void> {
         }
         if (result.review.length) {
           process.stdout.write(
-            "\nThe template changed for these files you own; they were left as they are. " +
+            "\nThese files you own differ from the new template; they were left as they are. " +
               "Compare each with podo diff <path>:\n" +
               result.review.map((f) => `  ${f}`).join("\n") +
               "\n",

@@ -55,7 +55,7 @@
 
 <main class="mx-auto flex min-h-full max-w-xl flex-col gap-6 p-8">
   <div>
-    <h1 class="text-3xl font-bold">{{projectName}}</h1>
+    <h1 class="text-xl font-semibold">{{projectName}}</h1>
     <p class="text-muted-foreground text-sm">Your PodoKit application is ready.</p>
   </div>
 
@@ -71,7 +71,7 @@
       </form>
 
       {#if error}
-        <p class="text-destructive text-sm">{error}</p>
+        <p class="text-status-danger text-sm">{error}</p>
       {/if}
 
       <ul class="divide-border flex flex-col divide-y">

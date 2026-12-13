@@ -217,6 +217,11 @@ bun run build
 bun run --cwd apps/api contract
 ```
 
+Before a release, generate the app with CI's module list as well (the `--add`
+list in `.github/workflows/ci.yml`, "Verify a Bun-only generated app"): a
+module's managed files and catalogue only reach the app's tests when it is
+installed, so an app with `admin-dashboard` alone cannot show their failures.
+
 A fresh install resolves the newest `@types/bun`, while existing apps keep the
 version their lockfile holds. When a change touches managed TypeScript, also
 type-check with the lowest version the template's range allows, as CI does:

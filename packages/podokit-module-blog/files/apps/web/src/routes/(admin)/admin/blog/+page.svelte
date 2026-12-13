@@ -10,6 +10,7 @@
     type BlogDraft, type BlogEditorLabels, type BlogPost,
   } from "#lib/blog.js";
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
+  import PageHeader from "#lib/components/page-header.svelte";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -87,10 +88,9 @@
 </script>
 
 <div class="flex flex-col gap-6 p-6">
-  <div class="flex items-center justify-between gap-4">
-    <div><h1 class="text-2xl font-semibold tracking-tight">{i18n.t.blog.title}</h1><p class="text-muted-foreground text-sm">{i18n.t.blog.adminSubtitle}</p></div>
-    <Button onclick={openCreate}>{i18n.t.blog.newPost}</Button>
-  </div>
+  <PageHeader title={i18n.t.blog.title} description={i18n.t.blog.adminSubtitle}>
+    {#snippet actions()}<Button onclick={openCreate}>{i18n.t.blog.newPost}</Button>{/snippet}
+  </PageHeader>
 
   <DataTable
     {columns}
@@ -106,7 +106,7 @@
       <Table.Cell>{post.author}</Table.Cell>
       <Table.Cell><Badge variant={post.status === "published" ? "default" : "secondary"}>{post.status === "published" ? i18n.t.blog.published : i18n.t.blog.draft}</Badge></Table.Cell>
       <Table.Cell class="text-muted-foreground">{post.publishedAt ? new Date(post.publishedAt).toLocaleDateString(i18n.locale) : "—"}</Table.Cell>
-      <Table.Cell class="text-right"><Button size="sm" variant="ghost" onclick={() => openEdit(post)}>{i18n.t.blog.edit}</Button><Button size="sm" variant="ghost" class="text-destructive" onclick={() => (deleteTarget = post)}>{i18n.t.blog.delete}</Button></Table.Cell>
+      <Table.Cell class="text-right"><Button size="sm" variant="ghost" onclick={() => openEdit(post)}>{i18n.t.blog.edit}</Button><Button size="sm" variant="destructive" onclick={() => (deleteTarget = post)}>{i18n.t.blog.delete}</Button></Table.Cell>
     {/snippet}
   </DataTable>
 </div>

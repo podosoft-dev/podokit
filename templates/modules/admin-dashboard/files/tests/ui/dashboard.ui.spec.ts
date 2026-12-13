@@ -6,7 +6,7 @@ import { paths } from "../helpers/paths";
 // admin storageState (project default)
 test("overview shows the signed-in admin @smoke", async ({ page }) => {
   await page.goto("/admin");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   // email appears in the sidebar user menu too — scope to the main content.
   await expect(page.getByRole("main").getByText(ADMIN.email)).toBeVisible();
 });
@@ -32,7 +32,7 @@ test("sidebar navigates to sessions and account @smoke", async ({ page }) => {
   await ready(page, "/admin");
   await page.getByRole("link", { name: "Sessions" }).click();
   await expect(page).toHaveURL(/\/admin\/sessions/);
-  await expect(page.getByRole("heading", { name: "User sessions" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sessions", level: 1 })).toBeVisible();
   // Account is reached from the user menu at the bottom of the sidebar, not the nav
   await expect(page.getByRole("link", { name: "Account" })).toHaveCount(0);
   await page.getByTestId("sidebar-user-menu").click();
