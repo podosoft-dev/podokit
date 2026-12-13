@@ -206,6 +206,11 @@ shape as a user and is the required fresh-install gate.
 
 ### Tier 1: static and unit feedback
 
+Before opening a PR, run CI's `build` job in the repository root as
+`.github/workflows/ci.yml` lists it (`npm ci`, `npm run build`, `npm run lint`,
+`npm test`): it runs the repository's own script tests, which neither the CLI
+suite nor a generated app covers.
+
 Generate a local app and run the affected workspace gates:
 
 ```bash

@@ -1697,6 +1697,23 @@ auth budget, and registering `/api/auth` itself replaces it. The names
 registered. Applications that waited out `Retry-After` between upload chunks
 can give the upload routes their own budget instead.
 
+Each server-rendered page costs three runtime requests (the session, the site
+settings, and the account capabilities), counted per signed-in user, or per
+visitor address for an anonymous visitor; a request the web app only proxies
+to `/api` costs none. With the default `RATE_LIMIT_RUNTIME_MAX=1000` per minute a
+person can open about 330 pages a minute. Past that, the page answers `429` with
+the wait the API gave, not `503`.
+
+Better Auth also limits its own routes, in production only, per client address
+and path: 100 requests per 10 seconds, and 3 per 10 seconds for sign-in,
+sign-up, and password or email changes (3 per 60 seconds for reset and
+verification emails). Those rules stay. The generated `auth.ts` leaves
+`/get-session` out of that limiter (`rateLimit.customRules`), so the session read
+behind every page is counted once, per user, by the runtime budget, and people
+behind one address do not share 100 page loads per 10 seconds. Better Auth
+answers its 429 with `X-Retry-After`; the page passes either header on as
+`Retry-After`.
+
 ### `turnstile`
 
 A [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) human
