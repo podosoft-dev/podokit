@@ -1,5 +1,15 @@
 # @podosoft/podokit
 
+## 1.13.2
+
+### Patch Changes
+
+- [#331](https://github.com/podosoft-dev/podokit/pull/331) [`2ca1f2e`](https://github.com/podosoft-dev/podokit/commit/2ca1f2e3291baf11041a65fbe040de6ce785cb9e) Thanks [@dependabot](https://github.com/apps/dependabot)! - Require Better Auth 1.7.30 or newer in the API client and generated auth module, with matching API key, passkey, and OAuth provider integrations. The update keeps a resent email, phone, or two-factor code valid, reports an error when a session or user could not be removed, and lets `/sign-out` and other requests without a body through on servers that pass an empty body stream.
+
+- [#364](https://github.com/podosoft-dev/podokit/pull/364) [`bc232ac`](https://github.com/podosoft-dev/podokit/commit/bc232acd79c0bc2532f3db21d63c06c813858ed7) Thanks [@korone00](https://github.com/korone00)! - Let `LocalObjectStore` store several objects at once under a folder that does not exist yet. Two puts that both found a parent folder missing both tried to create it, and the slower one failed with `EEXIST`, so its object was not stored: in an app with local storage, files a new user uploaded at the same time could fail with a 500. The store now accepts a folder another call created in the meantime, and still refuses a symbolic link or a file in its place.
+- Updated dependencies [[`bc232ac`](https://github.com/podosoft-dev/podokit/commit/bc232acd79c0bc2532f3db21d63c06c813858ed7)]:
+  - @podosoft/podokit-runtime@0.6.1
+
 ## 1.13.1
 
 ### Patch Changes

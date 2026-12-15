@@ -1,5 +1,11 @@
 # @podosoft/podokit-runtime
 
+## 0.6.1
+
+### Patch Changes
+
+- [#364](https://github.com/podosoft-dev/podokit/pull/364) [`bc232ac`](https://github.com/podosoft-dev/podokit/commit/bc232acd79c0bc2532f3db21d63c06c813858ed7) Thanks [@korone00](https://github.com/korone00)! - Let `LocalObjectStore` store several objects at once under a folder that does not exist yet. Two puts that both found a parent folder missing both tried to create it, and the slower one failed with `EEXIST`, so its object was not stored: in an app with local storage, files a new user uploaded at the same time could fail with a 500. The store now accepts a folder another call created in the meantime, and still refuses a symbolic link or a file in its place.
+
 ## 0.6.0
 
 ### Minor Changes
