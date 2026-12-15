@@ -662,6 +662,12 @@ example, `0.1.x` → `0.2.0`, outside `^0.1.0`) therefore updates generated apps
 module manifests as well as workspace dependents. This PR just sits there,
 growing, publishing nothing.
 
+The synchronization also copies the Better Auth range in
+`packages/api-client/package.json` to the generated auth module. Dependabot
+raises only the API client's range, so run `npm run sync:template-deps` on such a
+PR and commit the result. CI runs `npm run check:template-deps`, which lists the
+template manifests that differ and changes nothing.
+
 The Version workflow explicitly dispatches CI and
 `scripts/e2e-ci.mjs --package-smoke` for the generated branch. Explicit dispatch
 is necessary because GitHub suppresses recursive workflow runs for branches
