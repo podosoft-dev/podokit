@@ -87,9 +87,9 @@ clients that call the API with a key.
 
 ## Authentication upgrades
 
-The client requires Better Auth 1.7.26 or newer within the 1.x release line, with
+The client requires Better Auth 1.7.30 or newer within the 1.x release line, with
 matching API key and passkey plugins. Upgrade the backend and its integrations
-together. See [the application upgrade guidance](../../docs/updating.md#better-auth-1726).
+together. See [the application upgrade guidance](../../docs/updating.md#better-auth-1730).
 If you are upgrading from before 1.7.7, follow the
 [verification and OAuth state migration guidance](../../docs/updating.md#better-auth-177-security-update)
 for pending Magic Links and OAuth/SAML sign-ins.

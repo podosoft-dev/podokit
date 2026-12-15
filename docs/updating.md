@@ -434,12 +434,31 @@ customization moved from `message` and `errorMap` to `error`, and
 string formats such as `z.string().email()` are now top-level functions such as
 `z.email()` (the old forms still work but are deprecated).
 
-### Better Auth 1.7.26
+### Better Auth 1.7.30
 
-New authentication modules and the API client require Better Auth 1.7.26 or
+New authentication modules and the API client require Better Auth 1.7.30 or
 newer. For existing applications, update the Better Auth, API key, passkey, and
 OAuth provider dependencies together and regenerate the lockfile with
-`bun install`. [Better Auth 1.7.26](https://github.com/better-auth/better-auth/releases/tag/v1.7.26)
+`bun install`.
+
+The generated code needs no changes. Check the application's own code for the
+following:
+
+- Better Auth plugins or code that use the result of `createVerificationValue`
+  or `updateVerificationByIdentifier` must handle `null`
+  ([1.7.29](https://github.com/better-auth/better-auth/releases/tag/v1.7.29)).
+- With several JWT signing algorithms in `jwks.keyPairConfigs`, tokens are now
+  signed with a key for the primary `jwks.keyPairConfig.alg`. Verifiers that
+  hard-code the earlier algorithm, or never refetch the JWKS for an unknown
+  `kid`, need an update
+  ([1.7.27](https://github.com/better-auth/better-auth/releases/tag/v1.7.27)).
+- Revoking a session and deleting a user now return an error when the session or
+  user is still there afterwards, instead of reporting success
+  ([1.7.28](https://github.com/better-auth/better-auth/releases/tag/v1.7.28)).
+
+### Better Auth 1.7.26
+
+[Better Auth 1.7.26](https://github.com/better-auth/better-auth/releases/tag/v1.7.26)
 rejects expired two-factor sign-in challenges before sending an OTP or
 counting a failed attempt.
 
