@@ -40,7 +40,29 @@ function replaceDependencyRange(source, name, currentRange, nextRange) {
   return updated;
 }
 
-export function syncTemplateDependencyRanges(repoRoot) {
+function externalDependencyRanges(repoRoot) {
+  const { dependencies } = readJson(resolve(repoRoot, "packages/api-client/package.json"));
+  const names = ["better-auth", "@better-auth/api-key", "@better-auth/passkey"];
+  const ranges = new Map();
+  for (const name of names) {
+    const range = dependencies?.[name];
+    if (typeof range !== "string" || !range.trim()) {
+      throw new Error(`Missing dependency range: ${name} in api-client`);
+    }
+    ranges.set(name, range);
+  }
+  const authRange = ranges.get("better-auth");
+  for (const name of names) {
+    if (ranges.get(name) !== authRange) {
+      throw new Error(`Better Auth dependency mismatch: ${name} (${ranges.get(name)}) != ${authRange}`);
+    }
+  }
+  ranges.set("@better-auth/oauth-provider", authRange);
+  return ranges;
+}
+
+export function syncTemplateDependencyRanges(repoRoot, { check = false } = {}) {
+  const externalRanges = externalDependencyRanges(repoRoot);
   const packageVersions = new Map();
   const packagesRoot = resolve(repoRoot, "packages");
   for (const entry of readdirSync(packagesRoot, { withFileTypes: true })) {
@@ -66,8 +88,8 @@ export function syncTemplateDependencyRanges(repoRoot) {
         // Raise the minimum even while the old range still accepts the version.
         // Existing apps keep their lockfile entry until the range excludes it,
         // and templates may use APIs that only the current version provides.
-        const nextRange = `^${version}`;
-        if (version && typeof range === "string" && range !== nextRange) {
+        const nextRange = externalRanges.get(name) ?? (version ? `^${version}` : undefined);
+        if (nextRange && typeof range === "string" && range !== nextRange) {
           updates.set(`${name}\0${range}`, { name, currentRange: range, nextRange });
         }
       }
@@ -82,7 +104,7 @@ export function syncTemplateDependencyRanges(repoRoot) {
           update.nextRange,
         );
       }
-      writeFileSync(path, source);
+      if (!check) writeFileSync(path, source);
       updatedFiles.push(relative(repoRoot, path));
     }
   }
@@ -93,9 +115,14 @@ export function syncTemplateDependencyRanges(repoRoot) {
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const repoRoot = resolve(dirname(scriptPath), "..");
-  const updatedFiles = syncTemplateDependencyRanges(repoRoot);
-  if (updatedFiles.length === 0) {
-    console.log("Template dependency ranges already match workspace package versions.");
+  const check = process.argv.includes("--check");
+  const updatedFiles = syncTemplateDependencyRanges(repoRoot, { check });
+  if (check && updatedFiles.length > 0) {
+    console.error("Template dependency ranges are out of sync. Run npm run sync:template-deps:");
+    for (const path of updatedFiles) console.error(`- ${path}`);
+    process.exitCode = 1;
+  } else if (updatedFiles.length === 0) {
+    console.log("Template dependency ranges already match their source ranges.");
   } else {
     console.log(`Updated template dependency ranges in ${updatedFiles.length} file(s):`);
     for (const path of updatedFiles) console.log(`- ${path}`);

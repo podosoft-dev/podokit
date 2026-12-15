@@ -20,6 +20,11 @@ test("raises PodoKit ranges in generated app and module manifests to the current
     writeJson(join(repoRoot, "packages/api-client/package.json"), {
       name: "@podosoft/podokit-api-client",
       version: "0.6.1",
+      dependencies: {
+        "better-auth": "^1.7.30",
+        "@better-auth/api-key": "^1.7.30",
+        "@better-auth/passkey": "^1.7.30",
+      },
     });
     writeJson(join(repoRoot, "templates/app/package.json"), {
       dependencies: {
@@ -68,3 +73,52 @@ test("raises PodoKit ranges in generated app and module manifests to the current
 function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
+
+test("synchronizes Better Auth ranges, checks without writing, and rejects client drift", () => {
+  const repoRoot = mkdtempSync(join(tmpdir(), "podokit-auth-ranges-"));
+  try {
+    const clientPath = join(repoRoot, "packages/api-client/package.json");
+    const manifestPath = join(repoRoot, "templates/modules/auth/module.manifest.json");
+    const client = {
+      name: "@podosoft/podokit-api-client",
+      version: "0.12.0",
+      dependencies: {
+        "better-auth": "^1.7.30",
+        "@better-auth/api-key": "^1.7.30",
+        "@better-auth/passkey": "^1.7.30",
+      },
+    };
+    writeJson(clientPath, client);
+    writeJson(manifestPath, {
+      dependencies: {
+        "better-auth": "^1.7.26",
+        "@better-auth/api-key": "^1.7.26",
+        "@better-auth/passkey": "^1.7.26",
+        "@better-auth/oauth-provider": "^1.7.26",
+        "@better-auth/utils": "^0.5.2",
+        pg: "^8.12.0",
+      },
+    });
+    const original = readFileSync(manifestPath, "utf8");
+    const changed = ["templates/modules/auth/module.manifest.json"];
+    assert.deepEqual(syncTemplateDependencyRanges(repoRoot, { check: true }), changed);
+    assert.equal(readFileSync(manifestPath, "utf8"), original);
+    assert.deepEqual(syncTemplateDependencyRanges(repoRoot), changed);
+    assert.deepEqual(readJson(manifestPath).dependencies, {
+      ...client.dependencies,
+      "@better-auth/oauth-provider": "^1.7.30",
+      "@better-auth/utils": "^0.5.2",
+      pg: "^8.12.0",
+    });
+    assert.deepEqual(syncTemplateDependencyRanges(repoRoot), []);
+    assert.deepEqual(syncTemplateDependencyRanges(repoRoot, { check: true }), []);
+    client.dependencies["@better-auth/passkey"] = "^1.7.31";
+    writeJson(clientPath, client);
+    assert.throws(() => syncTemplateDependencyRanges(repoRoot), /Better Auth dependency mismatch/);
+    delete client.dependencies["@better-auth/passkey"];
+    writeJson(clientPath, client);
+    assert.throws(() => syncTemplateDependencyRanges(repoRoot), /Missing dependency range/);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+});
