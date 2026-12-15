@@ -1,5 +1,11 @@
 # @podosoft/podokit-api-client
 
+## 0.12.1
+
+### Patch Changes
+
+- [#331](https://github.com/podosoft-dev/podokit/pull/331) [`2ca1f2e`](https://github.com/podosoft-dev/podokit/commit/2ca1f2e3291baf11041a65fbe040de6ce785cb9e) Thanks [@dependabot](https://github.com/apps/dependabot)! - Require Better Auth 1.7.30 or newer in the API client and generated auth module, with matching API key, passkey, and OAuth provider integrations. The update keeps a resent email, phone, or two-factor code valid, reports an error when a session or user could not be removed, and lets `/sign-out` and other requests without a body through on servers that pass an empty body stream.
+
 ## 0.12.0
 
 ### Minor Changes
