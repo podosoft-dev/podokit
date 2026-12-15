@@ -90,6 +90,28 @@ function isMissing(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
+async function assertRealDirectory(path: string): Promise<void> {
+  const details = await lstat(path);
+  if (details.isDirectory()) return;
+  const error = new Error("Object path contains a non-directory or symbolic link");
+  // A file where a directory would be means the key does not exist.
+  if (!details.isSymbolicLink()) Object.assign(error, { code: "ENOTDIR" });
+  throw error;
+}
+
+/**
+ * Creates one directory. When another call created the path first, it is checked
+ * like any existing parent: `recursive` would accept a symbolic link there.
+ */
+async function createDirectory(path: string): Promise<void> {
+  try {
+    await mkdir(path, { mode: 0o700 });
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+    await assertRealDirectory(path);
+  }
+}
+
 function uploadNotFound(uploadId: string): MultipartUploadError {
   return new MultipartUploadError("UPLOAD_NOT_FOUND", `Multipart upload ${uploadId} does not exist`);
 }
@@ -622,17 +644,10 @@ export class LocalObjectStore implements ObjectStore {
     for (const segment of fromRoot === "" ? [] : fromRoot.split(sep)) {
       current = join(current, segment);
       try {
-        const details = await lstat(current);
-        if (details.isSymbolicLink() || !details.isDirectory()) {
-          const error = new Error("Object path contains a non-directory or symbolic link");
-          // A file where a directory would be means the key does not exist.
-          if (!details.isSymbolicLink()) Object.assign(error, { code: "ENOTDIR" });
-          throw error;
-        }
+        await assertRealDirectory(current);
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        if (!create) throw error;
-        await mkdir(current, { mode: 0o700 });
+        if (!create || errorCode(error) !== "ENOENT") throw error;
+        await createDirectory(current);
       }
     }
   }
