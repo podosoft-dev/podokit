@@ -369,6 +369,19 @@ describe("LocalObjectStore", () => {
     await expect(store.list("", { limit: 1.5 })).rejects.toThrow("from 1 to 1000");
   });
 
+  it("stores objects put at the same time under a folder that does not exist yet", async () => {
+    // Each round needs a fresh root: only the first puts into a folder can race.
+    for (let round = 0; round < 20; round++) {
+      const store = new LocalObjectStore({ rootDirectory: await temporaryDirectory() });
+      const keys = Array.from({ length: 8 }, (_, index) => `new/nested/${index % 4}/${index}.txt`);
+      await Promise.all(keys.map((key) => store.put(key, key)));
+      for (const key of keys) {
+        const object = await store.get(key);
+        expect(await new Response(object?.body).text()).toBe(key);
+      }
+    }
+  });
+
   it("rejects traversal, absolute paths, reserved paths, and symlink escapes", async () => {
     const root = await temporaryDirectory();
     const outside = await temporaryDirectory();
