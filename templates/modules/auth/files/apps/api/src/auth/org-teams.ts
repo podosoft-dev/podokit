@@ -197,6 +197,14 @@ export class TeamService {
     });
   }
 
+  /** The organization a team belongs to, or null when there is no such team. */
+  async organizationOf(teamId: string): Promise<string | null> {
+    const [team] = await this.options.sql<Array<{ organizationId: string }>>`
+      SELECT "organizationId" FROM "team" WHERE "id" = ${teamId}
+    `;
+    return team?.organizationId ?? null;
+  }
+
   /**
    * A team's members, for any member of its organization. Better Auth's
    * `list-team-members` answers only to members of the team itself. A team

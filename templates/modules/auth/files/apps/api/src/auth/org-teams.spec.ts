@@ -327,17 +327,34 @@ describe("teams", () => {
           requireSession: async (request) => {
             const id = request.headers.get("x-test-user");
             if (!id) throw new AppException("AUTH_REQUIRED", "Authentication is required", 401);
-            return { user: { id, name: "Caller", email: "caller@example.com" }, session: {} };
+            const key = request.headers.get("x-test-key-organization");
+            return {
+              user: { id, name: "Caller", email: "caller@example.com" },
+              session: {},
+              ...(key === null ? {} : {
+                apiKey: { keyId: "key", name: null, userId: id, tier: "write", scopes: [], organizationId: key || null },
+              }),
+            };
           },
         },
         assertEnabled: async () => assertTeamsEnabled({ organization: true, teams: enabled }),
         teams,
         audit: membershipAudit(() => recorder),
       }));
-    const send = async (caller: Name | null, method: string, path: string, body?: unknown): Promise<[number, unknown]> => {
+    const send = async (
+      caller: Name | null,
+      method: string,
+      path: string,
+      body?: unknown,
+      keyOrganization?: string,
+    ): Promise<[number, unknown]> => {
       const response = await api.handle(new Request(`http://localhost${path}`, {
         method,
-        headers: { ...(caller ? { "x-test-user": people[caller].id } : {}), "content-type": "application/json" },
+        headers: {
+          ...(caller ? { "x-test-user": people[caller].id } : {}),
+          ...(keyOrganization === undefined ? {} : { "x-test-key-organization": keyOrganization }),
+          "content-type": "application/json",
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }));
       const content = await response.text();
@@ -369,6 +386,18 @@ describe("teams", () => {
       ip: null,
       metadata: { teamId, team: "Design", organizationId, organization: "acme" },
     });
+
+    // An API key made in another organization of the same person reaches no team here.
+    const [list, ...perTeam] = requests;
+    expect(await send("owner", list![0], list![1], undefined, "elsewhere")).toEqual([200, []]);
+    for (const [method, path, body] of perTeam) {
+      expect(await send("owner", method, path, body, "elsewhere")).toEqual([403, { code: "API_KEY_FORBIDDEN" }]);
+    }
+    for (const keyOrganization of [organizationId, ""]) {
+      const [status, teamsOfKey] = await send("owner", list![0], list![1], undefined, keyOrganization);
+      expect([status, (teamsOfKey as unknown[]).length > 0]).toEqual([200, true]);
+      expect((await send("owner", "GET", perTeam[0]![1], undefined, keyOrganization))[0]).toBe(200);
+    }
 
     // Nothing for a refused request, or one that changed nothing.
     recorded.length = 0;
