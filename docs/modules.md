@@ -2341,8 +2341,15 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
 - **Managers** — a custom `manager` member role (see `auth/org-permissions.ts`, alongside
   the built-in owner/admin/member). It's role-based, so an org can have **any number of
   managers**. Assign existing users as managers when creating an org, or from the manage
-  dialog. Because better-auth's `addMember` is server-only, the app exposes it through a
-  thin `POST /account/org-member` endpoint that delegates org authorization to better-auth.
+  dialog.
+- **Adding a member directly** — better-auth's `addMember` is a server-only call that checks
+  no permission of its own, so the app exposes it through `POST /account/org-member`, which
+  checks the caller first (`auth/org-members.ts`): their role in that organization must allow
+  creating members (owner, admin, or manager), and only an owner can add another owner. A
+  member without that permission gets 403 `ORGANIZATION_FORBIDDEN`, an unknown role gets 400
+  `ORGANIZATION_ROLE_INVALID`, and someone outside the organization gets the same 404
+  `ORGANIZATION_NOT_FOUND` as for an organization that does not exist. Call
+  `authorizeMemberAddition` before `addMember` in your own routes as well.
 
 - **Teams** — better-auth's organization teams are always mounted
   (`teams: { enabled: true }` in `auth.ts`), so the `team` and `teamMember` tables exist

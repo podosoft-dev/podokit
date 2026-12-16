@@ -30,6 +30,7 @@ import { apiKeyRoutes } from "./api-keys";
 import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
+import { assertOrganizationsEnabled, authorizeMemberAddition } from "./org-members";
 import { assertTeamsEnabled, listTeamMembersFor } from "./org-teams";
 import { LOCALE_MAX_LENGTH, normalizeUserLocale, userLocale } from "./account-locale";
 
@@ -166,14 +167,16 @@ const accountPlugin: AppPlugin = ({ services }) => {
       detail: { tags: ["account"], summary: "Update authentication configuration" },
     })
     .post("/account/org-member", async ({ request, body, set }) => {
-      await authService.requireSession(request);
+      assertOrganizationsEnabled(await settings.flags());
+      const session = await authService.requireSession(request);
+      const role = await authorizeMemberAddition(database.sql, session.user.id, body.organizationId, body.role);
       const api = getAuth().api as unknown as {
         addMember: (options: {
           body: { organizationId: string; userId: string; role: string };
           headers: Headers;
         }) => Promise<unknown>;
       };
-      const result = await api.addMember({ body, headers: request.headers });
+      const result = await api.addMember({ body: { ...body, role }, headers: request.headers });
       set.status = 201;
       return result;
     }, {
@@ -182,7 +185,12 @@ const accountPlugin: AppPlugin = ({ services }) => {
         userId: t.String({ minLength: 1 }),
         role: t.String({ minLength: 1 }),
       }),
-      detail: { tags: ["account"], summary: "Add an organization member" },
+      detail: {
+        tags: ["account"],
+        summary: "Add an organization member",
+        description: "Needs a role in the organization that may add members (owner, admin, or manager). " +
+          "Only an owner can add another owner.",
+      },
     })
     .get("/account/team-members", async ({ request, query }) => {
       assertTeamsEnabled(await settings.flags());
