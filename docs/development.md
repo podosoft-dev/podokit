@@ -511,7 +511,7 @@ same concept:
 |---|---|---|
 | name, title | `Type` | users, organizations, teams, members, passkeys, API keys, notification targets and deliveries, blog posts, analytics page titles |
 | email address | `AtSign` | users, team members |
-| role | `ShieldUser` | users |
+| role | `ShieldUser` | users, teams, team members |
 | status | `CircleDot` | users, account sessions, notification deliveries, blog posts |
 | any date or time | `Calendar` | joined, created, since, expires, when, updated, published, analytics date |
 | IP address | `Globe` | sessions, account sessions, audit log |
@@ -519,9 +519,9 @@ same concept:
 | user, actor, author | `User` | sessions, audit log, blog posts |
 | action, event | `Zap` | audit log, notification rules and deliveries, analytics key events |
 | audit target | `Target` | audit log |
-| count | `Hash` | notification delivery attempts |
+| count | `Hash` | team members, notification delivery attempts |
 | error | `CircleAlert` | notification deliveries |
-| organization | `Building2` | parent organization |
+| organization | `Building2` | parent organization, teams |
 | slug | `Tag` | organizations |
 | API key | `KeyRound` | API keys |
 | notification channel | `Radio` | notification targets, analytics channels |

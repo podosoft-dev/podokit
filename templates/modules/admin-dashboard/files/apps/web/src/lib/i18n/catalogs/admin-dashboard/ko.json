@@ -129,6 +129,7 @@
     "organizations": "조직",
     "audit": "감사 로그",
     "account": "계정",
+    "teams": "팀",
     "settings": "설정",
     "home": "홈으로 돌아가기",
     "signOut": "로그아웃"
@@ -154,7 +155,8 @@
     "pending": "초대를 수락하는 중…",
     "ok": "조직에 합류했습니다.",
     "error": "유효하지 않거나 만료된 초대입니다.",
-    "goToOrgs": "조직으로 이동"
+    "goToOrgs": "조직으로 이동",
+    "goToTeams": "팀으로 이동"
   },
   "organizations": {
     "title": "조직",
@@ -206,6 +208,41 @@
     "memberRemoved": "멤버를 제거했습니다",
     "email": "이메일",
     "backToTeams": "팀 목록으로"
+  },
+  "teams": {
+    "title": "팀",
+    "subtitle": "내가 속한 팀과 내가 관리하는 팀입니다.",
+    "team": "팀",
+    "organization": "조직",
+    "members": "멤버",
+    "yourRole": "내 역할",
+    "role": "역할",
+    "manager": "팀 관리자",
+    "member": "팀원",
+    "notInTeam": "팀원 아님",
+    "you": "나",
+    "total": "팀 {count}개",
+    "empty": "아직 속한 팀이 없습니다. 조직 매니저에게 추가를 요청하세요.",
+    "findMember": "이름이나 이메일로 찾기",
+    "find": "찾기",
+    "noMatch": "찾는 사람이 없습니다",
+    "noCandidates": "조직의 모든 멤버가 이 팀에 있습니다",
+    "actionsFor": "{name} 작업",
+    "makeManager": "팀 관리자로 지정",
+    "dismissManager": "팀 관리자 해제",
+    "managerAdded": "{name} 님을 팀 관리자로 지정했습니다",
+    "managerRemoved": "{name} 님을 팀 관리자에서 해제했습니다",
+    "leave": "팀 나가기",
+    "leaveTitle": "{team} 팀에서 나갈까요?",
+    "leaveDesc": "팀이 공유한 것을 더 이상 쓸 수 없습니다. 다시 들어오려면 관리자가 추가해야 합니다.",
+    "left": "{team} 팀에서 나왔습니다",
+    "errors": {
+      "TEAM_NOT_FOUND": "팀이 없어졌거나 볼 수 없는 팀입니다.",
+      "TEAM_FORBIDDEN": "이 팀을 변경할 권한이 없습니다.",
+      "TEAM_MEMBER_NOT_FOUND": "이미 팀에 없는 사람입니다.",
+      "TEAM_MEMBER_NOT_IN_ORGANIZATION": "이미 조직에 없는 사람입니다.",
+      "TEAMS_DISABLED": "팀 기능이 꺼져 있습니다."
+    }
   },
   "consent": {
     "title": "접근 승인",

@@ -1981,6 +1981,7 @@ OAuth, SMTP, and sign-up approval configuration.
 - **/admin/audit** (admin only) — the audit log of security-relevant actions.
 - **/admin/settings** (admin only) — enable/disable sign-in methods and configure OAuth providers, SMTP, sign-up approval, automatic logout, and other server toggles at runtime (see below), plus the **Appearance** tab for the runtime theme (see "Appearance").
 - **/account** — the signed-in user's profile and profile image, password, 2FA, passkeys, API keys, and sessions without the admin shell. While an administrator impersonates the user, the managed `AccountPage` shows a banner with the way back to the administrator session.
+- **/teams** and **/teams/[id]** — the teams the signed-in user is in or manages, and one team's members, while the **Teams** setting is on (404 otherwise). Not an admin page: team managers add and remove members here, and anyone can leave a team.
 - **/admin/account** — the same account controls inside the admin shell, retained for existing links and applications.
 
 Every page render loads the public site settings and the session in parallel.
@@ -1998,7 +1999,7 @@ revalidates and receives `304` while the icon is unchanged.
 
 #### Search indexing
 
-Admin, account, authentication, maintenance, and API routes send
+Admin, account, teams, authentication, maintenance, and API routes send
 `X-Robots-Tag: noindex, nofollow` by default. This keeps generated applications'
 private and transitional screens out of search results without relying on
 `robots.txt`. Add the application's own private areas to `APP_NON_INDEXABLE_PATHS`
@@ -2045,7 +2046,8 @@ runs. Sign-in redirects happen later, in the layout loads, and see the user that
 
 Use the managed `#lib/components/account-menu.svelte` in a public header to show
 a sign-in action to guests and an avatar menu to signed-in users. The avatar menu
-links to `/account` and adds the admin dashboard entry only for administrators.
+links to `/account`, to `/teams` while the **Teams** setting is on, and to the admin
+dashboard only for administrators.
 For a product-shell footer outside `Sidebar.Provider`, use
 `<AccountMenu {user} variant="identity" side="top" />` to show the avatar, name,
 and email with the same account and sign-out actions. The managed
@@ -2375,10 +2377,11 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
   `list-user-teams`, `set-active-team`) answer 404 and `capabilities.teams` is `false`.
   Organizations start without a team and the last team can be removed. The **Teams**
   action on `/admin/organizations` lists an organization's teams, creates, renames, and
-  deletes them, and adds or removes members chosen from the organization's members.
-  better-auth's `list-team-members` answers only members of that team, so the dialog
-  reads `GET /account/team-members?organizationId=…&teamId=…`, which any member of the
-  organization may call. Owners, admins, and managers of the organization can manage teams.
+  deletes them, adds or removes members chosen from the organization's members, and
+  chooses each team's managers. better-auth's `list-team-members` answers only members of
+  that team, so the screens read `GET /account/team-members?organizationId=…&teamId=…`,
+  which any member of the organization may call. Owners, admins, and managers of the
+  organization can manage teams.
 
 ##### Team managers
 
@@ -2401,6 +2404,13 @@ team, stored in `team_manager` next to better-auth's `teamMember` (`auth/org-tea
 | `POST /account/team-member` `{ teamId, userId }` | Add an organization member |
 | `DELETE /account/team-member?teamId=…&userId=…` | Remove a member, or leave with your own id |
 | `PUT /account/team-manager` `{ teamId, userId, manager }` | Choose or dismiss a manager |
+
+People without the admin console use `/teams`, which the account menu links to while the
+setting is on, and an accepted invitation leads there too. The pages under `routes/teams` are
+application-owned and render the managed `teams-page.svelte` and `team-page.svelte`. To add
+what an application's teams share, give `TeamPage` a `tabs` snippet and, for a tab of your
+own, the content as its children, which replace the member list. Creating organizations and
+teams stays in the admin console.
 
 Inviting people from outside the organization stays with the organization roles. Being a
 manager belongs to one membership, so someone who leaves the team or the organization and
