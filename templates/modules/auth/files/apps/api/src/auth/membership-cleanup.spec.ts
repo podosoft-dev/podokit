@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { QueryRunner } from "typeorm";
 import { ClearStaleActiveOrganizations1797400000000 } from "../migrations/1797400000000-ClearStaleActiveOrganizations";
-import { membershipCleanup } from "./membership-cleanup";
+import { organizationMembership } from "./organization-hooks";
 import { startOrganizationAuth, type OrganizationTestAuth, type TestUser } from "./organization-test-auth";
 
 let app: OrganizationTestAuth;
@@ -13,7 +13,7 @@ afterEach(async () => {
 async function start(cleanup = true): Promise<void> {
   app = await startOrganizationAuth((sql) => {
     if (!cleanup) return {};
-    const { organizationHooks, plugin } = membershipCleanup(() => sql);
+    const { organizationHooks, plugin } = organizationMembership({ database: () => sql, changed: () => undefined });
     return { organizationHooks, plugins: [plugin] };
   });
 }
@@ -122,8 +122,11 @@ describe("sessions after a membership ends", () => {
     const logged = spyOn(console, "error").mockImplementation(() => undefined);
     try {
       app = await startOrganizationAuth(() => {
-        const { organizationHooks, plugin } = membershipCleanup(() => {
-          throw new Error("no database");
+        const { organizationHooks, plugin } = organizationMembership({
+          database: () => {
+            throw new Error("no database");
+          },
+          changed: () => undefined,
         });
         return { organizationHooks, plugins: [plugin] };
       });

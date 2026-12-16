@@ -2354,7 +2354,7 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
 - **Leaving** — when someone is removed, leaves, or their organization is deleted, every
   session of theirs loses that active organization and its active team, and stays signed in.
   Removing someone from a team, or deleting the team, clears only the active team. better-auth
-  on its own clears the session that leaves and no other (`auth/membership-cleanup.ts`). Code
+  on its own clears the session that leaves and no other (`auth/organization-hooks.ts`). Code
   that reads `activeOrganizationId` from a session row should still check the membership
   before it grants access, as `REQUEST_IDENTITY` does. An event stream keeps the organization
   it connected with until it reconnects, at most 30 minutes later.
@@ -2372,6 +2372,36 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
   better-auth's `list-team-members` answers only members of that team, so the dialog
   reads `GET /account/team-members?organizationId=…&teamId=…`, which any member of the
   organization may call. Owners, admins, and managers can manage teams.
+
+##### Memberships in application code
+
+Resolve `MEMBERSHIPS` to decide what someone may see by the organizations and teams they
+belong to now, instead of by the active organization of their session:
+
+```ts
+import { MEMBERSHIPS } from "./auth/memberships";
+
+const memberships = services.resolve(MEMBERSHIPS);
+const roles = await memberships.organizationRoles(userId, organizationId); // null: not a member
+const teams = await memberships.teams(userId); // { teamId, name, organizationId }[]
+
+const stop = memberships.onChange((change) => {
+  // { kind: "team-member-removed", organizationId, teamId, userId }
+  if (change.userId) closeConnectionsWithoutAccess(change.userId);
+});
+```
+
+Each answer is one database query, so it already includes a change made on another replica.
+`onChange` reports every stored change once: `member-added`, `member-removed` (removed or
+left; it ends the user's teams in that organization too), `member-role-changed`,
+`organization-deleted`, `team-member-added`, `team-member-removed`, and `team-deleted`.
+A deleted team or organization is one change without a `userId`. Deleting a user account is
+not reported; their sessions end with it.
+
+With an events provider (`events-redis`) listeners also hear about changes made on other
+replicas. Delivery is best effort, so code that ends access, such as closing a socket, also
+needs a periodic check of its own. A listener that throws is logged and affects neither the
+request nor the other listeners.
 
 Add your own org fields/roles the same way: extend `additionalFields` and the
 `org-permissions.ts` roles, then re-run the better-auth migration.

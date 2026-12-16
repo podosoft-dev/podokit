@@ -31,6 +31,7 @@ import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
 import { assertOrganizationsEnabled, authorizeMemberAddition, readOrganizationRoles } from "./org-members";
+import { createMemberships, MEMBERSHIPS, membershipChanges } from "./memberships";
 import { assertTeamsEnabled, listTeamMembersFor } from "./org-teams";
 import { LOCALE_MAX_LENGTH, normalizeUserLocale, userLocale } from "./account-locale";
 
@@ -220,20 +221,24 @@ export const authModule: PodokitModule = {
     services.register(SETTINGS, settings);
     services.register(AUTH_CONFIG, new AuthConfigService(database.sql, database.provider));
     services.register(AUTH, authService, () => authService.close());
+    services.register(MEMBERSHIPS, createMemberships(database.sql, membershipChanges));
     services.onStart(async () => {
       await primeAuth();
       // Optional: with an events provider, other replicas' settings writes apply
-      // at once instead of at the next version probe.
+      // at once instead of at the next version probe, and MEMBERSHIPS listeners
+      // hear about changes made on other replicas.
       const events = services.tryResolve(EVENTS);
       if (!events) return;
-      try {
-        await configEvents.listen(events, () => authConfigStore.invalidate());
-      } catch (error) {
-        services.resolve(LOGGER).warn(
-          { reason: error instanceof Error ? error.message : String(error) },
-          "Settings change events are unavailable; replicas converge on the settings TTL",
-        );
-      }
+      const unavailable = (message: string) => (error: unknown): void => services.resolve(LOGGER).warn(
+        { reason: error instanceof Error ? error.message : String(error) },
+        message,
+      );
+      await Promise.all([
+        configEvents.listen(events, () => authConfigStore.invalidate())
+          .catch(unavailable("Settings change events are unavailable; replicas converge on the settings TTL")),
+        membershipChanges.listen(events)
+          .catch(unavailable("Membership change events are unavailable; listeners hear only this replica's changes")),
+      ]);
     });
     services.override(REQUEST_IDENTITY, createRequestIdentity(
       authService,
