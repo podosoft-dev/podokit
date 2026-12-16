@@ -2,8 +2,16 @@ import type { SQL } from "bun";
 import type { BetterAuthPlugin } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import type { OrganizationOptions } from "better-auth/plugins";
-import { endOrganization, endOrganizationMembership, endTeam, endTeamMemberships } from "./membership-cleanup";
+import {
+  endOrganization,
+  endOrganizationMembership,
+  endReceivedInvitations,
+  endSentInvitations,
+  endTeam,
+  endTeamMemberships,
+} from "./membership-cleanup";
 import type { MembershipChange } from "./memberships";
+import { alreadyMember, invitationNotFound, mayAddMember, organizationRoleNames, readOrganizationRoles } from "./org-members";
 
 type OrganizationHooks = NonNullable<OrganizationOptions["organizationHooks"]>;
 
@@ -28,7 +36,8 @@ function invitedTeams(invitation: { teamId?: string | null }): string[] {
 
 /**
  * What the application does when Better Auth changes a membership: sessions stop
- * acting in an organization or team their user left, and `changed` is told.
+ * acting in an organization or team their user left, invitations that no longer
+ * apply end, and `changed` is told.
  * `organizationHooks` covers everything except leaving an organization, which
  * has no hook of its own, so the plugin covers that.
  *
@@ -38,16 +47,18 @@ function invitedTeams(invitation: { teamId?: string | null }): string[] {
 export function organizationMembership(
   { database, changed }: OrganizationMembershipOptions,
 ): { organizationHooks: OrganizationHooks; plugin: BetterAuthPlugin } {
-  const ended = async (change: MembershipChange, cleanup: (sql: SQL) => Promise<void>): Promise<void> => {
+  const stored = async (change: MembershipChange, cleanup: (sql: SQL) => Promise<void>): Promise<void> => {
     try {
       await cleanup(database());
     } catch (error) {
-      console.error(`[auth] could not clear sessions after ${change.kind}:`, error instanceof Error ? error.message : error);
+      console.error(`[auth] could not clean up after ${change.kind}:`, error instanceof Error ? error.message : error);
     }
     changed(change);
   };
+  const memberAdded = (userId: string, organizationId: string): Promise<void> =>
+    stored({ kind: "member-added", organizationId, userId }, (sql) => endReceivedInvitations(sql, userId, organizationId));
   const memberRemoved = (userId: string, organizationId: string): Promise<void> =>
-    ended({ kind: "member-removed", organizationId, userId }, (sql) => endOrganizationMembership(sql, userId, organizationId));
+    stored({ kind: "member-removed", organizationId, userId }, (sql) => endOrganizationMembership(sql, userId, organizationId));
 
   // Adding someone who is in the team already stores nothing, but Better Auth
   // runs the hook all the same, with the team object the one before it got.
@@ -56,20 +67,32 @@ export function organizationMembership(
   return {
     organizationHooks: {
       // Also runs for the creator of a new organization.
-      afterAddMember: async ({ member }) =>
-        changed({ kind: "member-added", organizationId: member.organizationId, userId: member.userId }),
+      afterAddMember: ({ member }) => memberAdded(member.userId, member.organizationId),
+      // Better Auth checks neither that the person is not a member yet nor that
+      // whoever invited them still may, so an old invitation could add a second
+      // membership or outlive the removal of an administrator.
+      beforeAcceptInvitation: async ({ invitation, user }) => {
+        const sql = database();
+        const { organizationId, inviterId, role } = invitation;
+        if (await readOrganizationRoles(sql, user.id, organizationId)) throw alreadyMember();
+        const inviter = await readOrganizationRoles(sql, inviterId, organizationId);
+        if (!inviter || !mayAddMember(inviter, organizationRoleNames(role), { invitation: ["create"] })) {
+          throw invitationNotFound();
+        }
+      },
       afterAcceptInvitation: async ({ invitation, member }) => {
         const { organizationId, userId } = member;
-        changed({ kind: "member-added", organizationId, userId });
+        await memberAdded(userId, organizationId);
         for (const teamId of invitedTeams(invitation)) changed({ kind: "team-member-added", organizationId, teamId, userId });
       },
       afterUpdateMemberRole: async ({ member, previousRole }) => {
         if (member.role === previousRole) return;
-        changed({ kind: "member-role-changed", organizationId: member.organizationId, userId: member.userId });
+        const { organizationId, userId } = member;
+        await stored({ kind: "member-role-changed", organizationId, userId }, (sql) => endSentInvitations(sql, userId, organizationId));
       },
       afterRemoveMember: ({ member }) => memberRemoved(member.userId, member.organizationId),
       afterDeleteOrganization: ({ organization }) =>
-        ended({ kind: "organization-deleted", organizationId: organization.id }, (sql) => endOrganization(sql, organization.id)),
+        stored({ kind: "organization-deleted", organizationId: organization.id }, (sql) => endOrganization(sql, organization.id)),
       beforeAddTeamMember: async ({ teamMember, team }) => {
         try {
           const rows = await database()`
@@ -82,15 +105,21 @@ export function organizationMembership(
       },
       afterAddTeamMember: async ({ teamMember, team, organization }) => {
         if (alreadyIn.has(team)) return;
-        changed({ kind: "team-member-added", organizationId: organization.id, teamId: teamMember.teamId, userId: teamMember.userId });
+        const organizationId = organization.id;
+        const { teamId, userId } = teamMember;
+        // Better Auth checks the membership before it stores this, so a removal
+        // in between would leave a place in the team for when they come back.
+        // This does nothing for someone who is still a member.
+        await stored({ kind: "team-member-added", organizationId, teamId, userId }, (sql) =>
+          endOrganizationMembership(sql, userId, organizationId));
       },
       afterRemoveTeamMember: ({ teamMember, organization }) =>
-        ended(
+        stored(
           { kind: "team-member-removed", organizationId: organization.id, teamId: teamMember.teamId, userId: teamMember.userId },
           (sql) => endTeamMemberships(sql, teamMember.userId),
         ),
       afterDeleteTeam: ({ team, organization }) =>
-        ended({ kind: "team-deleted", organizationId: organization.id, teamId: team.id }, (sql) => endTeam(sql, team.id)),
+        stored({ kind: "team-deleted", organizationId: organization.id, teamId: team.id }, (sql) => endTeam(sql, team.id)),
     },
     plugin: {
       id: "podokit-organization-leave",

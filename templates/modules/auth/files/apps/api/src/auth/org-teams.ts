@@ -233,13 +233,28 @@ export class TeamService {
     const access = await this.requireManager(callerId, teamId);
     const { organizationId } = access;
     if (!(await readOrganizationRoles(this.options.sql, userId, organizationId))) {
-      throw new AppException(TEAM_MEMBER_NOT_IN_ORGANIZATION, "Only a member of the organization can join its teams", 400);
+      throw notInOrganization();
     }
     const existing = await this.findMember(teamId, userId);
     if (existing) return { member: existing, changed: false, reference: referenceOf(access) };
-    await (await this.options.store()).findOrCreateTeamMember({ teamId, userId });
+    const store = await this.options.store();
+    try {
+      await store.findOrCreateTeamMember({ teamId, userId });
+    } catch (error) {
+      // Of two requests for the same person at once, PostgreSQL fails the later one.
+      const added = await this.findMember(teamId, userId);
+      if (!added) throw error;
+      return { member: added, changed: false, reference: referenceOf(access) };
+    }
+    const member = await this.findMember(teamId, userId);
+    if (!member) {
+      // They left the organization meanwhile, so nothing else clears this row,
+      // and it would put them back in the team if they ever return.
+      await store.removeTeamMember({ teamId, userId });
+      throw notInOrganization();
+    }
     this.options.changed({ kind: "team-member-added", organizationId, teamId, userId });
-    return { member: await this.requireMember(teamId, userId), changed: true, reference: referenceOf(access) };
+    return { member, changed: true, reference: referenceOf(access) };
   }
 
   /** Removes someone from a team, or lets the caller leave it. */
@@ -318,6 +333,10 @@ export class TeamService {
 
 function referenceOf({ teamId, team, organizationId, organization }: TeamAccess): TeamReference {
   return { teamId, team, organizationId, organization };
+}
+
+function notInOrganization(): AppException {
+  return new AppException(TEAM_MEMBER_NOT_IN_ORGANIZATION, "Only a member of the organization can join its teams", 400);
 }
 
 function teamNotFound(): AppException {

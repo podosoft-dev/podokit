@@ -1,4 +1,5 @@
 import type { SQL } from "bun";
+import { APIError, isAPIError } from "better-auth/api";
 import { parseRoles } from "better-auth/plugins";
 import { AppException } from "@podosoft/podokit-contracts";
 import { orgRoles } from "./org-permissions";
@@ -30,6 +31,26 @@ type OrganizationPermissions = Parameters<(typeof orgRoles)["owner"]["authorize"
 /** Whether any of a member's roles has every one of the permissions. */
 export function organizationRolesAllow(roles: readonly string[], permissions: OrganizationPermissions): boolean {
   return roles.some((name) => isOrganizationRole(name) && orgRoles[name].authorize(permissions).success);
+}
+
+/** Whether a member with the `caller` roles may bring in someone with `roles`: only an owner makes another owner. */
+export function mayAddMember(
+  caller: readonly string[],
+  roles: readonly string[],
+  permissions: OrganizationPermissions,
+): boolean {
+  return organizationRolesAllow(caller, permissions) && (!roles.includes(OWNER) || caller.includes(OWNER));
+}
+
+/** Better Auth's own refusals, for the same cases where it does not check. */
+export function alreadyMember(): APIError {
+  return APIError.from("BAD_REQUEST", {
+    code: "USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION",
+    message: "User is already a member of this organization",
+  });
+}
+export function invitationNotFound(): APIError {
+  return APIError.from("BAD_REQUEST", { code: "INVITATION_NOT_FOUND", message: "Invitation not found" });
 }
 
 /** A user's roles in an organization, or null when they are not a member of it. */
@@ -68,6 +89,29 @@ export async function authorizeMemberAddition(
     throw new AppException(ORGANIZATION_FORBIDDEN, "Only an owner can make another owner", 403);
   }
   return roles.join(",");
+}
+
+/**
+ * Runs Better Auth's `addMember` for an application route. Its refusals, such as
+ * for someone who is a member already, keep their code and status in the API's
+ * error format. A request that lost a race with another one for the same person
+ * gets the same answer: the unique index on `member` stores only one of them.
+ */
+export async function addMemberOnce<Result>(
+  sql: SQL,
+  userId: string,
+  organizationId: string,
+  add: () => Promise<Result>,
+): Promise<Result> {
+  try {
+    return await add();
+  } catch (error) {
+    const refusal = isAPIError(error)
+      ? error
+      : (await readOrganizationRoles(sql, userId, organizationId)) && alreadyMember();
+    if (!refusal) throw error;
+    throw new AppException(refusal.body?.code ?? "BAD_REQUEST", refusal.body?.message ?? refusal.message, refusal.statusCode);
+  }
 }
 
 /** The names an audit entry about a member shows. */

@@ -83,6 +83,7 @@ test("a team manager manages the members of their own team only", { tag: "@exclu
       caller.put("/api/account/team-manager", { data: { teamId: team, userId: ids[role], manager } });
     const members = async (caller: APIRequestContext, team = teamId): Promise<Record<string, boolean>> => {
       const rows = (await ok(caller.get(`/api/account/team-members?organizationId=${organizationId}&teamId=${team}`))) as Member[];
+      expect(new Set(rows.map((row) => row.userId)).size, "one row per person").toBe(rows.length);
       return Object.fromEntries(rows.map((row) => [ROLES.find((role) => ids[role] === row.userId) ?? row.userId, row.manager]));
     };
     const teamsOf = async (caller: APIRequestContext): Promise<Array<Omit<TeamView, "organizationId">>> =>
@@ -111,8 +112,9 @@ test("a team manager manages the members of their own team only", { tag: "@exclu
     const candidates = `/api/account/team-candidates?teamId=${teamId}`;
     expect(((await ok(as.teamManager.get(`${candidates}&search=orgmember`))) as Array<{ userId: string }>).map((row) => row.userId))
       .toEqual([ids.orgMember]);
-    expect(await answer(add(as.teamManager, "orgMember"))).toBe(201);
-    expect(await answer(add(as.teamManager, "orgMember")), "adding twice changes nothing").toBe(201);
+    expect(await Promise.all([1, 2, 3].map(() => answer(add(as.teamManager, "orgMember")))), "adding twice changes nothing")
+      .toEqual([201, 201, 201]);
+    expect(await members(as.teamManager)).toMatchObject({ orgMember: false });
     expect(await answer(remove(as.teamManager, "orgMember"))).toBe(204);
     expect(await answer(add(as.teamManager, "outsider"))).toBe("400 TEAM_MEMBER_NOT_IN_ORGANIZATION");
     expect(await answer(remove(as.teamManager, "teamManager2"))).toBe("403 TEAM_FORBIDDEN");

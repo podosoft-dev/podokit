@@ -81,7 +81,11 @@ test("only members who may create members add one, and only an owner makes an ow
     expect(Object.keys(roles)).toHaveLength(3);
     expect(roles[ids.outsider!]).toBeUndefined();
 
-    expect((await addMember(manager!, organizationId, ids.target!, "member")).status()).toBe(201);
+    // Requests for the same person at once store one membership.
+    const atOnce = await Promise.all([1, 2, 3].map(() => addMember(manager!, organizationId, ids.target!, "member")));
+    expect(atOnce.map((response) => response.status()).sort()).toEqual([201, 400, 400]);
+    expect(await refusal(await addMember(admin, organizationId, ids.target!, "member")))
+      .toEqual({ status: 400, code: "USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION" });
     expect((await addMember(admin, organizationId, ids.outsider!, "owner")).status()).toBe(201);
     expect((await memberRoles(admin, organizationId))[ids.outsider!]).toBe("owner");
   } finally {
@@ -140,5 +144,41 @@ test("everyone who leaves an organization stops acting in it on every device", a
   } finally {
     for (const id of [organizationId, otherId]) await admin.post("/api/auth/organization/delete", { data: { organizationId: id } });
     await Promise.all([admin, ...devices].map((ctx) => ctx.dispose()));
+  }
+});
+
+test("an old invitation neither adds a second membership nor undoes a removal", async ({ playwright, disposableUsers }) => {
+  const admin = await signedIn(playwright, ADMIN.email, ADMIN.password);
+  test.skip(!(await organizationsEnabled(admin)), "organizations not enabled");
+  const email = `org-invited-${Date.now()}@example.com`;
+  const userId = await disposableUsers.create({ email, password: PASSWORD });
+  const guest = await signedIn(playwright, email);
+  const organizationId = await createOrganization(admin, "invited");
+  const invite = async (role: string): Promise<string> => {
+    const res = await admin.post("/api/auth/organization/invite-member", { data: { email, role, organizationId } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    return (await res.json()).id as string;
+  };
+  const accept = async (invitationId: string): Promise<{ status: number; code?: string }> => {
+    const res = await guest.post("/api/auth/organization/accept-invitation", { data: { invitationId } });
+    return { status: res.status(), ...(res.ok() ? {} : { code: ((await res.json()) as { code?: string }).code }) };
+  };
+
+  try {
+    const old = await invite("admin");
+    expect((await addMember(admin, organizationId, userId, "member")).status()).toBe(201);
+    expect(await accept(old)).toEqual({ status: 400, code: "INVITATION_NOT_FOUND" });
+    expect((await memberRoles(admin, organizationId))[userId]).toBe("member");
+
+    const removed = await admin.post("/api/auth/organization/remove-member", { data: { memberIdOrEmail: email, organizationId } });
+    expect(removed.ok(), await removed.text()).toBeTruthy();
+    expect(await accept(old)).toEqual({ status: 400, code: "INVITATION_NOT_FOUND" });
+    expect((await memberRoles(admin, organizationId))[userId]).toBeUndefined();
+
+    expect(await accept(await invite("member"))).toEqual({ status: 200 });
+    expect((await memberRoles(admin, organizationId))[userId]).toBe("member");
+  } finally {
+    await admin.post("/api/auth/organization/delete", { data: { organizationId } });
+    await Promise.all([admin, guest].map((ctx) => ctx.dispose()));
   }
 });

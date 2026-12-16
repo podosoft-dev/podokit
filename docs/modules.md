@@ -407,7 +407,9 @@ migration Job before a rolling deployment.
   - **Organizations.** A key records the creating session's active organization. Its
     session carries it as `session.activeOrganizationId` (null when there was none).
     When the user is no longer a member of that organization, the key is refused
-    (403, reason `organization`) instead of falling back to the personal scope.
+    (403, reason `organization`) instead of falling back to the personal scope. The
+    organization is where the key acts by default, not a limit: a request that names
+    another organization is judged by the user's role there, like the user's own.
   - **Scopes.** An app registers the extra capabilities a key can carry during module
     configuration, and checks them in a route:
 
@@ -2357,9 +2359,15 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
   checks the caller first (`auth/org-members.ts`): their role in that organization must allow
   creating members (owner, admin, or manager), and only an owner can add another owner. A
   member without that permission gets 403 `ORGANIZATION_FORBIDDEN`, an unknown role gets 400
-  `ORGANIZATION_ROLE_INVALID`, and someone outside the organization gets the same 404
+  `ORGANIZATION_ROLE_INVALID`, someone who is a member already gets 400
+  `USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION`, and someone outside the organization gets the same 404
   `ORGANIZATION_NOT_FOUND` as for an organization that does not exist. Call
   `authorizeMemberAddition` before `addMember` in your own routes as well.
+- **One membership per person** — a unique index keeps one `member` row per person and
+  organization, which better-auth's table does not. The migration keeps the row with the
+  highest role where there were several. An open invitation is canceled when its recipient
+  joins another way, is removed, or leaves, and when the person who sent it may no longer
+  invite to that role; accepting it then answers `INVITATION_NOT_FOUND`.
 - **Leaving** — when someone is removed, leaves, or their organization is deleted, every
   session of theirs loses that active organization and its active team, and stays signed in.
   Removing someone from a team, or deleting the team, clears only the active team. better-auth

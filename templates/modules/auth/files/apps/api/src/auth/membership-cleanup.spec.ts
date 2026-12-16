@@ -118,6 +118,24 @@ describe("sessions after a membership ends", () => {
     expect(await app.sql`SELECT "id" FROM "teamMember" WHERE "userId" = ${member.id}`).toHaveLength(0);
   });
 
+  test("someone removed while they are added to a team keeps no place in it", async () => {
+    let remove: (() => Promise<unknown>) | undefined;
+    app = await startOrganizationAuth((sql) => {
+      const { organizationHooks, plugin } = organizationMembership({ database: () => sql, changed: () => undefined });
+      const beforeAddTeamMember: typeof organizationHooks.beforeAddTeamMember = async (data) => {
+        await organizationHooks.beforeAddTeamMember?.(data);
+        await remove?.();
+      };
+      return { organizationHooks: { ...organizationHooks, beforeAddTeamMember }, plugins: [plugin] };
+    });
+    const { owner, member, organizationId, teamId } = await joined();
+    const headers = owner.sessions[0]!;
+    await app.auth.api.removeTeamMember({ body: { teamId, userId: member.id, organizationId }, headers });
+    remove = () => app.auth.api.removeMember({ body: { memberIdOrEmail: member.email, organizationId }, headers });
+    await app.auth.api.addTeamMember({ body: { teamId, userId: member.id, organizationId }, headers });
+    expect(await app.sql`SELECT "id" FROM "teamMember" WHERE "userId" = ${member.id}`).toHaveLength(0);
+  });
+
   test("a failing cleanup is logged and does not fail the request", async () => {
     const logged = spyOn(console, "error").mockImplementation(() => undefined);
     try {

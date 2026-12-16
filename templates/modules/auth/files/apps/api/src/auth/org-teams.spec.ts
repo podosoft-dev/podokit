@@ -262,6 +262,56 @@ describe("teams", () => {
     expect(await found("\\")).toEqual([]);
   });
 
+  test("keeps no team membership of someone who leaves the organization while being added", async () => {
+    const racing = new TeamService({
+      sql: app.sql,
+      store: async () => {
+        await app.auth.api.removeMember({
+          body: { memberIdOrEmail: people.idle.email, organizationId },
+          headers: people.owner.sessions[0]!,
+        });
+        return betterAuthTeamStore(app.auth);
+      },
+      changed: () => {
+        throw new Error("nothing changed");
+      },
+    });
+
+    await expect(racing.add(people.owner.id, at("idle"))).rejects.toMatchObject({ code: "TEAM_MEMBER_NOT_IN_ORGANIZATION", statusCode: 400 });
+
+    expect(await app.sql`SELECT "id" FROM "teamMember" WHERE "userId" = ${people.idle.id}`).toHaveLength(0);
+  });
+
+  test("answers a request that lost a race for the same person like one that came later", async () => {
+    const losing = new TeamService({
+      sql: app.sql,
+      store: async () => ({
+        ...(await betterAuthTeamStore(app.auth)),
+        // What PostgreSQL does to the second of two transactions that add the same person.
+        findOrCreateTeamMember: async (member) => {
+          await (await betterAuthTeamStore(app.auth)).findOrCreateTeamMember(member);
+          throw new Error("current transaction is aborted");
+        },
+      }),
+      changed: () => {
+        throw new Error("nothing changed");
+      },
+    });
+    expect(await losing.add(people.owner.id, at("idle"))).toMatchObject({ changed: false, member: { userId: people.idle.id } });
+
+    const failing = new TeamService({
+      sql: app.sql,
+      store: async () => ({
+        ...(await betterAuthTeamStore(app.auth)),
+        findOrCreateTeamMember: async () => {
+          throw new Error("no database");
+        },
+      }),
+      changed: () => undefined,
+    });
+    await expect(failing.add(people.owner.id, at("otherManager"))).rejects.toThrow("no database");
+  });
+
   test("serves the routes, audits their changes, and answers 404 while teams are off", async () => {
     let enabled = true;
     const recorded: AuditRecord[] = [];

@@ -31,7 +31,13 @@ import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
 import { membershipAudit } from "./membership-audit";
-import { assertOrganizationsEnabled, authorizeMemberAddition, readMemberNames, readOrganizationRoles } from "./org-members";
+import {
+  addMemberOnce,
+  assertOrganizationsEnabled,
+  authorizeMemberAddition,
+  readMemberNames,
+  readOrganizationRoles,
+} from "./org-members";
 import { createMemberships, MEMBERSHIPS, membershipChanges } from "./memberships";
 import { assertTeamsEnabled, betterAuthTeamStore, TeamService } from "./org-teams";
 import { teamRoutes } from "./team-routes";
@@ -190,8 +196,9 @@ const accountPlugin: AppPlugin = ({ services }) => {
           headers: Headers;
         }) => Promise<unknown>;
       };
-      const result = await api.addMember({ body: { ...body, role }, headers: request.headers });
       const { organizationId, userId } = body;
+      const result = await addMemberOnce(database.sql, userId, organizationId, () =>
+        api.addMember({ body: { ...body, role }, headers: request.headers }));
       const { email, organization } = await readMemberNames(database.sql, userId, organizationId);
       await audit(request, session, {
         action: "organization.member_add",

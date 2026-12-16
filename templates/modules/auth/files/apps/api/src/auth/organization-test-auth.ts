@@ -8,6 +8,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { organization, type OrganizationOptions } from "better-auth/plugins";
 import type { QueryRunner } from "typeorm";
 import { CreateTeamManager1797400100000 } from "../migrations/1797400100000-CreateTeamManager";
+import { UniqueOrganizationMembers1797400200000 } from "../migrations/1797400200000-UniqueOrganizationMembers";
 import { orgAc, orgRoles } from "./org-permissions";
 
 // Test support: a Better Auth instance with organizations and teams on its own
@@ -57,6 +58,8 @@ export interface OrganizationTestAuth {
   auth: TestAuth;
   /** The application's connection, which enforces foreign keys like the app's. */
   sql: SQL;
+  /** Runs an application migration on that connection. */
+  migrations: QueryRunner;
   user(name: string, sessions?: number): Promise<TestUser>;
   organization(owner: TestUser, name: string): Promise<string>;
   addMember(organizationId: string, user: TestUser, role?: "owner" | "admin" | "manager" | "member"): Promise<void>;
@@ -79,10 +82,12 @@ export async function startOrganizationAuth(
   await sql`PRAGMA foreign_keys = ON`;
   const auth = createAuth(database, setup(sql));
   await (await getMigrations(auth.options)).runMigrations();
-  await new CreateTeamManager1797400100000().up({
+  const migrations = {
     connection: { options: { type: "better-sqlite3" } },
     query: (query: string): Promise<unknown> => sql.unsafe(query),
-  } as unknown as QueryRunner);
+  } as unknown as QueryRunner;
+  await new CreateTeamManager1797400100000().up(migrations);
+  await new UniqueOrganizationMembers1797400200000().up(migrations);
 
   const signedIn = (response: Response): Headers =>
     new Headers({ cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") });
@@ -90,6 +95,7 @@ export async function startOrganizationAuth(
   return {
     auth,
     sql,
+    migrations,
     async user(name, sessions = 1) {
       const credentials = { email: `${name}@example.com`, password: "Podokit3e-Str0ng!pw" };
       const response = await auth.api.signUpEmail({ body: { ...credentials, name }, asResponse: true });

@@ -166,3 +166,33 @@ test("a team fits a phone, and a large organization is searched for new members"
     await setTeams(page, caps.teams === true);
   }
 });
+
+// admin storageState (project default). Toggles the server-wide teams setting.
+test("an accepted invitation leads to a page the person can open", { tag: "@exclusive" }, async ({ page, browser, disposableUsers }) => {
+  const caps = await (await page.request.get("/api/account/capabilities")).json();
+  test.skip(!caps?.organization, "organizations not enabled");
+  const stamp = Date.now();
+  const email = `invited-${stamp}@example.com`;
+  await disposableUsers.create({ email, name: `Invited ${stamp}`, password: PASSWORD });
+  let organizationId: string | undefined;
+  let guest: Page | undefined;
+
+  try {
+    await setTeams(page, true);
+    organizationId = (await post(page, "/api/auth/organization/create", { name: `Inviting ${stamp}`, slug: `inviting-${stamp}` })).id;
+    const invitation = await post(page, "/api/auth/organization/invite-member", { email, role: "member", organizationId });
+
+    guest = await pageFor(browser, email);
+    await ready(guest, `/accept-invitation/${invitation.id}`);
+    await expect(guest.getByText("You have joined the organization.")).toBeVisible();
+    const next = guest.getByRole("button", { name: "Go to teams" });
+    // The invitation page is application-owned: an updated app keeps its own until it ports the new target.
+    test.skip((await next.count()) === 0, "the invitation page does not lead to the teams page");
+    await next.click();
+    await expect(guest.getByRole("heading", { name: "Teams", level: 1 })).toBeVisible();
+  } finally {
+    await guest?.context().close();
+    if (organizationId) await page.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
+    await setTeams(page, caps.teams === true);
+  }
+});
