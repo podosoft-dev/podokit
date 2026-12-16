@@ -404,12 +404,30 @@ migration Job before a rolling deployment.
     passkeys, sign in or out, revoke a session, delete the account, impersonate, or
     read session tokens (`/list-sessions`). Guard your own routes of that kind with
     `AuthService.requireInteractiveSession(request)`.
-  - **Organizations.** A key records the creating session's active organization. Its
-    session carries it as `session.activeOrganizationId` (null when there was none).
-    When the user is no longer a member of that organization, the key is refused
-    (403, reason `organization`) instead of falling back to the personal scope. The
-    organization is where the key acts by default, not a limit: a request that names
-    another organization is judged by the user's role there, like the user's own.
+  - **Organizations.** A key made while an organization is active works only in that
+    organization, and only while its user is a member. Its session carries the
+    organization as `session.activeOrganizationId`. A request that names another one,
+    by id, slug, team, invitation, or member, is refused with 403 `API_KEY_FORBIDDEN`
+    (reason `organization`), and so is one that names something unknown. Lists of the
+    user's organizations, teams, and keys hold only the key's organization; the key
+    cannot create an organization, set a `parentOrganizationId`, list the user's
+    invitations, or use Better Auth's `/api-key/list` and `/api-key/get`. A key made
+    with no active organization has no such limit: it is judged by the user's role
+    wherever it acts, like the user. The account page shows each key's organization.
+
+    The limit covers Better Auth's organization endpoints and PodoKit's member and team
+    routes. Administrator routes are application-wide, so an `admin` key passes them
+    whatever its organization. In a route of your own that takes an organization, check
+    it before the user's role:
+
+    ```ts
+    const { user } = await auth.requireOrganization(request, organizationId);
+    const roles = await memberships.organizationRoles(user.id, organizationId);
+    ```
+
+    A route that finds its data by user id alone, such as one that lists the user's
+    items in every organization, filters by
+    `(await auth.apiKey(request))?.organizationId` when that is set.
   - **Scopes.** An app registers the extra capabilities a key can carry during module
     configuration, and checks them in a route:
 
@@ -2444,6 +2462,10 @@ const stop = memberships.onChange((change) => {
   if (change.userId) closeConnectionsWithoutAccess(change.userId);
 });
 ```
+
+The answers are about the user, not the request: call
+`AuthService.requireOrganization(request, organizationId)` first, so that an API key made in
+one organization does not reach another.
 
 Each answer is one database query, so it already includes a change made on another replica.
 `onChange` reports every stored change once: `member-added`, `member-removed` (removed or

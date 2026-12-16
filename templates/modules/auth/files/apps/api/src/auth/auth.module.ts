@@ -188,7 +188,7 @@ const accountPlugin: AppPlugin = ({ services }) => {
     })
     .post("/account/org-member", async ({ request, body, set }) => {
       assertOrganizationsEnabled(await settings.flags());
-      const session = await authService.requireSession(request);
+      const session = await authService.requireOrganization(request, body.organizationId);
       const role = await authorizeMemberAddition(database.sql, session.user.id, body.organizationId, body.role);
       const api = getAuth().api as unknown as {
         addMember: (options: {

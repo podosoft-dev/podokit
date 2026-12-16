@@ -1,4 +1,5 @@
 import { Elysia, t } from "elysia";
+import { apiKeyAllowsOrganization, apiKeyForbidden } from "./api-key-policy";
 import type { MembershipAudit } from "./membership-audit";
 import type { AuthService, AuthSession } from "./auth.service";
 import type { TeamCandidate, TeamChange, TeamMemberView, TeamService, TeamView } from "./org-teams";
@@ -21,7 +22,14 @@ export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptio
     await assertEnabled();
     return auth.requireSession(request);
   };
-  const callerOf = async (request: Request): Promise<string> => (await sessionOf(request)).user.id;
+  // An API key made in an organization reaches only that organization's teams.
+  const teamSessionOf = async (request: Request, teamId: string): Promise<AuthSession> => {
+    const session = await sessionOf(request);
+    if (session.apiKey?.organizationId && !apiKeyAllowsOrganization(session.apiKey, await teams.organizationOf(teamId))) {
+      throw apiKeyForbidden("organization");
+    }
+    return session;
+  };
   const record = async (request: Request, session: AuthSession, action: string, change: TeamChange): Promise<void> => {
     if (!change.changed) return;
     const { userId, email } = change.member;
@@ -29,7 +37,10 @@ export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptio
   };
 
   return new Elysia({ name: "podokit.auth.teams" })
-    .get("/account/teams", async ({ request }): Promise<TeamView[]> => teams.list(await callerOf(request)), {
+    .get("/account/teams", async ({ request }): Promise<TeamView[]> => {
+      const { user, apiKey } = await sessionOf(request);
+      return (await teams.list(user.id)).filter(({ organizationId }) => apiKeyAllowsOrganization(apiKey, organizationId));
+    }, {
       detail: {
         tags: ["account"],
         summary: "List your teams",
@@ -37,12 +48,12 @@ export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptio
       },
     })
     .get("/account/team-members", async ({ request, query }): Promise<TeamMemberView[]> =>
-      teams.members(await callerOf(request), query.organizationId, query.teamId), {
+      teams.members((await teamSessionOf(request, query.teamId)).user.id, query.organizationId, query.teamId), {
       query: t.Object({ organizationId: idSchema, teamId: idSchema }),
       detail: { tags: ["account"], summary: "List the members of an organization team" },
     })
     .get("/account/team-candidates", async ({ request, query }): Promise<TeamCandidate[]> =>
-      teams.candidates(await callerOf(request), query.teamId, query.search ?? ""), {
+      teams.candidates((await teamSessionOf(request, query.teamId)).user.id, query.teamId, query.search ?? ""), {
       query: t.Object({ teamId: idSchema, search: t.Optional(t.String({ maxLength: 255 })) }),
       detail: {
         tags: ["account"],
@@ -52,7 +63,7 @@ export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptio
       },
     })
     .post("/account/team-member", async ({ request, body, set }): Promise<TeamMemberView> => {
-      const session = await sessionOf(request);
+      const session = await teamSessionOf(request, body.teamId);
       const change = await teams.add(session.user.id, body);
       await record(request, session, "team.member_add", change);
       set.status = 201;
@@ -66,7 +77,7 @@ export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptio
       },
     })
     .delete("/account/team-member", async ({ request, query, set }): Promise<void> => {
-      const session = await sessionOf(request);
+      const session = await teamSessionOf(request, query.teamId);
       const change = await teams.remove(session.user.id, query);
       const leaving = session.user.id === query.userId;
       await record(request, session, leaving ? "team.member_leave" : "team.member_remove", change);
@@ -82,7 +93,7 @@ export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptio
     })
     .put("/account/team-manager", async ({ request, body }): Promise<TeamMemberView> => {
       const { manager, ...person } = body;
-      const session = await sessionOf(request);
+      const session = await teamSessionOf(request, person.teamId);
       const change = await teams.setManager(session.user.id, person, manager);
       await record(request, session, manager ? "team.manager_add" : "team.manager_remove", change);
       return change.member;

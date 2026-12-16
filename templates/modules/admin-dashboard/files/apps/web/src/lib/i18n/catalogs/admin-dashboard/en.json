@@ -284,7 +284,11 @@
     "noAccess": "No access",
     "scopes": "Scopes",
     "loadFailed": "Failed to load API keys",
-    "nameRequired": "Enter a name for the key"
+    "nameRequired": "Enter a name for the key",
+    "organization": "Organization",
+    "anyOrganization": "Any",
+    "formerOrganization": "One you are not in",
+    "organizationHint": "This key will work only in {organization}."
   },
   "general": {
     "tab": "General",

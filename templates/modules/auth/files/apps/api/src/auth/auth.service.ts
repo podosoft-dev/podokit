@@ -2,6 +2,7 @@ import { AppException } from "@podosoft/podokit-contracts";
 import type { AccessPolicy, ApiKeyScopeRegistry, RequestIdentity, ResolvedSessions } from "../core/services";
 import type { SettingsService } from "../settings/settings.service";
 import {
+  apiKeyAllowsOrganization,
   apiKeyForbidden,
   apiKeyInvalid,
   apiKeyRefusal,
@@ -170,6 +171,17 @@ export class AuthService {
     if (!key.scopes.includes(scope) || (adminOnly && !rolesOf(session.user).includes("admin"))) {
       throw apiKeyForbidden("scope");
     }
+    return session;
+  }
+
+  /**
+   * A session whose request may act in an organization. An API key made in one
+   * works only there, and is refused for any other, or for null. Whether the
+   * user is a member, and with which role, is still for the caller to check.
+   */
+  async requireOrganization(request: Request, organizationId: string | null): Promise<AuthSession> {
+    const session = await this.requireSession(request);
+    if (!apiKeyAllowsOrganization(session.apiKey, organizationId)) throw apiKeyForbidden("organization");
     return session;
   }
 

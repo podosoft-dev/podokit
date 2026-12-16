@@ -284,7 +284,11 @@
     "noAccess": "권한 없음",
     "scopes": "범위",
     "loadFailed": "API 키를 불러오지 못했습니다",
-    "nameRequired": "키 이름을 입력하세요"
+    "nameRequired": "키 이름을 입력하세요",
+    "organization": "조직",
+    "anyOrganization": "제한 없음",
+    "formerOrganization": "속하지 않은 조직",
+    "organizationHint": "이 키는 {organization} 조직에서만 동작합니다."
   },
   "general": {
     "tab": "일반",
