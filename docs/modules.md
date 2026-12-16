@@ -187,8 +187,9 @@ Modules that must also work without `auth` read the caller through the core
 anonymous: `undefined`, `false`, `[]`, and `undefined`. With `auth`, `roles`
 returns the user's roles as an array (the admin plugin's comma-separated value is
 split for you) and `activeOrganizationId` returns the session's active
-organization when the organization plugin has set one. All four share the one
-session lookup memoized per request, so asking several costs a single read.
+organization while the user is a member of it, which it checks with one more
+query. All four share the one session lookup memoized per request, so asking
+several costs a single read.
 Every session that lookup finds is also reported to the core `RESOLVED_SESSIONS`
 registry as `{ token, userId, expiresAt }`; a module that registers a listener
 with `services.resolve(RESOLVED_SESSIONS).listen(...)` in its `configure` learns
@@ -406,7 +407,9 @@ migration Job before a rolling deployment.
   - **Organizations.** A key records the creating session's active organization. Its
     session carries it as `session.activeOrganizationId` (null when there was none).
     When the user is no longer a member of that organization, the key is refused
-    (403, reason `organization`) instead of falling back to the personal scope.
+    (403, reason `organization`) instead of falling back to the personal scope. The
+    organization is where the key acts by default, not a limit: a request that names
+    another organization is judged by the user's role there, like the user's own.
   - **Scopes.** An app registers the extra capabilities a key can carry during module
     configuration, and checks them in a route:
 
@@ -1469,8 +1472,15 @@ without a session records nothing), password resets by link, email code, or text
 message code and email verifications name the account they changed,
 `user.session_revoke` names the owner of the revoked session,
 `user.stop_impersonate` names the administrator, and `user.delete` and
-`account.delete` name the deleted user by the email it had. Nothing else is
-recorded automatically: application
+`account.delete` name the deleted user by the email it had. Organization and team
+changes are recorded as `organization.*` (`create`, `update`, `delete`, `invite`,
+`invite_cancel`, `invite_accept`, `invite_reject`, `member_add`, `member_remove`,
+`member_leave`, `member_role_change`) and `team.*` (`create`, `update`, `delete`,
+`member_add`, `member_remove`, `member_leave`, `manager_add`, `manager_remove`). The
+target is the person, the invited address, the team, or the organization, and
+`metadata` holds `organizationId`, `organization`, `teamId`, `team`, `role`, and
+`previousRole` as they apply. A request that changed nothing records nothing.
+Nothing else is recorded automatically: application
 code records its own semantic events with
 `AuditService.recordRequest()` or `recordAudit()`. Admins read entries at
 `/audit-logs`. An entry's `ip` is the client address the API resolved for the
@@ -1973,6 +1983,7 @@ OAuth, SMTP, and sign-up approval configuration.
 - **/admin/audit** (admin only) — the audit log of security-relevant actions.
 - **/admin/settings** (admin only) — enable/disable sign-in methods and configure OAuth providers, SMTP, sign-up approval, automatic logout, and other server toggles at runtime (see below), plus the **Appearance** tab for the runtime theme (see "Appearance").
 - **/account** — the signed-in user's profile and profile image, password, 2FA, passkeys, API keys, and sessions without the admin shell. While an administrator impersonates the user, the managed `AccountPage` shows a banner with the way back to the administrator session.
+- **/teams** and **/teams/[id]** — the teams the signed-in user is in or manages, and one team's members, while the **Teams** setting is on (404 otherwise). Not an admin page: team managers add and remove members here, and anyone can leave a team.
 - **/admin/account** — the same account controls inside the admin shell, retained for existing links and applications.
 
 Every page render loads the public site settings and the session in parallel.
@@ -1990,7 +2001,7 @@ revalidates and receives `304` while the icon is unchanged.
 
 #### Search indexing
 
-Admin, account, authentication, maintenance, and API routes send
+Admin, account, teams, authentication, maintenance, and API routes send
 `X-Robots-Tag: noindex, nofollow` by default. This keeps generated applications'
 private and transitional screens out of search results without relying on
 `robots.txt`. Add the application's own private areas to `APP_NON_INDEXABLE_PATHS`
@@ -2037,7 +2048,8 @@ runs. Sign-in redirects happen later, in the layout loads, and see the user that
 
 Use the managed `#lib/components/account-menu.svelte` in a public header to show
 a sign-in action to guests and an avatar menu to signed-in users. The avatar menu
-links to `/account` and adds the admin dashboard entry only for administrators.
+links to `/account`, to `/teams` while the **Teams** setting is on, and to the admin
+dashboard only for administrators.
 For a product-shell footer outside `Sidebar.Provider`, use
 `<AccountMenu {user} variant="identity" side="top" />` to show the avatar, name,
 and email with the same account and sign-out actions. The managed
@@ -2341,8 +2353,28 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
 - **Managers** — a custom `manager` member role (see `auth/org-permissions.ts`, alongside
   the built-in owner/admin/member). It's role-based, so an org can have **any number of
   managers**. Assign existing users as managers when creating an org, or from the manage
-  dialog. Because better-auth's `addMember` is server-only, the app exposes it through a
-  thin `POST /account/org-member` endpoint that delegates org authorization to better-auth.
+  dialog.
+- **Adding a member directly** — better-auth's `addMember` is a server-only call that checks
+  no permission of its own, so the app exposes it through `POST /account/org-member`, which
+  checks the caller first (`auth/org-members.ts`): their role in that organization must allow
+  creating members (owner, admin, or manager), and only an owner can add another owner. A
+  member without that permission gets 403 `ORGANIZATION_FORBIDDEN`, an unknown role gets 400
+  `ORGANIZATION_ROLE_INVALID`, someone who is a member already gets 400
+  `USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION`, and someone outside the organization gets the same 404
+  `ORGANIZATION_NOT_FOUND` as for an organization that does not exist. Call
+  `authorizeMemberAddition` before `addMember` in your own routes as well.
+- **One membership per person** — a unique index keeps one `member` row per person and
+  organization, which better-auth's table does not. The migration keeps the row with the
+  highest role where there were several. An open invitation is canceled when its recipient
+  joins another way, is removed, or leaves, and when the person who sent it may no longer
+  invite to that role; accepting it then answers `INVITATION_NOT_FOUND`.
+- **Leaving** — when someone is removed, leaves, or their organization is deleted, every
+  session of theirs loses that active organization and its active team, and stays signed in.
+  Removing someone from a team, or deleting the team, clears only the active team. better-auth
+  on its own clears the session that leaves and no other (`auth/organization-hooks.ts`). Code
+  that reads `activeOrganizationId` from a session row should still check the membership
+  before it grants access, as `REQUEST_IDENTITY` does. An event stream keeps the organization
+  it connected with until it reconnects, at most 30 minutes later.
 
 - **Teams** — better-auth's organization teams are always mounted
   (`teams: { enabled: true }` in `auth.ts`), so the `team` and `teamMember` tables exist
@@ -2353,10 +2385,78 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
   `list-user-teams`, `set-active-team`) answer 404 and `capabilities.teams` is `false`.
   Organizations start without a team and the last team can be removed. The **Teams**
   action on `/admin/organizations` lists an organization's teams, creates, renames, and
-  deletes them, and adds or removes members chosen from the organization's members.
-  better-auth's `list-team-members` answers only members of that team, so the dialog
-  reads `GET /account/team-members?organizationId=…&teamId=…`, which any member of the
-  organization may call. Owners, admins, and managers can manage teams.
+  deletes them, adds or removes members chosen from the organization's members, and
+  chooses each team's managers. better-auth's `list-team-members` answers only members of
+  that team, so the screens read `GET /account/team-members?organizationId=…&teamId=…`,
+  which any member of the organization may call. Owners, admins, and managers of the
+  organization can manage teams.
+
+##### Team managers
+
+better-auth judges team changes by the organization role alone. PodoKit adds managers per
+team, stored in `team_manager` next to better-auth's `teamMember` (`auth/org-teams.ts`):
+
+| | Organization owner, admin, or manager | Team manager | Team member |
+| --- | --- | --- | --- |
+| Create, rename, or delete a team | yes | no | no |
+| Choose or dismiss team managers | yes | no | no |
+| Add organization members to the team | yes | own team | no |
+| Remove a team member | yes | own team, not another manager | no |
+| Leave the team | yes | yes | yes |
+
+| Endpoint | |
+| --- | --- |
+| `GET /account/teams` | The caller's teams, and every team of the organizations they manage, each with `member`, `manager`, `canManageMembers`, and `canManageManagers` |
+| `GET /account/team-members?organizationId=…&teamId=…` | The team's members, each with `manager` |
+| `GET /account/team-candidates?teamId=…&search=…` | Up to 20 organization members who can be added |
+| `POST /account/team-member` `{ teamId, userId }` | Add an organization member |
+| `DELETE /account/team-member?teamId=…&userId=…` | Remove a member, or leave with your own id |
+| `PUT /account/team-manager` `{ teamId, userId, manager }` | Choose or dismiss a manager |
+
+People without the admin console use `/teams`, which the account menu links to while the
+setting is on, and an accepted invitation leads there too. The pages under `routes/teams` are
+application-owned and render the managed `teams-page.svelte` and `team-page.svelte`. To add
+what an application's teams share, give `TeamPage` a `tabs` snippet and, for a tab of your
+own, the content as its children, which replace the member list. Creating organizations and
+teams stays in the admin console.
+
+Inviting people from outside the organization stays with the organization roles. Being a
+manager belongs to one membership, so someone who leaves the team or the organization and
+comes back is an ordinary member. Errors are `TEAM_NOT_FOUND` (404, also for anyone outside
+the organization), `TEAM_FORBIDDEN` (403), `TEAM_MEMBER_NOT_FOUND` (404),
+`TEAM_MEMBER_NOT_IN_ORGANIZATION` (400), and `TEAMS_DISABLED` (404) while the setting is off.
+
+##### Memberships in application code
+
+Resolve `MEMBERSHIPS` to decide what someone may see by the organizations and teams they
+belong to now, instead of by the active organization of their session:
+
+```ts
+import { MEMBERSHIPS } from "./auth/memberships";
+
+const memberships = services.resolve(MEMBERSHIPS);
+const roles = await memberships.organizationRoles(userId, organizationId); // null: not a member
+const teams = await memberships.teams(userId); // { teamId, name, organizationId, manager }[]
+const manages = await memberships.canManageTeam(userId, teamId);
+
+const stop = memberships.onChange((change) => {
+  // { kind: "team-member-removed", organizationId, teamId, userId }
+  if (change.userId) closeConnectionsWithoutAccess(change.userId);
+});
+```
+
+Each answer is one database query, so it already includes a change made on another replica.
+`onChange` reports every stored change once: `member-added`, `member-removed` (removed or
+left; it ends the user's teams in that organization too), `member-role-changed`,
+`organization-deleted`, `team-member-added`, `team-member-removed`,
+`team-manager-changed`, and `team-deleted`.
+A deleted team or organization is one change without a `userId`. Deleting a user account is
+not reported; their sessions end with it.
+
+With an events provider (`events-redis`) listeners also hear about changes made on other
+replicas. Delivery is best effort, so code that ends access, such as closing a socket, also
+needs a periodic check of its own. A listener that throws is logged and affects neither the
+request nor the other listeners.
 
 Add your own org fields/roles the same way: extend `additionalFields` and the
 `org-permissions.ts` roles, then re-run the better-auth migration.
@@ -2381,7 +2481,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | --- | --- |
 | Core | `GET /health`<br>`GET /health/ready` |
 | `todo` template | `GET /todos`<br>`GET /todos/{id}`<br>`POST /todos`<br>`PATCH /todos/{id}`<br>`DELETE /todos/{id}` |
-| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/team-members`<br>`GET /account/api-key-scopes`<br>`GET /account/api-keys`<br>`POST /account/api-keys`<br>`DELETE /account/api-keys/{id}`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
+| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/teams`<br>`GET /account/team-members`<br>`GET /account/team-candidates`<br>`POST /account/team-member`<br>`DELETE /account/team-member`<br>`PUT /account/team-manager`<br>`GET /account/api-key-scopes`<br>`GET /account/api-keys`<br>`POST /account/api-keys`<br>`DELETE /account/api-keys/{id}`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
 | `admin-dashboard` | `GET /site/settings`<br>`PUT /site/settings`<br>`POST /site/favicon`<br>`GET /site/favicon`<br>`POST /account/profile-image`<br>`DELETE /account/profile-image`<br>`GET /profile-images/{fileName}`<br>`GET /admin/sessions`<br>`DELETE /admin/sessions/{id}` |
 | `api-key-auth` | `GET /machine/ping` |
 | `audit-log` | `GET /audit-logs`<br>`GET /audit-logs/actions` |

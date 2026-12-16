@@ -217,8 +217,15 @@ export class AuthService {
   }
 }
 
-/** Answers identity questions for other modules from the one session lookup memoized per request. */
-export function createRequestIdentity(auth: AuthService): RequestIdentity {
+/** Whether a user is currently a member of an organization. */
+export type OrganizationMembershipCheck = (userId: string, organizationId: string) => Promise<boolean>;
+
+/**
+ * Answers identity questions for other modules from the one session lookup
+ * memoized per request. A session's active organization counts only while the
+ * user is still a member, whatever the session row says.
+ */
+export function createRequestIdentity(auth: AuthService, isMember: OrganizationMembershipCheck): RequestIdentity {
   return {
     userId: async (request) => (await auth.session(request))?.user.id,
     // An API key below the admin tier never counts as an administrator.
@@ -234,7 +241,9 @@ export function createRequestIdentity(auth: AuthService): RequestIdentity {
     },
     activeOrganizationId: async (request) => {
       const session = await auth.session(request);
-      return session ? activeOrganizationOf(session) : undefined;
+      const organizationId = session ? activeOrganizationOf(session) : undefined;
+      if (!session || organizationId === undefined) return undefined;
+      return (await isMember(session.user.id, organizationId)) ? organizationId : undefined;
     },
   };
 }

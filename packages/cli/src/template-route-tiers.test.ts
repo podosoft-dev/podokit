@@ -26,6 +26,9 @@ const OWNED_PAGE_DATA: Record<string, string[]> = {
   "admin-dashboard:apps/web/src/routes/(auth)/signup/+page.svelte": ["capabilities"],
   "admin-dashboard:apps/web/src/routes/account/+page.svelte": ["user"],
   "admin-dashboard:apps/web/src/routes/setup-2fa/+page.svelte": [],
+  "admin-dashboard:apps/web/src/routes/teams/+layout.svelte": ["impersonating", "user"],
+  "admin-dashboard:apps/web/src/routes/teams/+page.svelte": [],
+  "admin-dashboard:apps/web/src/routes/teams/[id]/+page.svelte": [],
 };
 
 /** Top-level fields read through the `data` prop of a Svelte page or layout. */
