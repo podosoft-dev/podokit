@@ -69,3 +69,19 @@ export async function authorizeMemberAddition(
   }
   return roles.join(",");
 }
+
+/** The names an audit entry about a member shows. */
+export async function readMemberNames(
+  sql: SQL,
+  userId: string,
+  organizationId: string,
+): Promise<{ email: string | null; organization: string | null }> {
+  const [row] = await sql<Array<{ email: string; organization: string }>>`
+    SELECT u."email", o."name" AS "organization"
+    FROM "member" m
+    JOIN "user" u ON u."id" = m."userId"
+    JOIN "organization" o ON o."id" = m."organizationId"
+    WHERE m."userId" = ${userId} AND m."organizationId" = ${organizationId}
+  `;
+  return row ?? { email: null, organization: null };
+}

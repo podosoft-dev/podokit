@@ -62,8 +62,15 @@ export function managesEveryTeam(roles: readonly string[]): boolean {
   return organizationRolesAllow(roles, { member: ["update", "delete"], team: ["update"] });
 }
 
-interface TeamAccess {
+/** A team and its organization, for messages and audit entries. */
+export interface TeamReference {
+  teamId: string;
+  team: string;
   organizationId: string;
+  organization: string;
+}
+
+interface TeamAccess extends TeamReference {
   /** The user is in the team. */
   member: boolean;
   canManageMembers: boolean;
@@ -72,12 +79,20 @@ interface TeamAccess {
 
 /** What a user may do in a team, or null when they are not a member of its organization. */
 export async function readTeamAccess(sql: SQL, userId: string, teamId: string): Promise<TeamAccess | null> {
-  const [row] = await sql<Array<{ organizationId: string; role: string | null; member: number; manager: number }>>`
-    SELECT t."organizationId", m."role",
+  const [row] = await sql<Array<{
+    team: string;
+    organizationId: string;
+    organization: string;
+    role: string | null;
+    member: number;
+    manager: number;
+  }>>`
+    SELECT t."name" AS "team", t."organizationId", o."name" AS "organization", m."role",
       CASE WHEN tm."id" IS NULL THEN 0 ELSE 1 END AS "member",
       CASE WHEN mgr."teamMemberId" IS NULL THEN 0 ELSE 1 END AS "manager"
     FROM "team" t
-    JOIN "member" m ON m."organizationId" = t."organizationId" AND m."userId" = ${userId}
+    JOIN "organization" o ON o."id" = t."organizationId"
+    JOIN "member" m ON m."organizationId" = o."id" AND m."userId" = ${userId}
     LEFT JOIN "teamMember" tm ON tm."teamId" = t."id" AND tm."userId" = m."userId"
     LEFT JOIN "team_manager" mgr ON mgr."teamMemberId" = tm."id"
     WHERE t."id" = ${teamId}
@@ -85,7 +100,10 @@ export async function readTeamAccess(sql: SQL, userId: string, teamId: string): 
   if (!row) return null;
   const canManageManagers = managesEveryTeam(organizationRoleNames(row.role));
   return {
+    teamId,
+    team: row.team,
     organizationId: row.organizationId,
+    organization: row.organization,
     member: row.member === 1,
     canManageMembers: canManageManagers || row.manager === 1,
     canManageManagers,
@@ -116,6 +134,13 @@ export interface TeamServiceOptions {
 interface TeamPerson {
   teamId: string;
   userId: string;
+}
+
+/** The person a request was about, and whether it changed anything. */
+export interface TeamChange {
+  member: TeamMemberView;
+  changed: boolean;
+  reference: TeamReference;
 }
 
 /**
@@ -204,20 +229,21 @@ export class TeamService {
   }
 
   /** Adds an organization member to a team. Adding someone who is in it already changes nothing. */
-  async add(callerId: string, { teamId, userId }: TeamPerson): Promise<TeamMemberView> {
-    const { organizationId } = await this.requireManager(callerId, teamId);
+  async add(callerId: string, { teamId, userId }: TeamPerson): Promise<TeamChange> {
+    const access = await this.requireManager(callerId, teamId);
+    const { organizationId } = access;
     if (!(await readOrganizationRoles(this.options.sql, userId, organizationId))) {
       throw new AppException(TEAM_MEMBER_NOT_IN_ORGANIZATION, "Only a member of the organization can join its teams", 400);
     }
     const existing = await this.findMember(teamId, userId);
-    if (existing) return existing;
+    if (existing) return { member: existing, changed: false, reference: referenceOf(access) };
     await (await this.options.store()).findOrCreateTeamMember({ teamId, userId });
     this.options.changed({ kind: "team-member-added", organizationId, teamId, userId });
-    return this.requireMember(teamId, userId);
+    return { member: await this.requireMember(teamId, userId), changed: true, reference: referenceOf(access) };
   }
 
   /** Removes someone from a team, or lets the caller leave it. */
-  async remove(callerId: string, { teamId, userId }: TeamPerson): Promise<void> {
+  async remove(callerId: string, { teamId, userId }: TeamPerson): Promise<TeamChange> {
     const access = await readTeamAccess(this.options.sql, callerId, teamId);
     if (!access) throw teamNotFound();
     const leaving = callerId === userId;
@@ -231,10 +257,11 @@ export class TeamService {
       console.error("[auth] could not clear the active team of a removed team member:", error instanceof Error ? error.message : error);
     }
     this.options.changed({ kind: "team-member-removed", organizationId: access.organizationId, teamId, userId });
+    return { member: target, changed: true, reference: referenceOf(access) };
   }
 
   /** Makes a team member a manager of the team, or an ordinary member again. */
-  async setManager(callerId: string, { teamId, userId }: TeamPerson, manager: boolean): Promise<TeamMemberView> {
+  async setManager(callerId: string, { teamId, userId }: TeamPerson, manager: boolean): Promise<TeamChange> {
     const { sql, changed } = this.options;
     const access = await readTeamAccess(sql, callerId, teamId);
     if (!access) throw teamNotFound();
@@ -251,7 +278,7 @@ export class TeamService {
     if (rows.length > 0) {
       changed({ kind: "team-manager-changed", organizationId: access.organizationId, teamId, userId });
     }
-    return { ...target, manager };
+    return { member: { ...target, manager }, changed: rows.length > 0, reference: referenceOf(access) };
   }
 
   private async requireManager(callerId: string, teamId: string): Promise<TeamAccess> {
@@ -287,6 +314,10 @@ export class TeamService {
     `;
     return rows.map((row) => ({ ...row, manager: row.manager === 1 }));
   }
+}
+
+function referenceOf({ teamId, team, organizationId, organization }: TeamAccess): TeamReference {
+  return { teamId, team, organizationId, organization };
 }
 
 function teamNotFound(): AppException {

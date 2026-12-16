@@ -68,11 +68,15 @@ describe("MEMBERSHIPS", () => {
     const [row] = await app.sql<Array<{ id: string }>>`SELECT "id" FROM "member" WHERE "userId" = ${member.id}`;
     await app.auth.api.updateMemberRole({ body: { memberId: row!.id, role: "admin", organizationId }, headers });
     expect(heard()).toEqual([{ kind: "member-role-changed", organizationId, userId: member.id }]);
+    await app.auth.api.updateMemberRole({ body: { memberId: row!.id, role: "admin", organizationId }, headers });
+    expect(heard()).toEqual([]);
 
     const teamId = await app.team(owner, organizationId, "Design");
     expect(heard()).toEqual([]);
     await app.auth.api.addTeamMember({ body: { teamId, userId: member.id, organizationId }, headers });
     expect(heard()).toEqual([{ kind: "team-member-added", organizationId, teamId, userId: member.id }]);
+    await app.auth.api.addTeamMember({ body: { teamId, userId: member.id, organizationId }, headers });
+    expect(heard()).toEqual([]);
     await app.auth.api.removeTeamMember({ body: { teamId, userId: member.id, organizationId }, headers });
     expect(heard()).toEqual([{ kind: "team-member-removed", organizationId, teamId, userId: member.id }]);
 

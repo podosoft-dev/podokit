@@ -1,22 +1,31 @@
 import { Elysia, t } from "elysia";
-import type { AuthService } from "./auth.service";
-import type { TeamCandidate, TeamMemberView, TeamService, TeamView } from "./org-teams";
+import type { MembershipAudit } from "./membership-audit";
+import type { AuthService, AuthSession } from "./auth.service";
+import type { TeamCandidate, TeamChange, TeamMemberView, TeamService, TeamView } from "./org-teams";
 
 export interface TeamRouteOptions {
   auth: Pick<AuthService, "requireSession">;
   /** Throws while organizations or teams are turned off. */
   assertEnabled: () => Promise<void>;
   teams: TeamService;
+  /** Records a change in the audit log, when one is installed. */
+  audit: MembershipAudit;
 }
 
 const idSchema = t.String({ minLength: 1, maxLength: 255 });
 const personSchema = t.Object({ teamId: idSchema, userId: idSchema });
 
 /** The caller's teams and their members. Every route needs a session and answers 404 while teams are off. */
-export function teamRoutes({ auth, assertEnabled, teams }: TeamRouteOptions) {
-  const callerOf = async (request: Request): Promise<string> => {
+export function teamRoutes({ auth, assertEnabled, teams, audit }: TeamRouteOptions) {
+  const sessionOf = async (request: Request): Promise<AuthSession> => {
     await assertEnabled();
-    return (await auth.requireSession(request)).user.id;
+    return auth.requireSession(request);
+  };
+  const callerOf = async (request: Request): Promise<string> => (await sessionOf(request)).user.id;
+  const record = async (request: Request, session: AuthSession, action: string, change: TeamChange): Promise<void> => {
+    if (!change.changed) return;
+    const { userId, email } = change.member;
+    await audit(request, session, { action, userId, email, details: { ...change.reference } });
   };
 
   return new Elysia({ name: "podokit.auth.teams" })
@@ -43,9 +52,11 @@ export function teamRoutes({ auth, assertEnabled, teams }: TeamRouteOptions) {
       },
     })
     .post("/account/team-member", async ({ request, body, set }): Promise<TeamMemberView> => {
-      const member = await teams.add(await callerOf(request), body);
+      const session = await sessionOf(request);
+      const change = await teams.add(session.user.id, body);
+      await record(request, session, "team.member_add", change);
       set.status = 201;
-      return member;
+      return change.member;
     }, {
       body: personSchema,
       detail: {
@@ -55,7 +66,10 @@ export function teamRoutes({ auth, assertEnabled, teams }: TeamRouteOptions) {
       },
     })
     .delete("/account/team-member", async ({ request, query, set }): Promise<void> => {
-      await teams.remove(await callerOf(request), query);
+      const session = await sessionOf(request);
+      const change = await teams.remove(session.user.id, query);
+      const leaving = session.user.id === query.userId;
+      await record(request, session, leaving ? "team.member_leave" : "team.member_remove", change);
       set.status = 204;
     }, {
       query: personSchema,
@@ -68,7 +82,10 @@ export function teamRoutes({ auth, assertEnabled, teams }: TeamRouteOptions) {
     })
     .put("/account/team-manager", async ({ request, body }): Promise<TeamMemberView> => {
       const { manager, ...person } = body;
-      return teams.setManager(await callerOf(request), person, manager);
+      const session = await sessionOf(request);
+      const change = await teams.setManager(session.user.id, person, manager);
+      await record(request, session, manager ? "team.manager_add" : "team.manager_remove", change);
+      return change.member;
     }, {
       body: t.Object({ teamId: idSchema, userId: idSchema, manager: t.Boolean() }),
       detail: {

@@ -1470,8 +1470,15 @@ without a session records nothing), password resets by link, email code, or text
 message code and email verifications name the account they changed,
 `user.session_revoke` names the owner of the revoked session,
 `user.stop_impersonate` names the administrator, and `user.delete` and
-`account.delete` name the deleted user by the email it had. Nothing else is
-recorded automatically: application
+`account.delete` name the deleted user by the email it had. Organization and team
+changes are recorded as `organization.*` (`create`, `update`, `delete`, `invite`,
+`invite_cancel`, `invite_accept`, `invite_reject`, `member_add`, `member_remove`,
+`member_leave`, `member_role_change`) and `team.*` (`create`, `update`, `delete`,
+`member_add`, `member_remove`, `member_leave`, `manager_add`, `manager_remove`). The
+target is the person, the invited address, the team, or the organization, and
+`metadata` holds `organizationId`, `organization`, `teamId`, `team`, `role`, and
+`previousRole` as they apply. A request that changed nothing records nothing.
+Nothing else is recorded automatically: application
 code records its own semantic events with
 `AuditService.recordRequest()` or `recordAudit()`. Admins read entries at
 `/audit-logs`. An entry's `ip` is the client address the API resolved for the

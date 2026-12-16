@@ -49,6 +49,10 @@ export function organizationMembership(
   const memberRemoved = (userId: string, organizationId: string): Promise<void> =>
     ended({ kind: "member-removed", organizationId, userId }, (sql) => endOrganizationMembership(sql, userId, organizationId));
 
+  // Adding someone who is in the team already stores nothing, but Better Auth
+  // runs the hook all the same, with the team object the one before it got.
+  const alreadyIn = new WeakSet<object>();
+
   return {
     organizationHooks: {
       // Also runs for the creator of a new organization.
@@ -59,13 +63,27 @@ export function organizationMembership(
         changed({ kind: "member-added", organizationId, userId });
         for (const teamId of invitedTeams(invitation)) changed({ kind: "team-member-added", organizationId, teamId, userId });
       },
-      afterUpdateMemberRole: async ({ member }) =>
-        changed({ kind: "member-role-changed", organizationId: member.organizationId, userId: member.userId }),
+      afterUpdateMemberRole: async ({ member, previousRole }) => {
+        if (member.role === previousRole) return;
+        changed({ kind: "member-role-changed", organizationId: member.organizationId, userId: member.userId });
+      },
       afterRemoveMember: ({ member }) => memberRemoved(member.userId, member.organizationId),
       afterDeleteOrganization: ({ organization }) =>
         ended({ kind: "organization-deleted", organizationId: organization.id }, (sql) => endOrganization(sql, organization.id)),
-      afterAddTeamMember: async ({ teamMember, organization }) =>
-        changed({ kind: "team-member-added", organizationId: organization.id, teamId: teamMember.teamId, userId: teamMember.userId }),
+      beforeAddTeamMember: async ({ teamMember, team }) => {
+        try {
+          const rows = await database()`
+            SELECT "id" FROM "teamMember" WHERE "teamId" = ${teamMember.teamId} AND "userId" = ${teamMember.userId}
+          `;
+          if (rows.length > 0) alreadyIn.add(team);
+        } catch {
+          // Listeners then hear about a change that may not be one.
+        }
+      },
+      afterAddTeamMember: async ({ teamMember, team, organization }) => {
+        if (alreadyIn.has(team)) return;
+        changed({ kind: "team-member-added", organizationId: organization.id, teamId: teamMember.teamId, userId: teamMember.userId });
+      },
       afterRemoveTeamMember: ({ teamMember, organization }) =>
         ended(
           { kind: "team-member-removed", organizationId: organization.id, teamId: teamMember.teamId, userId: teamMember.userId },

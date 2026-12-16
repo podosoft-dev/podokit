@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { AppException } from "@podosoft/podokit-contracts";
+import type { AuditRecord } from "@podosoft/podokit-runtime";
 import { Elysia } from "elysia";
+import { membershipAudit } from "./membership-audit";
 import { createMembershipChanges, createMemberships, type MembershipChange, type Memberships } from "./memberships";
 import { assertTeamsEnabled, betterAuthTeamStore, TEAMS_DISABLED, TeamService } from "./org-teams";
 import { organizationMembership } from "./organization-hooks";
@@ -260,8 +262,10 @@ describe("teams", () => {
     expect(await found("\\")).toEqual([]);
   });
 
-  test("serves the routes with their statuses, and 404 while teams are off", async () => {
+  test("serves the routes, audits their changes, and answers 404 while teams are off", async () => {
     let enabled = true;
+    const recorded: AuditRecord[] = [];
+    const recorder = { record: async (entry: AuditRecord) => void recorded.push(entry), recordLater: () => undefined };
     const api = new Elysia()
       .onError(({ error, set }) => {
         if (!(error instanceof AppException)) return undefined;
@@ -273,11 +277,12 @@ describe("teams", () => {
           requireSession: async (request) => {
             const id = request.headers.get("x-test-user");
             if (!id) throw new AppException("AUTH_REQUIRED", "Authentication is required", 401);
-            return { user: { id }, session: {} };
+            return { user: { id, name: "Caller", email: "caller@example.com" }, session: {} };
           },
         },
         assertEnabled: async () => assertTeamsEnabled({ organization: true, teams: enabled }),
         teams,
+        audit: membershipAudit(() => recorder),
       }));
     const send = async (caller: Name | null, method: string, path: string, body?: unknown): Promise<[number, unknown]> => {
       const response = await api.handle(new Request(`http://localhost${path}`, {
@@ -302,6 +307,28 @@ describe("teams", () => {
       statuses.push((await send("owner", method, path, body))[0]);
     }
     expect(statuses).toEqual([200, 200, 200, 201, 200, 204]);
+    expect(recorded.map((entry) => entry.action)).toEqual(["team.member_add", "team.manager_add", "team.member_remove"]);
+    expect(recorded[0]).toEqual({
+      action: "team.member_add",
+      actorId: people.owner.id,
+      actorName: "Caller",
+      actorEmail: "caller@example.com",
+      targetType: "user",
+      targetId: people.idle.id,
+      targetLabel: "idle@example.com",
+      ip: null,
+      metadata: { teamId, team: "Design", organizationId, organization: "acme" },
+    });
+
+    // Nothing for a refused request, or one that changed nothing.
+    recorded.length = 0;
+    await send("member", "POST", "/account/team-member", at("idle"));
+    await send("owner", "POST", "/account/team-member", at("member"));
+    await send("owner", "PUT", "/account/team-manager", { ...at("member"), manager: false });
+    expect(recorded).toEqual([]);
+    await send("member", "DELETE", `/account/team-member?${new URLSearchParams(at("member"))}`);
+    await send("owner", "PUT", "/account/team-manager", { ...at("teamManager"), manager: false });
+    expect(recorded.map((entry) => entry.action)).toEqual(["team.member_leave", "team.manager_remove"]);
     enabled = false;
     for (const [method, path, body] of requests) {
       expect(await send("owner", method, path, body)).toEqual([404, { code: "TEAMS_DISABLED" }]);

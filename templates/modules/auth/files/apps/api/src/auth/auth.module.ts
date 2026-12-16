@@ -1,6 +1,6 @@
 import type { Capabilities } from "@podosoft/podokit-contracts";
 import { Elysia, t } from "elysia";
-import { EVENTS } from "@podosoft/podokit-runtime";
+import { AUDIT_RECORDER, EVENTS } from "@podosoft/podokit-runtime";
 import {
   ACCESS_POLICY,
   API_KEY_SCOPES,
@@ -30,7 +30,8 @@ import { apiKeyRoutes } from "./api-keys";
 import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
-import { assertOrganizationsEnabled, authorizeMemberAddition, readOrganizationRoles } from "./org-members";
+import { membershipAudit } from "./membership-audit";
+import { assertOrganizationsEnabled, authorizeMemberAddition, readMemberNames, readOrganizationRoles } from "./org-members";
 import { createMemberships, MEMBERSHIPS, membershipChanges } from "./memberships";
 import { assertTeamsEnabled, betterAuthTeamStore, TeamService } from "./org-teams";
 import { teamRoutes } from "./team-routes";
@@ -74,6 +75,7 @@ const accountPlugin: AppPlugin = ({ services }) => {
   const settings = services.resolve(SETTINGS);
   const authConfig = services.resolve(AUTH_CONFIG);
   const database = services.resolve(DATABASE);
+  const audit = membershipAudit(() => services.tryResolve(AUDIT_RECORDER));
 
   return new Elysia({ name: "podokit.auth" })
     .use(authHandlerRoutes(authRuntime.handler))
@@ -90,6 +92,7 @@ const accountPlugin: AppPlugin = ({ services }) => {
         store: () => betterAuthTeamStore(getAuth()),
         changed: membershipChanges.publish,
       }),
+      audit,
     }))
     .get("/account/me", async ({ request }) => {
       const session = await authService.requireSession(request);
@@ -188,6 +191,14 @@ const accountPlugin: AppPlugin = ({ services }) => {
         }) => Promise<unknown>;
       };
       const result = await api.addMember({ body: { ...body, role }, headers: request.headers });
+      const { organizationId, userId } = body;
+      const { email, organization } = await readMemberNames(database.sql, userId, organizationId);
+      await audit(request, session, {
+        action: "organization.member_add",
+        userId,
+        email,
+        details: { organizationId, organization, role },
+      });
       set.status = 201;
       return result;
     }, {
