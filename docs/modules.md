@@ -404,6 +404,10 @@ migration Job before a rolling deployment.
     passkeys, sign in or out, revoke a session, delete the account, impersonate, or
     read session tokens (`/list-sessions`). Guard your own routes of that kind with
     `AuthService.requireInteractiveSession(request)`.
+  - **Your own administrator checks.** `requireSession()` returns the key's user, so
+    `session.user.role` is `admin` for an administrator's `read` key too. Use
+    `requireAdmin()` to guard a route, and `REQUEST_IDENTITY`'s `isAdmin(request)` where
+    a route only widens its result for administrators. Both check the key's tier.
   - **Organizations.** A key made while an organization is active works only in that
     organization, and only while its user is a member. Its session carries the
     organization as `session.activeOrganizationId`. A request that names another one,
