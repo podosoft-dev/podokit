@@ -2,6 +2,7 @@ import type { EventBus } from "@podosoft/podokit-runtime";
 import type { SQL } from "bun";
 import type { ServiceKey } from "../core/services";
 import { readOrganizationRoles } from "./org-members";
+import { readTeamAccess } from "./org-teams";
 
 const KINDS = [
   "member-added",
@@ -11,6 +12,8 @@ const KINDS = [
   "organization-deleted",
   "team-member-added",
   "team-member-removed",
+  /** Someone in the team became its manager, or an ordinary member again. */
+  "team-manager-changed",
   "team-deleted",
 ] as const;
 
@@ -32,6 +35,8 @@ export interface TeamMembership {
   teamId: string;
   name: string;
   organizationId: string;
+  /** Whether the user manages the team's members. */
+  manager: boolean;
 }
 
 /**
@@ -44,6 +49,11 @@ export interface Memberships {
   organizationRoles(userId: string, organizationId: string): Promise<string[] | null>;
   /** Every team the user is in, across organizations. */
   teams(userId: string): Promise<TeamMembership[]>;
+  /**
+   * Whether the user may add and remove the team's members: a manager of the
+   * team, or an owner, admin, or manager of its organization.
+   */
+  canManageTeam(userId: string, teamId: string): Promise<boolean>;
   /**
    * Calls `listener` after each change, and returns a function that stops it.
    * Changes made on other replicas arrive through the events provider when one
@@ -127,16 +137,19 @@ export function createMemberships(sql: SQL, changes: MembershipChanges): Members
     organizationRoles: (userId, organizationId) => readOrganizationRoles(sql, userId, organizationId),
     // A team counts only with a membership in its organization, whatever rows are left.
     teams: async (userId) => {
-      const rows = await sql<TeamMembership[]>`
-        SELECT t."id" AS "teamId", t."name", t."organizationId"
+      const rows = await sql<Array<Omit<TeamMembership, "manager"> & { manager: number }>>`
+        SELECT t."id" AS "teamId", t."name", t."organizationId",
+          CASE WHEN mgr."teamMemberId" IS NULL THEN 0 ELSE 1 END AS "manager"
         FROM "teamMember" tm
         JOIN "team" t ON t."id" = tm."teamId"
         JOIN "member" m ON m."organizationId" = t."organizationId" AND m."userId" = tm."userId"
+        LEFT JOIN "team_manager" mgr ON mgr."teamMemberId" = tm."id"
         WHERE tm."userId" = ${userId}
         ORDER BY t."name", t."id"
       `;
-      return [...rows];
+      return rows.map((row) => ({ ...row, manager: row.manager === 1 }));
     },
+    canManageTeam: async (userId, teamId) => (await readTeamAccess(sql, userId, teamId))?.canManageMembers ?? false,
     onChange: (listener) => changes.subscribe(listener),
   };
 }

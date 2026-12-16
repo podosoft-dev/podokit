@@ -44,7 +44,7 @@ describe("MEMBERSHIPS", () => {
     const headers = owner.sessions[0]!;
     await app.auth.api.addTeamMember({ body: { teamId, userId: member.id, organizationId }, headers });
     expect(await memberships.organizationRoles(member.id, organizationId)).toEqual(["manager"]);
-    expect(await memberships.teams(member.id)).toEqual([{ teamId, name: "Design", organizationId }]);
+    expect(await memberships.teams(member.id)).toEqual([{ teamId, name: "Design", organizationId, manager: false }]);
 
     await app.auth.api.removeMember({ body: { memberIdOrEmail: member.email, organizationId }, headers });
     expect(await memberships.organizationRoles(member.id, organizationId)).toBeNull();

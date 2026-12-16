@@ -32,7 +32,8 @@ import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
 import { assertOrganizationsEnabled, authorizeMemberAddition, readOrganizationRoles } from "./org-members";
 import { createMemberships, MEMBERSHIPS, membershipChanges } from "./memberships";
-import { assertTeamsEnabled, listTeamMembersFor } from "./org-teams";
+import { assertTeamsEnabled, betterAuthTeamStore, TeamService } from "./org-teams";
+import { teamRoutes } from "./team-routes";
 import { LOCALE_MAX_LENGTH, normalizeUserLocale, userLocale } from "./account-locale";
 
 export const AUTH = Symbol("auth") as ServiceKey<AuthService>;
@@ -80,6 +81,15 @@ const accountPlugin: AppPlugin = ({ services }) => {
       auth: authService,
       enabled: async () => (await settings.flags()).apiKey,
       scopes: services.resolve(API_KEY_SCOPES),
+    }))
+    .use(teamRoutes({
+      auth: authService,
+      assertEnabled: async () => assertTeamsEnabled(await settings.flags()),
+      teams: new TeamService({
+        sql: database.sql,
+        store: () => betterAuthTeamStore(getAuth()),
+        changed: membershipChanges.publish,
+      }),
     }))
     .get("/account/me", async ({ request }) => {
       const session = await authService.requireSession(request);
@@ -192,17 +202,6 @@ const accountPlugin: AppPlugin = ({ services }) => {
         description: "Needs a role in the organization that may add members (owner, admin, or manager). " +
           "Only an owner can add another owner.",
       },
-    })
-    .get("/account/team-members", async ({ request, query }) => {
-      assertTeamsEnabled(await settings.flags());
-      const session = await authService.requireSession(request);
-      return listTeamMembersFor(database.sql, session.user.id, query.organizationId, query.teamId);
-    }, {
-      query: t.Object({
-        organizationId: t.String({ minLength: 1 }),
-        teamId: t.String({ minLength: 1 }),
-      }),
-      detail: { tags: ["account"], summary: "List the members of an organization team" },
     });
 };
 

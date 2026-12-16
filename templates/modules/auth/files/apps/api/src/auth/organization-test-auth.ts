@@ -6,6 +6,8 @@ import { SQL } from "bun";
 import { betterAuth, type BetterAuthPlugin } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { organization, type OrganizationOptions } from "better-auth/plugins";
+import type { QueryRunner } from "typeorm";
+import { CreateTeamManager1797400100000 } from "../migrations/1797400100000-CreateTeamManager";
 import { orgAc, orgRoles } from "./org-permissions";
 
 // Test support: a Better Auth instance with organizations and teams on its own
@@ -77,6 +79,10 @@ export async function startOrganizationAuth(
   await sql`PRAGMA foreign_keys = ON`;
   const auth = createAuth(database, setup(sql));
   await (await getMigrations(auth.options)).runMigrations();
+  await new CreateTeamManager1797400100000().up({
+    connection: { options: { type: "better-sqlite3" } },
+    query: (query: string): Promise<unknown> => sql.unsafe(query),
+  } as unknown as QueryRunner);
 
   const signedIn = (response: Response): Headers =>
     new Headers({ cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") });

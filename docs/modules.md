@@ -2371,7 +2371,35 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
   deletes them, and adds or removes members chosen from the organization's members.
   better-auth's `list-team-members` answers only members of that team, so the dialog
   reads `GET /account/team-members?organizationId=…&teamId=…`, which any member of the
-  organization may call. Owners, admins, and managers can manage teams.
+  organization may call. Owners, admins, and managers of the organization can manage teams.
+
+##### Team managers
+
+better-auth judges team changes by the organization role alone. PodoKit adds managers per
+team, stored in `team_manager` next to better-auth's `teamMember` (`auth/org-teams.ts`):
+
+| | Organization owner, admin, or manager | Team manager | Team member |
+| --- | --- | --- | --- |
+| Create, rename, or delete a team | yes | no | no |
+| Choose or dismiss team managers | yes | no | no |
+| Add organization members to the team | yes | own team | no |
+| Remove a team member | yes | own team, not another manager | no |
+| Leave the team | yes | yes | yes |
+
+| Endpoint | |
+| --- | --- |
+| `GET /account/teams` | The caller's teams, and every team of the organizations they manage, each with `member`, `manager`, `canManageMembers`, and `canManageManagers` |
+| `GET /account/team-members?organizationId=…&teamId=…` | The team's members, each with `manager` |
+| `GET /account/team-candidates?teamId=…&search=…` | Up to 20 organization members who can be added |
+| `POST /account/team-member` `{ teamId, userId }` | Add an organization member |
+| `DELETE /account/team-member?teamId=…&userId=…` | Remove a member, or leave with your own id |
+| `PUT /account/team-manager` `{ teamId, userId, manager }` | Choose or dismiss a manager |
+
+Inviting people from outside the organization stays with the organization roles. Being a
+manager belongs to one membership, so someone who leaves the team or the organization and
+comes back is an ordinary member. Errors are `TEAM_NOT_FOUND` (404, also for anyone outside
+the organization), `TEAM_FORBIDDEN` (403), `TEAM_MEMBER_NOT_FOUND` (404),
+`TEAM_MEMBER_NOT_IN_ORGANIZATION` (400), and `TEAMS_DISABLED` (404) while the setting is off.
 
 ##### Memberships in application code
 
@@ -2383,7 +2411,8 @@ import { MEMBERSHIPS } from "./auth/memberships";
 
 const memberships = services.resolve(MEMBERSHIPS);
 const roles = await memberships.organizationRoles(userId, organizationId); // null: not a member
-const teams = await memberships.teams(userId); // { teamId, name, organizationId }[]
+const teams = await memberships.teams(userId); // { teamId, name, organizationId, manager }[]
+const manages = await memberships.canManageTeam(userId, teamId);
 
 const stop = memberships.onChange((change) => {
   // { kind: "team-member-removed", organizationId, teamId, userId }
@@ -2394,7 +2423,8 @@ const stop = memberships.onChange((change) => {
 Each answer is one database query, so it already includes a change made on another replica.
 `onChange` reports every stored change once: `member-added`, `member-removed` (removed or
 left; it ends the user's teams in that organization too), `member-role-changed`,
-`organization-deleted`, `team-member-added`, `team-member-removed`, and `team-deleted`.
+`organization-deleted`, `team-member-added`, `team-member-removed`,
+`team-manager-changed`, and `team-deleted`.
 A deleted team or organization is one change without a `userId`. Deleting a user account is
 not reported; their sessions end with it.
 
@@ -2426,7 +2456,7 @@ hand-written list. Inspect the complete result at `/api-docs` or
 | --- | --- |
 | Core | `GET /health`<br>`GET /health/ready` |
 | `todo` template | `GET /todos`<br>`GET /todos/{id}`<br>`POST /todos`<br>`PATCH /todos/{id}`<br>`DELETE /todos/{id}` |
-| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/team-members`<br>`GET /account/api-key-scopes`<br>`GET /account/api-keys`<br>`POST /account/api-keys`<br>`DELETE /account/api-keys/{id}`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
+| `auth` application routes | `GET /account/me`<br>`GET /account/locale`<br>`PUT /account/locale`<br>`GET /account/require-2fa`<br>`GET /account/capabilities`<br>`PUT /account/settings`<br>`GET /account/auth-config`<br>`PUT /account/auth-config`<br>`POST /account/org-member`<br>`GET /account/teams`<br>`GET /account/team-members`<br>`GET /account/team-candidates`<br>`POST /account/team-member`<br>`DELETE /account/team-member`<br>`PUT /account/team-manager`<br>`GET /account/api-key-scopes`<br>`GET /account/api-keys`<br>`POST /account/api-keys`<br>`DELETE /account/api-keys/{id}`<br>`GET /api/auth/get-session`<br>`POST /api/auth/sign-in/email` |
 | `admin-dashboard` | `GET /site/settings`<br>`PUT /site/settings`<br>`POST /site/favicon`<br>`GET /site/favicon`<br>`POST /account/profile-image`<br>`DELETE /account/profile-image`<br>`GET /profile-images/{fileName}`<br>`GET /admin/sessions`<br>`DELETE /admin/sessions/{id}` |
 | `api-key-auth` | `GET /machine/ping` |
 | `audit-log` | `GET /audit-logs`<br>`GET /audit-logs/actions` |
