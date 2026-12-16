@@ -41,6 +41,11 @@ async function memberRoles(member: APIRequestContext, organizationId: string): P
   return Object.fromEntries(members.map((entry) => [entry.userId, entry.role]));
 }
 
+async function activeOrganization(ctx: APIRequestContext): Promise<string | null> {
+  const body = (await (await ctx.get("/api/auth/get-session")).json()) as { session: { activeOrganizationId?: string | null } };
+  return body.session.activeOrganizationId ?? null;
+}
+
 test("only members who may create members add one, and only an owner makes an owner", async ({ playwright, disposableUsers }) => {
   test.slow();
   const admin = await signedIn(playwright, ADMIN.email, ADMIN.password);
@@ -82,5 +87,58 @@ test("only members who may create members add one, and only an owner makes an ow
   } finally {
     await admin.post("/api/auth/organization/delete", { data: { organizationId } });
     await Promise.all([admin, outsider!, manager!, member!].map((ctx) => ctx.dispose()));
+  }
+});
+
+test("everyone who leaves an organization stops acting in it on every device", async ({ playwright, disposableUsers }) => {
+  test.slow();
+  const admin = await signedIn(playwright, ADMIN.email, ADMIN.password);
+  test.skip(!(await organizationsEnabled(admin)), "organizations not enabled");
+  const email = `org-leaver-${Date.now()}@example.com`;
+  const userId = await disposableUsers.create({ email, password: PASSWORD });
+  const organizationId = await createOrganization(admin, "leavers");
+  const otherId = await createOrganization(admin, "others");
+  const devices = [await signedIn(playwright, email), await signedIn(playwright, email), await signedIn(playwright, email)] as const;
+  const [laptop, phone, elsewhere] = devices;
+  const setActive = async (ctx: APIRequestContext, id: string): Promise<void> => {
+    const res = await ctx.post("/api/auth/organization/set-active", { data: { organizationId: id } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+  };
+  const join = async (): Promise<void> => {
+    const res = await addMember(admin, organizationId, userId, "member");
+    expect(res.status(), await res.text()).toBe(201);
+    await setActive(laptop, organizationId);
+    await setActive(phone, organizationId);
+    expect([await activeOrganization(laptop), await activeOrganization(phone)]).toEqual([organizationId, organizationId]);
+  };
+
+  try {
+    expect((await addMember(admin, otherId, userId, "member")).status()).toBe(201);
+    await setActive(elsewhere, otherId);
+
+    // Removed by a manager of the organization.
+    await join();
+    const removed = await admin.post("/api/auth/organization/remove-member", { data: { memberIdOrEmail: email, organizationId } });
+    expect(removed.ok(), await removed.text()).toBeTruthy();
+    expect([await activeOrganization(laptop), await activeOrganization(phone)]).toEqual([null, null]);
+
+    // Leaving on one device ends it on the other.
+    await join();
+    const left = await laptop.post("/api/auth/organization/leave", { data: { organizationId } });
+    expect(left.ok(), await left.text()).toBeTruthy();
+    expect([await activeOrganization(laptop), await activeOrganization(phone)]).toEqual([null, null]);
+
+    // The organization is deleted.
+    await join();
+    const deleted = await admin.post("/api/auth/organization/delete", { data: { organizationId } });
+    expect(deleted.ok(), await deleted.text()).toBeTruthy();
+    expect([await activeOrganization(laptop), await activeOrganization(phone)]).toEqual([null, null]);
+
+    // Another organization stays active, and everyone stays signed in.
+    expect(await activeOrganization(elsewhere)).toBe(otherId);
+    for (const device of devices) expect((await device.get("/api/account/me")).status()).toBe(200);
+  } finally {
+    for (const id of [organizationId, otherId]) await admin.post("/api/auth/organization/delete", { data: { organizationId: id } });
+    await Promise.all([admin, ...devices].map((ctx) => ctx.dispose()));
   }
 });

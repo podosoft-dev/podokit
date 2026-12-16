@@ -187,8 +187,9 @@ Modules that must also work without `auth` read the caller through the core
 anonymous: `undefined`, `false`, `[]`, and `undefined`. With `auth`, `roles`
 returns the user's roles as an array (the admin plugin's comma-separated value is
 split for you) and `activeOrganizationId` returns the session's active
-organization when the organization plugin has set one. All four share the one
-session lookup memoized per request, so asking several costs a single read.
+organization while the user is a member of it, which it checks with one more
+query. All four share the one session lookup memoized per request, so asking
+several costs a single read.
 Every session that lookup finds is also reported to the core `RESOLVED_SESSIONS`
 registry as `{ token, userId, expiresAt }`; a module that registers a listener
 with `services.resolve(RESOLVED_SESSIONS).listen(...)` in its `configure` learns
@@ -2350,6 +2351,13 @@ Organizations (multi-tenant teams) come from better-auth, extended where it fall
   `ORGANIZATION_ROLE_INVALID`, and someone outside the organization gets the same 404
   `ORGANIZATION_NOT_FOUND` as for an organization that does not exist. Call
   `authorizeMemberAddition` before `addMember` in your own routes as well.
+- **Leaving** — when someone is removed, leaves, or their organization is deleted, every
+  session of theirs loses that active organization and its active team, and stays signed in.
+  Removing someone from a team, or deleting the team, clears only the active team. better-auth
+  on its own clears the session that leaves and no other (`auth/membership-cleanup.ts`). Code
+  that reads `activeOrganizationId` from a session row should still check the membership
+  before it grants access, as `REQUEST_IDENTITY` does. An event stream keeps the organization
+  it connected with until it reconnects, at most 30 minutes later.
 
 - **Teams** — better-auth's organization teams are always mounted
   (`teams: { enabled: true }` in `auth.ts`), so the `team` and `teamMember` tables exist

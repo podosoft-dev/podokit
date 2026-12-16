@@ -30,7 +30,7 @@ import { apiKeyRoutes } from "./api-keys";
 import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
-import { assertOrganizationsEnabled, authorizeMemberAddition } from "./org-members";
+import { assertOrganizationsEnabled, authorizeMemberAddition, readOrganizationRoles } from "./org-members";
 import { assertTeamsEnabled, listTeamMembersFor } from "./org-teams";
 import { LOCALE_MAX_LENGTH, normalizeUserLocale, userLocale } from "./account-locale";
 
@@ -235,7 +235,10 @@ export const authModule: PodokitModule = {
         );
       }
     });
-    services.override(REQUEST_IDENTITY, createRequestIdentity(authService));
+    services.override(REQUEST_IDENTITY, createRequestIdentity(
+      authService,
+      async (userId, organizationId) => (await readOrganizationRoles(database.sql, userId, organizationId)) !== null,
+    ));
     accessPolicy.register("*", "/api/auth", "public");
     accessPolicy.register("*", "/api/auth/*", "public");
     accessPolicy.register("GET", "/account/capabilities", "public");
