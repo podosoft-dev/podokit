@@ -183,12 +183,19 @@ by registering a public access policy; read the current user through `AuthServic
 Modules that must also work without `auth` read the caller through the core
 `REQUEST_IDENTITY` service instead. It answers four questions about a request:
 `userId(request)`, `isAdmin(request)`, `roles(request)`, and
-`activeOrganizationId(request)`. Without an identity provider every request is
+`activeOrganizationId(request)`, and a fifth, optional one:
+`credential(request)`, which says how the request signed in (`"session"` for a
+person's own session, `"api-key"` for a personal API key, `"impersonated"` for a
+session an administrator opened to act as the person through the admin plugin,
+`undefined` for nobody). A route that only a person may use lets through
+`"session"` alone, and refuses when an identity has no `credential` (one written
+before it) because it cannot tell.
+Without an identity provider every request is
 anonymous: `undefined`, `false`, `[]`, and `undefined`. With `auth`, `roles`
 returns the user's roles as an array (the admin plugin's comma-separated value is
 split for you) and `activeOrganizationId` returns the session's active
 organization while the user is a member of it, which it checks with one more
-query. All four share the one session lookup memoized per request, so asking
+query. All of them share the one session lookup memoized per request, so asking
 several costs a single read.
 Every session that lookup finds is also reported to the core `RESOLVED_SESSIONS`
 registry as `{ token, userId, expiresAt }`; a module that registers a listener
@@ -455,7 +462,9 @@ migration Job before a rolling deployment.
   - **Errors.** An unknown, revoked, disabled, or expired key is 401 `API_KEY_INVALID`;
     it never falls back to a cookie sent with it. A refusal is 403
     `API_KEY_FORBIDDEN` with `details.reason` (`read-only`, `admin-tier`,
-    `account-management`, `organization`, `scope`, `account-unavailable`).
+    `account-management`, `organization`, `scope`, `account-unavailable`; the
+    notifier adds `person-only` for a `write` or `admin` key on its Telegram link
+    and action routes).
   - **Audit.** With the `audit-log` module, entries written while a key acts record the
     key's `id` and `name` in `metadata.apiKey`, next to the user.
   - **Limits.** Better Auth re-reads the stored session for its own admin endpoints
@@ -541,6 +550,11 @@ const result = await notifyOperators({
   a longer URL is dropped), email to every operator recipient through
   `sendMail`, and a webhook that receives a JSON body
   `{ "title", "message", "url", "priority" }`. A non-2xx response is a failure.
+  A message cut to 1024 characters says so on every channel, as `notify()` does:
+  Pushover and email end it with "Cut short here." (and "The rest is behind the
+  link." when there is a `url`), the webhook body carries `"truncated": true`,
+  and the copy routed through the notification rules is sent with
+  `truncated: true`.
 - **Configuration** (runtime settings convention): with `auth` installed, rows
   `notify.pushover`, `notify.email`, and `notify.webhook` in `auth_config`. The
   Pushover token and user key and the webhook URL are encrypted with the key
@@ -617,6 +631,15 @@ await notify({
   the title, status, attempts, and last error for 30 days. Without a jobs
   module, a delivery is attempted once, at once. `notify()` throws only for an
   invalid request.
+- **Long messages.** A message over 4000 characters is cut by `notify()`, and a
+  channel cuts further to its service's limit. The title and the links stay whole;
+  only the message is shortened, at a whole character, and it ends with a sentence
+  saying so and pointing at the link ("Cut short here. The rest is behind the
+  link.", also in Korean). Limits: Telegram 4096 characters, Slack 3000, Discord
+  4096 (description), Teams 2000, ntfy 4096 **bytes**, Pushover 1024. A text
+  inside its limit is sent unchanged. Pass `truncated: true` when you cut
+  `message` yourself: every channel then adds the sentence once, and the webhook
+  payload carries `truncated: true`.
 - **From the BullMQ worker process**, which has no database, add a job to the
   `notifier.notify` queue (`NOTIFY_JOB`) with the same request; the API process
   sends it.
@@ -731,7 +754,15 @@ await notify({
   `PATCH`/`DELETE /admin/notifier/rules/{id}`, `GET /admin/notifier/deliveries`
   (`status`, `limit`, `before`); any signed-in person: `GET`/`POST /notify/actions/{token}`,
   and `GET`/`POST`/`DELETE /notify/telegram/link` for their own Telegram link
-  (`POST` returns a new code with `Cache-Control: no-store`).
+  (`POST` returns a new code with `Cache-Control: no-store`). Taking an action and
+  creating or removing a Telegram link need the person's own session: a linked
+  account and a button both decide as that person, so a request made with an API
+  key gets 403 `API_KEY_FORBIDDEN` there. The reason is `person-only` for a
+  `write` or `admin` key; a `read` key is refused before the route runs, as on
+  every `POST` and `DELETE`, with reason `read-only`. An administrator acting as
+  the person (the admin plugin's impersonation) gets the same 403 with reason
+  `person-only`. A button pressed in Telegram is not an HTTP request and works as
+  before.
 - Changing the default channels, a target, or a rule, and taking an action, is
   recorded in the audit log when `audit-log` is installed (which settings
   changed, never their values).
