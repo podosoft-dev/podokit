@@ -1,5 +1,49 @@
 # @podosoft/podokit
 
+## 1.16.0
+
+### Minor Changes
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - A notification longer than a channel allows now keeps its title and its links and says it was cut. Slack keeps the run link, Discord and Telegram never cut a link in the middle, and ntfy counts its limit in bytes, so Korean or emoji text stays a message. The message alone is shortened, at a whole character, and ends with "Cut short here. The rest is behind the link." (also in Korean). A text inside the limit is sent exactly as before.
+  
+  `notify()` takes an optional `truncated: true` for a sender that already cut the message: every channel then adds the sentence once, and the webhook payload carries `truncated: true`. The notifier's own 4000-character limit sets it too.
+  
+  `notifyOperators()` does the same for an alert it cuts to 1024 characters: Pushover and email end the message with the sentence, the default webhook's body carries `"truncated": true`, and the copy sent through the notification rules is marked `truncated`, so Slack and the other targets say so as well.
+  
+  The notifier's files are managed: `podo update` brings this to an existing app.
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - Only the signed-in person themselves can now create or remove a Telegram link or take a notification's action. `POST`/`DELETE /notify/telegram/link` and `POST /notify/actions/{token}` answer a request made with a personal API key with 403 `API_KEY_FORBIDDEN`: reason `person-only` for a `write` or `admin` key, and `read-only` for a `read` key, which is refused before the route runs as on every `POST` and `DELETE`. An administrator acting as the person through the admin plugin's impersonation gets the same 403 with reason `person-only`. A linked account and a button both decide as the person, so only that person's own session may set them up or press them. A signed-in person, and a button pressed in Telegram, work as before; reading the link status and an action's description stays open to keys.
+  
+  `REQUEST_IDENTITY` has a new optional method, `credential(request)`, that says how a request signed in: `"session"`, `"api-key"`, `"impersonated"` (a session an administrator opened to act as the person), or `undefined`. The `auth` module implements it from the same session lookup as the other answers. The notifier's routes above let through `"session"` alone and refuse when an identity cannot say.
+  
+  The core and the auth and notifier modules' files are managed: `podo update` brings this to an existing app.
+
+### Patch Changes
+
+- [#371](https://github.com/podosoft-dev/podokit/pull/371) [`d2f1cc1`](https://github.com/podosoft-dev/podokit/commit/d2f1cc15cef8b9f560fcacf7ead811ebb1c55ad8) Thanks [@korone00](https://github.com/korone00)! - Two browser tests choose English before they look for English labels: the account page's test for a key's organization, and the login page's resend-verification test. In an app whose default language is not English they waited for a button that was never there and timed out.
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - The API keeps running when PostgreSQL ends a connection of the auth module's pool, as it does when the database stops or restarts (SQLSTATE 57P01). The pool now logs one line with the error code and no connection details, `[auth] PostgreSQL closed a database connection (57P01); the next query opens a new one`, and the next query opens a new connection. This covers a connection that is idle and one held for a query or a transaction.
+  
+  The auth module's files are managed: `podo update` brings this to an existing app.
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - A migration command that fails now prints one short line: a reason and the error code. `migration:run` (and `src/migrate.ts` with the auth module) prints `the database could not be reached (ECONNREFUSED)` when the database is down, and `the connection to the database failed (CODE)` for any other failure to connect, look up the host, or set up TLS. When PostgreSQL refuses the connection it prints a fixed sentence and the SQLSTATE: `the database refused the login (28P01)` for a refused login (class 28), `the database to connect to does not exist (3D000)`, `the database has no free connection (53300)`, `the database denied a permission (42501)`, and `the database refused the connection (CODE)` for any other error the server marks `FATAL`. Any other failure, such as a migration's own SQL error, prints its message and code, for example `relation "todos" already exists (42P07)`.
+  
+  These files are managed: `podo update` brings this to an existing app.
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - The browser test for the Teams page honours `accountMenu` in `tests/helpers/app-paths.ts`. In an app that declares no account menu it waited for one and timed out; it now opens `/teams` directly there, and opens the menu on the declared page otherwise.
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - Notification rules are now matched by a single pass over the pattern and the event name, so `notify()` takes time bounded by their lengths whatever the pattern holds. What a rule matches does not change: `*` still stands for any run of characters except a line break.
+  
+  The notifier's files are managed: `podo update` brings this to an existing app.
+
+- [#371](https://github.com/podosoft-dev/podokit/pull/371) [`d2f1cc1`](https://github.com/podosoft-dev/podokit/commit/d2f1cc15cef8b9f560fcacf7ead811ebb1c55ad8) Thanks [@korone00](https://github.com/korone00)! - A table with many pages fits a 320px phone again. With eight or more items in the pager (about ten pages) the table was a few pixels wider than the screen and scrolled sideways; on a phone the pager now shows the first, the current, and the last page next to the arrows. Wider screens are unchanged.
+
+- [#374](https://github.com/podosoft-dev/podokit/pull/374) [`7b2ed25`](https://github.com/podosoft-dev/podokit/commit/7b2ed257cb8f5fd5af2ad86f48dd1ceda4cdf593) Thanks [@korone00](https://github.com/korone00)! - A long name in a select stays inside its box. The parent organization of a new organization, the target of a notification rule, the member picked for a team, and a table filter's value ended past the arrow or outside the control when the name was long; they now end in an ellipsis, the control's tooltip shows the whole name, and the open list shows it in full.
+  
+  The open list wraps a name at spaces and cuts inside a word only when the word alone is wider than the list, and it is never narrower than the control it opens from. The team member picker shows the name and the address on two lines, the team dialog stays inside a phone's screen, and a table filter no longer stretches the toolbar.
+
+- [#375](https://github.com/podosoft-dev/podokit/pull/375) [`9a96370`](https://github.com/podosoft-dev/podokit/commit/9a963707d8b3419f0a2f7e47962988dc95c999bd) Thanks [@korone00](https://github.com/korone00)! - Generated apps now require Vite 8.3.7. It fixes a security issue in which a dev server opened to the network (`--host`) could run code sent in a request.
+
 ## 1.15.0
 
 ### Minor Changes
