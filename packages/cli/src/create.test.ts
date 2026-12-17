@@ -729,7 +729,7 @@ describe("create (integration against templates)", () => {
       expect(webPkg.devDependencies["@sveltejs/adapter-node"]).toBeUndefined();
       expect(webPkg.devDependencies["@sveltejs/kit"]).toBe("^3.1.1");
       expect(webPkg.devDependencies.svelte).toBe("^5.57.1");
-      expect(webPkg.devDependencies.vite).toBe("^8.3.5");
+      expect(webPkg.devDependencies.vite).toBe("^8.3.7");
       expect(webPkg.devDependencies.vitest).toBe("^4.1.12");
       // Select.Trigger is a combobox from 2.20.0 on; before it, a plain button
       // that assistive technology does not announce as a select.
