@@ -162,7 +162,7 @@ describe("local job queue while a transaction of the same `database.sql` is open
 
 describe("local job queue that closes while a claim waits for the database", () => {
   /** A queue whose claim of a new job waits for another connection's transaction, and is then closed. */
-  async function closedDuringClaim(wrap: (database: SQL) => SQL = (database) => database): Promise<{
+  async function closedDuringClaim(wrap: (database: SQL) => SQL = (database) => database, closes = "queue"): Promise<{
     database: SQL;
     job: JobReference;
     ran: () => number;
@@ -178,26 +178,31 @@ describe("local job queue that closes while a claim waits for the database", () 
     sql = database;
     const queue = new LocalJobQueue(wrap(database), { pollIntervalMs: 10 });
     let runs = 0;
-    await queue.process("demo", () => { runs += 1; });
+    const stop = await queue.process("demo", () => { runs += 1; });
     await queue.start();
     await Bun.sleep(5);
     const job = await queue.enqueue("demo", {});
     other.run("BEGIN IMMEDIATE");
     await Bun.sleep(40);
-    queue.close();
+    if (closes === "queue") queue.close();
+    else await stop();
     other.run("COMMIT");
     other.close();
     return {
       database,
       job,
       ran: () => runs,
-      settle: () => Bun.sleep(60),
+      settle: async () => {
+        await Bun.sleep(60);
+        queue.close();
+      },
       remove: () => rmSync(root, { recursive: true, force: true }),
     };
   }
 
-  it("leaves the job to the next process, without counting an attempt", async () => {
-    const { database, job, ran, settle, remove } = await closedDuringClaim();
+  // A module removes its handler at shutdown, some time before the queue closes.
+  it.each(["queue", "handler"])("leaves the job to the next process, without counting an attempt (%s)", async (closes) => {
+    const { database, job, ran, settle, remove } = await closedDuringClaim(undefined, closes);
     try {
       await settle();
       expect(ran()).toBe(0);
@@ -251,6 +256,35 @@ function refusing(database: SQL, refuse: (text: string, values: unknown[]) => bo
         : Reflect.apply(target, thisArg, args),
   });
 }
+
+describe("local job queue whose handler was removed", () => {
+  it("leaves its jobs in the queue, and still fails one that never had a handler", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    const runs: string[] = [];
+    const stops = [
+      await queue.process("shared", () => void runs.push("shared")),
+      await queue.process("own", () => void runs.push("own"), { concurrency: 1 }),
+    ];
+    await queue.start();
+    for (const stop of stops) await stop();
+    const jobs = [await queue.enqueue("shared", {}), await queue.enqueue("own", {}), await queue.enqueue("unknown", {})];
+    await Bun.sleep(60);
+    expect(await Promise.all(jobs.map(({ id }) => queue.get(id)))).toMatchObject([
+      { status: "waiting", attempts: 0 },
+      { status: "waiting", attempts: 0 },
+      { status: "failed", error: "No handler is registered for job unknown" },
+    ]);
+
+    // A new handler runs them, and the first one's stop does not remove it.
+    await queue.process("shared", () => void runs.push("shared again"));
+    await queue.process("own", () => void runs.push("own again"), { concurrency: 1 });
+    for (const stop of stops) await stop();
+    for (let waited = 0; runs.length < 2 && waited < 500; waited += 10) await Bun.sleep(10);
+    expect(runs.sort()).toEqual(["own again", "shared again"]);
+    queue.close();
+  });
+});
 
 describe("local job queue when the end of a job cannot be recorded", () => {
   it("records a finished job again instead of running it again", async () => {

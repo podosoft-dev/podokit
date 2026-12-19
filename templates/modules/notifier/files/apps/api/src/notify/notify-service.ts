@@ -878,9 +878,11 @@ export class NotifyService {
         await jobs.enqueue(DELIVER_JOB, { id }, {
           attempts: DELIVERY_ATTEMPTS,
           backoff: { type: "exponential", delayMs: DELIVERY_BACKOFF_MS },
-          // The delivery log lives in notify_deliveries, so the queue keeps no finished jobs.
+          // The delivery log lives in notify_deliveries, so the queue keeps no finished
+          // jobs. The local queue would also add no job for a delivery whose failed job
+          // it keeps, so `sweep` could not queue that delivery again.
           keepCompleted: 0,
-          keepFailed: 100,
+          keepFailed: 0,
           deduplicationKey: `${DELIVER_JOB}:${id}`,
         });
         return;
@@ -910,6 +912,19 @@ export class NotifyService {
    * once it is sent or has failed for good (or was already finished).
    */
   async deliver(id: string, options: { final?: boolean } = {}): Promise<void> {
+    try {
+      await this.attempt(id, options);
+    } catch (error) {
+      // What a channel answered is on the delivery. Anything else, such as a refused
+      // query, is told here, because the queue does not keep the job that failed of it.
+      if (!(error instanceof NotifyChannelError)) {
+        this.logger.warn({ deliveryId: id, reason: reasonOf(error) }, "Attempt notification delivery failed");
+      }
+      throw error;
+    }
+  }
+
+  private async attempt(id: string, options: { final?: boolean }): Promise<void> {
     if (this.unrecorded.has(id)) return;
     const [row] = await this.sql<DeliveryRow[]>`
       SELECT "id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",

@@ -651,7 +651,8 @@ await notify({
   The deliveries of one `notify()` are stored together and queued after that. It
   throws for an invalid request, and when the database refuses them: none is stored
   then, and calling it again reaches no target twice. A delivery left without a job,
-  because the process stopped in between, is queued again after half an hour. Without a jobs module, a delivery is attempted once, at once.
+  because the process stopped in between or its job failed for good, is queued again
+  after half an hour. Without a jobs module, a delivery is attempted once, at once.
 - **Long messages.** A message over 4000 characters is cut by `notify()`, and a
   channel cuts further to its service's limit. The title and the links stay whole;
   only the message is shortened, at a whole character, and it ends with a sentence
@@ -887,6 +888,11 @@ characters that PostgreSQL refuses. When the database still refuses the text aft
 three tries, the job fails with "The job failed with an error text that the database
 does not accept". A job claimed while the API shuts down, whose handler did not
 start, goes back to the queue and does not lose an attempt.
+
+`process()` resolves to a function that removes the handler. Jobs of that name then
+wait in the queue for a new handler or the next process, as with BullMQ. A job whose
+name never had a handler in the process fails with "No handler is registered for job
+...".
 
 Handlers registered without a `concurrency` share one slot, so they run one job
 at a time between them; a handler registered with

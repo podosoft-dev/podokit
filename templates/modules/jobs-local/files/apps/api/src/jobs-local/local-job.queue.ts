@@ -154,6 +154,9 @@ export function nextScheduledTime(repeat: RepeatOptions, after: number): number 
  */
 export class LocalJobQueue implements JobQueue {
   private readonly handlers = new Map<string, Registration>();
+  // Names whose handler was removed, as a module does when the API shuts down
+  // before it closes the queue. Their jobs wait for another handler or process.
+  private readonly stopped = new Set<string>();
   private readonly schedules = new Map<string, Schedule>();
   // Jobs running per handler with slots of its own, and in the shared slot.
   private readonly running = new Map<string, number>();
@@ -272,15 +275,20 @@ export class LocalJobQueue implements JobQueue {
     return row ? this.snapshot(row) : null;
   }
 
+  /** The returned function removes the handler; jobs of its name then wait in the queue, as with BullMQ. */
   process(name: string, handler: JobHandler, options: ProcessOptions = {}): Promise<Unsubscribe> {
     assertProcessOptions(options);
     if (this.handlers.has(name)) throw new Error(`A handler is already registered for job ${name}`);
-    this.handlers.set(name, {
+    const registration: Registration = {
       handler,
       ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
-    });
+    };
+    this.handlers.set(name, registration);
+    this.stopped.delete(name);
     return Promise.resolve(() => {
+      if (this.handlers.get(name) !== registration) return;
       this.handlers.delete(name);
+      this.stopped.add(name);
     });
   }
 
@@ -378,11 +386,11 @@ export class LocalJobQueue implements JobQueue {
   /**
    * The job names with a free slot: those of handlers with slots of their own
    * that are not all taken and, while the shared slot is free, every other
-   * name, jobs without a handler included. `null` when no slot is free.
+   * name, jobs that never had a handler included. `null` when no slot is free.
    */
   private claimableNames(): ClaimableNames | null {
     const free: string[] = [];
-    const full: string[] = [];
+    const full = [...this.stopped];
     for (const [name, { concurrency }] of this.handlers) {
       if (concurrency === undefined) continue;
       if ((this.running.get(name) ?? 0) < concurrency) free.push(name);
@@ -416,8 +424,8 @@ export class LocalJobQueue implements JobQueue {
   private async execute({ row, release }: Claim): Promise<void> {
     const stopHeartbeat = this.heartbeat(row.id);
     try {
-      // The queue was closed while the claim waited for the database.
-      if (this.closed && !this.handlers.has(row.name)) return await this.giveBack(row);
+      // The handler was removed, or the queue closed, while the claim waited for the database.
+      if (!this.handlers.has(row.name) && (this.closed || this.stopped.has(row.name))) return await this.giveBack(row);
       let failure: { error: unknown } | undefined;
       try {
         const registration = this.handlers.get(row.name);

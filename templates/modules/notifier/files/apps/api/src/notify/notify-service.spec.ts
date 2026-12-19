@@ -235,7 +235,7 @@ describe("delivery through the queue", () => {
         attempts: DELIVERY_ATTEMPTS,
         backoff: { type: "exponential", delayMs: 5_000 },
         keepCompleted: 0,
-        keepFailed: 100,
+        keepFailed: 0,
         deduplicationKey: `${DELIVER_JOB}:${id}`,
       },
     }]);
@@ -384,6 +384,29 @@ describe("delivery through the queue", () => {
     for (const { payload } of enqueued) await next.deliver((payload as { id: string }).id);
     expect(sent).toHaveLength(2);
     expect((await next.listDeliveries()).map(({ status }) => status)).toEqual(["sent", "sent"]);
+  });
+
+  test("the sweep queues a delivery again whose job failed for good", async () => {
+    // As the local queue: no second job while one with the same key is kept, and a
+    // job that failed for the last time is kept unless its limit is 0.
+    const kept = new Map<string, { payload: { id: string }; keepFailed?: number }>();
+    const jobs = {
+      enqueue: async (name: string, payload: { id: string }, options: { deduplicationKey: string; keepFailed?: number }) => {
+        if (!kept.has(options.deduplicationKey)) kept.set(options.deduplicationKey, { payload, keepFailed: options.keepFailed });
+        return { id: options.deduplicationKey, name };
+      },
+    } as unknown as JobQueue;
+    const notifier = service({ jobs });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+    const [[key, job] = []] = kept;
+    if (job?.keepFailed === 0) kept.delete(key as string);
+    now += STALE_DELIVERY_MS + 1;
+    let added = 0;
+    const set = kept.set.bind(kept);
+    kept.set = (...entry) => { added += 1; return set(...entry); };
+    await notifier.sweep();
+    expect([added, [...kept.values()].map(({ payload }) => payload.id)]).toEqual([1, [id as string]]);
   });
 
   test("the sweep queues stalled deliveries again and removes old rows", async () => {
