@@ -24,6 +24,10 @@ import { isLocaleTag, NotifyLocales, notifyStrings, pickLocale } from "./notify-
 // backoff, so a restart or a service outage delays a notification instead of
 // losing it. Without a job queue a delivery is attempted once, at once.
 //
+// When the database refuses to store that a message was sent, this process tries
+// that again and does not send the message again. After a process that stopped in
+// between, the next one does send it again.
+//
 // What is kept: a delivery's title, status, attempts and last error, for the
 // delivery log. Its message and links are cleared once it is sent or has failed.
 
@@ -41,6 +45,9 @@ export const MAX_TARGETS = 100;
 export const MAX_RULES = 200;
 /** Starts a Telegram button's callback data; a short random id of the action follows. */
 export const CALLBACK_PREFIX = "pkn:";
+/** The wait before storing again that a delivery was sent, doubled each time up to the maximum. */
+const RECORD_RETRY_MS = 250;
+const MAX_RECORD_RETRY_MS = 10_000;
 /** Far longer than every retry's backoff together (5 + 10 + 20 + 40 seconds). */
 export const STALE_DELIVERY_MS = 30 * 60_000;
 
@@ -481,6 +488,11 @@ async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, timeoutM
   }
 }
 
+/** Waits without keeping the process alive. */
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => void setTimeout(resolve, ms).unref?.());
+}
+
 // ── The service ─────────────────────────────────────────────────────────────
 
 export type NotifyServiceOptions = {
@@ -514,6 +526,8 @@ export class NotifyService {
   /** Which language each target, chat, and account uses. */
   readonly locales: NotifyLocales;
   private targetsChanged: () => void = () => {};
+  /** Deliveries this process has sent and could not record yet. */
+  private readonly unrecorded = new Set<string>();
 
   constructor(options: NotifyServiceOptions) {
     this.sql = options.sql;
@@ -888,6 +902,7 @@ export class NotifyService {
    * once it is sent or has failed for good (or was already finished).
    */
   async deliver(id: string, options: { final?: boolean } = {}): Promise<void> {
+    if (this.unrecorded.has(id)) return;
     const [row] = await this.sql<DeliveryRow[]>`
       SELECT "id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
              "dedupeKey", "lastError", "createdAt", "sentAt"
@@ -936,17 +951,40 @@ export class NotifyService {
     };
     const { error, signal } = await withTimeout((abort) => channel.send(outgoing, settings, abort), this.timeoutMs);
     if (error === undefined) {
-      await this.sql`
-        UPDATE "notify_deliveries" SET "status" = ${"sent"}, "sentAt" = ${this.stamp()}, "payload" = ${null},
-          "lastError" = ${null}, "updatedAt" = ${this.stamp()}
-        WHERE "id" = ${id} AND "status" = ${"queued"}
-      `;
+      // For as long as a send may take; after that the rest does not hold up other deliveries.
+      await Promise.race([this.recordSent(id), pause(this.timeoutMs)]);
       return;
     }
     const reason = reasonOf(error, signal);
     if (options.final || attempts >= DELIVERY_ATTEMPTS || !isRetryable(error, signal)) return fail(reason);
     await this.sql`UPDATE "notify_deliveries" SET "lastError" = ${reason}, "updatedAt" = ${this.stamp()} WHERE "id" = ${id}`;
     throw new NotifyChannelError(reason, { retryable: true });
+  }
+
+  /**
+   * Store that delivery `id` was sent, again until that works. Never throws: the
+   * queue would take the delivery for failed, and its next attempt would send the
+   * message once more. Until it is stored, `deliver` leaves the delivery alone.
+   */
+  private async recordSent(id: string): Promise<void> {
+    const sentAt = this.stamp();
+    this.unrecorded.add(id);
+    for (let refusals = 0; ; refusals += 1) {
+      try {
+        await this.sql`
+          UPDATE "notify_deliveries" SET "status" = ${"sent"}, "sentAt" = ${sentAt}, "payload" = ${null},
+            "lastError" = ${null}, "updatedAt" = ${this.stamp()}
+          WHERE "id" = ${id} AND "status" = ${"queued"}
+        `;
+        this.unrecorded.delete(id);
+        return;
+      } catch (error) {
+        if (refusals === 0) {
+          this.logger.warn({ deliveryId: id, reason: reasonOf(error) }, "Record sent notification failed; trying again");
+        }
+      }
+      await pause(Math.min(RECORD_RETRY_MS * 2 ** refusals, MAX_RECORD_RETRY_MS));
+    }
   }
 
   /** Send a fixed message to one target now, without recording a delivery. */

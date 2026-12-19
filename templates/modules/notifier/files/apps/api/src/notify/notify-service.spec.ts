@@ -62,11 +62,11 @@ let failure: (() => Error | undefined) | undefined;
 let audits: AuditNote[];
 let handlers: Map<string, NotifyActionHandler>;
 
-function service(options: { jobs?: JobQueue } = {}): NotifyService {
+function service(options: { jobs?: JobQueue; sql?: SQL } = {}): NotifyService {
   // Webhook and telegram are real channels; tests use "webhook" as the type a
   // target is stored with and swap its implementation for a recording one.
   return new NotifyService({
-    sql,
+    sql: options.sql ?? sql,
     provider: "sqlite",
     jobs: () => options.jobs ?? null,
     env: { NOTIFY_LINK_ORIGIN: "https://app.example.com" },
@@ -280,6 +280,47 @@ describe("delivery through the queue", () => {
     await expect(notifier.deliver(id as string)).rejects.toThrow("ECONNREFUSED");
     const [delivery] = await notifier.listDeliveries();
     expect(delivery?.lastError).toBe("ECONNREFUSED");
+  });
+
+  describe("when the database refuses to store that a notification was sent", () => {
+    /** The test database, which refuses that statement for as long as `refuses` says so. */
+    function refusing(refuses: () => boolean): SQL {
+      return new Proxy(sql, {
+        apply: (target, thisArg, args: unknown[]) =>
+          Array.isArray(args[0]) && args[0].join("?").includes('"sentAt" = ?') && refuses()
+            ? Promise.reject(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }))
+            : Reflect.apply(target, thisArg, args),
+      });
+    }
+
+    test("stores it again and does not send twice", async () => {
+      let refusals = 1;
+      const notifier = service({ jobs: fakeJobs([]), sql: refusing(() => refusals-- > 0) });
+      await targetWithRule(notifier, "orders", { event: "*" });
+      const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+      // The queue makes another attempt when this throws.
+      await notifier.deliver(id as string).catch(() => notifier.deliver(id as string));
+      for (let waited = 0; (await notifier.listDeliveries())[0]?.status !== "sent" && waited < 1_000; waited += 10) await Bun.sleep(10);
+      expect(sent).toHaveLength(1);
+      expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "sent", attempts: 1, lastError: null });
+    });
+
+    test("ends the job meanwhile, and leaves the delivery alone until it is stored", async () => {
+      let refuses = true;
+      const notifier = service({ jobs: fakeJobs([]), sql: refusing(() => refuses) });
+      await targetWithRule(notifier, "orders", { event: "*" });
+      const { deliveryIds: [id] } = await notifier.notify({ event: "x", title: "t", message: "m" });
+      const sentAt = new Date(now).toISOString();
+      await notifier.deliver(id as string);
+      expect((await notifier.listDeliveries())[0]?.status).toBe("queued");
+      now += STALE_DELIVERY_MS + 1;
+      await notifier.sweep();
+      await notifier.deliver(id as string);
+      refuses = false;
+      for (let waited = 0; (await notifier.listDeliveries())[0]?.status !== "sent" && waited < 2_000; waited += 10) await Bun.sleep(10);
+      expect((await notifier.listDeliveries())[0]).toMatchObject({ status: "sent", attempts: 1, sentAt });
+      expect(sent).toHaveLength(1);
+    });
   });
 
   test("a disabled or removed target fails the delivery instead of sending", async () => {

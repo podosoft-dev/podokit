@@ -644,9 +644,11 @@ await notify({
   each to the job queue (`notifier.deliver`): up to five attempts with
   exponential backoff from 5 seconds, retrying only timeouts, 429, and 5xx. A
   message is cleared from the row once it is sent or has failed; the log keeps
-  the title, status, attempts, and last error for 30 days. Without a jobs
-  module, a delivery is attempted once, at once. `notify()` throws only for an
-  invalid request.
+  the title, status, attempts, and last error for 30 days. When the database
+  refuses to store that a message was sent, only that is tried again, not the
+  message; a process that stops before it is stored sends the message once more.
+  Without a jobs module, a delivery is attempted once, at once. `notify()` throws
+  only for an invalid request.
 - **Long messages.** A message over 4000 characters is cut by `notify()`, and a
   channel cuts further to its service's limit. The title and the links stay whole;
   only the message is shortened, at a whole character, and it ends with a sentence

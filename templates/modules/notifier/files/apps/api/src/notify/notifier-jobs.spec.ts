@@ -72,7 +72,9 @@ describe("the notifier's job slots", () => {
     const jobs = await registered({ deliver: () => waiting }, {});
 
     expect(jobs.start(DELIVER_JOB, { id: "d1" })).toBe(true);
+    // The application's job starts, and a second delivery waits for the first.
     expect(jobs.start("app.report")).toBe(true);
+    expect(jobs.start(DELIVER_JOB, { id: "d2" })).toBe(false);
     endDelivery();
   });
 });
