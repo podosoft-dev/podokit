@@ -36,14 +36,17 @@ export function databaseUrl(env: AppEnv, provider: DatabaseProviderName = select
   return `postgres://${username}:${password}@${env.POSTGRES_HOST}:${env.POSTGRES_PORT}/${database}`;
 }
 
+/**
+ * The file a SQLite URL names, read as Bun's `SQL` reads the URL, so that the
+ * migrations and the authentication database use the file that the API opens.
+ * Creates the folder it is in.
+ */
 export function sqliteDatabasePath(url: string): string {
-  if (url === ":memory:" || url === "sqlite://:memory:") return ":memory:";
-  const path = url.startsWith("sqlite://")
-    ? url.slice("sqlite://".length)
-    : url.startsWith("file:")
-      ? decodeURIComponent(new URL(url).pathname)
-      : undefined;
-  if (!path) throw new Error("SQLite database URL must use sqlite:, file:, or :memory:");
+  if (!isSqliteUrl(url)) throw new Error("SQLite database URL must use sqlite:, file:, or :memory:");
+  const path = url.startsWith("file://")
+    ? decodeURIComponent(new URL(url).pathname)
+    : url.replace(/^(?:sqlite:\/\/|sqlite:|file:)/, "").replace(/\?.*$/s, "");
+  if (path === "" || path === ":memory:" || url === "sqlite:memory") return ":memory:";
   mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
   return path;
 }

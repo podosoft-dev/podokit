@@ -5,7 +5,7 @@ import { Resolver } from "node:dns/promises";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { QueryFailedError } from "typeorm";
 import { validateEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
@@ -135,6 +135,24 @@ describe("database provider", () => {
       expect(databaseUrl({ ...env, SQLITE_PATH: path }, "sqlite")).toBe(`sqlite://${path}`);
       expect(existsSync(dirname(path))).toBe(true);
       expect(databaseUrl(env, "sqlite")).toBe(`sqlite://${join(process.cwd(), "data/podokit.sqlite")}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names the file that Bun opens for the same URL", async () => {
+    const root = mkdtempSync(join(tmpdir(), "podokit-sqlite-"));
+    const urls = [
+      ":memory:", "sqlite::memory:", "sqlite://:memory:", "sqlite:memory", "sqlite:", "file::memory:",
+      ...["sqlite://", "sqlite:", "file://", "file:"].map((scheme) => `${scheme}${root}/an%20app.sqlite`),
+      ...["sqlite://", "sqlite:", "file:"].map((scheme) => `${scheme}${relative(process.cwd(), root)}/app.sqlite?mode=rwc`),
+    ];
+    try {
+      for (const url of urls) {
+        const sql = new SQL(url, { adapter: "sqlite" });
+        expect([url, sqliteDatabasePath(url)]).toEqual([url, (sql.options as { filename?: string }).filename ?? ""]);
+        await sql.close();
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

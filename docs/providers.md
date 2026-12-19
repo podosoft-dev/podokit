@@ -100,7 +100,7 @@ selection, so run migrations with the same variables as the API.
 | Provider | Setting | Default behavior |
 | --- | --- | --- |
 | PostgreSQL | `DATABASE_URL`, or `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Example connects to `localhost:5432`, database/user `podokit`; `DATABASE_URL` takes precedence |
-| SQLite | `DATABASE_URL` with a `sqlite:` or `file:` URL, or the file path `SQLITE_PATH` | `./data/podokit.sqlite` |
+| SQLite | `DATABASE_URL` with a `sqlite:` or `file:` URL, such as `sqlite:data/app.sqlite` (relative to the folder the command runs in) or `sqlite:///var/lib/app.sqlite`, or the file path `SQLITE_PATH` | `./data/podokit.sqlite` |
 | Redis cache/events | `REDIS_URL`, or `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, and optional auth/TLS settings | `localhost:6379`, database `0`; `REDIS_URL` takes precedence |
 | Memory cache/events | No external connection | Bounded state held inside the API process |
 | S3 | `STORAGE_PROVIDER`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, credentials, `S3_FORCE_PATH_STYLE` | Silo-compatible development settings described below |
