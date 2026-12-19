@@ -2,7 +2,7 @@
 "@podosoft/podokit": patch
 ---
 
-Two `migrate:all` commands that run at the same time, such as those of two overlapping deployments, now take turns. Before, they ran into each other: on a new PostgreSQL database one of the two failed every time, with `duplicate key value violates unique constraint "pg_type_typname_nsp_index"` or `relation "user" already exists`, and on a new SQLite file one failed with `database is locked`. The later command now prints `Waiting for another migration command on this database to end`, waits until the first has ended, and finds only what is still to do. `migration:run` and `migration:revert` take part as well.
+Two `migrate:all` commands that run at the same time, such as those of two overlapping deployments, now take turns. Before, they ran into each other: on a new PostgreSQL database one of the two failed every time, with `duplicate key value violates unique constraint "pg_type_typname_nsp_index"` or `relation "user" already exists`, and on a new SQLite file one failed with `database is locked`. The later command now says that it waits (`Waiting for another migration command on this database to end` on PostgreSQL, `Waiting for another process to finish writing to the SQLite database` on SQLite), waits until the first has ended, and finds only what is still to do. `migration:run` and `migration:revert` take part as well.
 
 On PostgreSQL the whole run, Better Auth's schema and the application's migrations, holds an advisory lock on a connection of its own, so a command needs one more connection than before. The lock is gone when the command's process dies. On SQLite each step takes the write lock first and looks again at what is still to do, and it waits up to a minute for another process instead of failing at once.
 
