@@ -184,7 +184,9 @@ test("account shows which organization an API key is limited to", async ({ brows
   await openKeys();
   await createKey("anywhere");
   // The cell is found by its data attribute: an app may rename "Any" in its catalogue.
-  await expect(page.getByRole("row", { name: /anywhere/ }).getByTestId("api-key-organization-cell")).toHaveAttribute("data-organization", "any");
+  const anywhere = page.getByRole("row", { name: /anywhere/ }).getByTestId("api-key-organization-cell");
+  await expect(anywhere).toHaveAttribute("data-organization", "any");
+  await expect(anywhere, "the cell says so in words").toHaveText(/\S/);
   await expect(page.getByTestId("api-key-organization")).toHaveCount(0);
 
   const name = `Keys ${Date.now()}`;
