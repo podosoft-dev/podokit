@@ -88,7 +88,8 @@ describe("src/migrate.ts without a reachable database", () => {
 });
 
 describe("two migrate:all commands at the same time", () => {
-  it("both succeed on a new SQLite database and create each auth table once", async () => {
+  // This applies the migrations of every installed module, and some modules have migrations for PostgreSQL only.
+  it.skipIf(PROVIDERS.database !== "sqlite")("both succeed on a new SQLite database and create each auth table once", async () => {
     const root = mkdtempSync(join(tmpdir(), "migrate-together-"));
     const run = async (): Promise<{ code: number; output: string }> => {
       const child = Bun.spawn([process.execPath, "scripts/run-migrations.mjs"], {
