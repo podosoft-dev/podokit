@@ -196,5 +196,17 @@
   backdrop-filter: none;
 }
 
+/* What a finger presses in an open list is at least 44px high (docs/DESIGN.md, "Touch"). The
+ * items of shadcn-svelte's selects and menus are 28px; the rule is here for the same reason. */
+@media (pointer: coarse) {
+  [data-slot="select-item"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"] {
+    min-height: 2.75rem;
+  }
+}
+
 /* Application styles: @source paths, theme overrides, and base styles. */
 @import "./app.extensions.css";

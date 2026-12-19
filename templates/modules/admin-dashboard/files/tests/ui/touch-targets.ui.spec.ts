@@ -9,6 +9,10 @@ const headers = { origin: base };
 const stamp = Date.now();
 const PHONE = { width: 390, height: 844 };
 const MIN = 44;
+// What the same controls measure for a mouse.
+const MOUSE = { language: 32, theme: 32, sort: 26, head: 36 };
+const MOUSE_BACK = 32;
+const MOUSE_ITEM = 28;
 
 async function setTeams(page: Page, on: boolean): Promise<void> {
   const res = await page.request.put("/api/account/settings", { data: { teams: on }, headers });
@@ -56,10 +60,24 @@ for (const pointer of ["coarse", "fine"] as const) {
         }
       } else {
         // A mouse keeps the compact controls, and the head row keeps its height.
-        expect(sizes.language.height).toBeLessThan(MIN);
-        expect(sizes.theme.height).toBeLessThan(MIN);
-        expect(sizes.sort.height).toBeLessThan(MIN);
-        expect(sizes.head.height).toBeLessThanOrEqual(37);
+        expect({ language: sizes.language.height, theme: sizes.theme.height, sort: sizes.sort.height, head: sizes.head.height }).toEqual(MOUSE);
+      }
+    });
+
+    test(`the items of the language and theme menus on a phone, ${pointer} pointer`, async ({ page }) => {
+      await ready(page, "/admin/users");
+      for (const [name, trigger] of [["language", page.getByRole("button", { name: "Language" })], ["theme", page.getByTestId("theme-toggle")]] as const) {
+        await trigger.click();
+        const items = page.getByRole("menuitem");
+        await expect(items.first()).toBeVisible();
+        // The menu grows into place: read the heights once it rests.
+        await expect.poll(async () => (await size(items)).height).toBeGreaterThanOrEqual(pointer === "coarse" ? MIN : MOUSE_ITEM);
+        const heights = await items.evaluateAll((elements) => elements.map((element) => Math.round(element.getBoundingClientRect().height)));
+        await page.screenshot({ path: test.info().outputPath(`${name}-menu-${pointer}.png`) });
+        if (pointer === "coarse") expect(Math.min(...heights), `${name} items are tall enough`).toBeGreaterThanOrEqual(MIN);
+        else expect(new Set(heights), `${name} items keep their height for a mouse`).toEqual(new Set([MOUSE_ITEM]));
+        await page.keyboard.press("Escape");
+        await expect(items).toHaveCount(0);
       }
     });
 
@@ -99,8 +117,8 @@ for (const pointer of ["coarse", "fine"] as const) {
           expect(backSize.width, "the back button is wide enough").toBeGreaterThanOrEqual(MIN);
           expect(itemSize.height, "a select item is tall enough").toBeGreaterThanOrEqual(MIN);
         } else {
-          expect(backSize.height).toBeLessThan(MIN);
-          expect(itemSize.height).toBeLessThan(MIN);
+          expect(backSize.height).toBe(MOUSE_BACK);
+          expect(itemSize.height).toBe(MOUSE_ITEM);
         }
       } finally {
         for (const organizationId of created) await page.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
