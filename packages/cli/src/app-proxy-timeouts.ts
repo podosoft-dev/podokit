@@ -182,20 +182,31 @@ function hasWebModule(projectRoot: string): boolean {
 }
 
 /**
- * Reads the application's deadlines. A project without the web module has none.
- * When it has the module and the file is missing, the deadlines are unknown, and
- * answering "none" would render idle timeouts of 35 seconds that a route with a
- * longer wait makes the web server refuse to start with: that is an error.
+ * Whether the project's web server was generated before the file existed, by
+ * PodoKit 1.4.2 or older: its `/api` proxy is there and does not load the file.
+ */
+function webServerHasNoDeadlines(projectRoot: string): boolean {
+  const proxy = join(projectRoot, WEB_SERVER_DIRECTORY, "backend-proxy.ts");
+  return existsSync(proxy) && !/["']\.\/proxy-timeouts(?:\.[jt]s)?["']/.test(readFileSync(proxy, "utf8"));
+}
+
+/**
+ * Reads the application's deadlines. A project without the web module has none,
+ * and neither has one whose web server does not know them yet. When the server
+ * loads the file and it is missing, the deadlines are unknown, and answering
+ * "none" would render idle timeouts of 35 seconds that a route with a longer wait
+ * makes the web server refuse to start with: that is an error.
  */
 export function readAppProxyTimeouts(projectRoot: string): AppProxyTimeouts {
   const path = join(projectRoot, APP_PROXY_TIMEOUTS_PATH);
   if (!existsSync(path)) {
-    if (!hasWebModule(projectRoot)) return NO_APP_PROXY_TIMEOUTS;
+    if (!hasWebModule(projectRoot) || webServerHasNoDeadlines(projectRoot)) return NO_APP_PROXY_TIMEOUTS;
     return {
       error:
         `${APP_PROXY_TIMEOUTS_PATH} is missing, so the application's /api proxy deadlines are unknown and the idle timeouts ` +
         "cannot be derived from them. Run the command in the project's own folder with its source, restore the file " +
-        `(the application owns it; podo diff ${APP_PROXY_TIMEOUTS_PATH} shows the template's version), or set ` +
+        `(the application owns it; podo diff ${APP_PROXY_TIMEOUTS_PATH} shows the template's version, and podo update adds it ` +
+        "to a project that was generated before the file existed), or set " +
         "CONNECTION_IDLE_TIMEOUT and API_IDLE_TIMEOUT in runtimeConfig yourself.",
     };
   }

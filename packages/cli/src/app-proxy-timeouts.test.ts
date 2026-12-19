@@ -97,6 +97,30 @@ describe("APP_PROXY_TIMEOUTS parsing", () => {
     expect("error" in result && result.error).toContain("set CONNECTION_IDLE_TIMEOUT and API_IDLE_TIMEOUT");
   });
 
+  describe("with the /api proxy and no file that holds the deadlines", () => {
+    const PROXY = "apps/web/src/lib/server/backend-proxy.ts";
+    const IMPORT = 'import { APP_PROXY_TIMEOUTS } from "./proxy-timeouts";\n';
+    const current = readFileSync(resolve(dirname(TEMPLATE), "backend-proxy.ts"), "utf8");
+
+    function projectWithProxy(source: string): string {
+      const root = projectFolder();
+      mkdirSync(dirname(join(root, PROXY)), { recursive: true });
+      writeFileSync(join(root, PROXY), source);
+      return root;
+    }
+
+    it("reads a web server that does not load the file, as before PodoKit 1.5.0, as having no deadlines", () => {
+      expect(current).toContain(IMPORT);
+      expect(readAppProxyTimeouts(projectWithProxy(current.replace(IMPORT, "")))).toEqual({ entries: [] });
+    });
+
+    it("refuses a web server that loads the file", () => {
+      const result = readAppProxyTimeouts(projectWithProxy(current));
+      expect("error" in result && result.error).toContain(`${APP_PROXY_TIMEOUTS_PATH} is missing`);
+      expect("error" in result && result.error).toContain("podo update");
+    });
+  });
+
   it("refuses a project that records the web server's files without its source", () => {
     const root = projectFolder();
     mkdirSync(join(root, ".podokit"), { recursive: true });
