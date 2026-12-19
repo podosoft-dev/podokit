@@ -143,6 +143,45 @@ describe("design rules in the admin console and shared components", () => {
   });
 });
 
+describe("explanations on the owned admin screens", () => {
+  const ADMIN = join(REPO_TEMPLATES, "modules/admin-dashboard/files/apps/web/src");
+  // docs/DESIGN.md "Explanations": these stay on the page. Anything else goes behind info-hint.svelte.
+  const ON_THE_PAGE: Record<string, string> = {
+    "dashboard.welcome": "a greeting, not an explanation",
+    "general.infoOptional": "what an empty field means",
+    "general.faviconHint": "the values a field accepts",
+    "general.maintenanceDesc": "what the switch does to everybody else",
+    "general.allowSignupDesc": "what the switch does to everybody else",
+    "organizations.managersHint": "the values a field accepts",
+    "settings.socialDialogDesc": "how to get a required value",
+    "settings.autoLogoutHint": "the limits of a field",
+    "settings.noProviders": "an empty list",
+    "users.deleteConfirm": "a question about something that cannot be undone",
+    "users.socialOnlyHint": "a warning",
+    "setup2fa.subtitle": "why the app cannot be used yet",
+    "account.backupCodesHint": "a warning, shown once",
+  };
+
+  function drawnSentences(file: string): string[] {
+    const source = readFileSync(join(ADMIN, "routes", file), "utf8");
+    const texts = source.matchAll(/(?:<p\b[^>]*>|Description>|\bdescription=)(?:[^<{]*)\{([^}]*)\}/g);
+    return [...texts].flatMap(([, expression = ""]) =>
+      [...expression.matchAll(/\b(?:i18n\.t|(t))\.([\w.]+)/g)].map(([, short, key = ""]) => (short ? `general.${key}` : key)));
+  }
+
+  it("draws only states, limits, warnings and empty lists as sentences", () => {
+    const english = JSON.parse(readFileSync(join(ADMIN, "lib/i18n/catalogs/admin-dashboard/en.json"), "utf8")) as Record<string, Record<string, string>>;
+    const sentence = (key: string): boolean => {
+      const [area = "", name = ""] = key.split(".");
+      return /\.$/.test(english[area]?.[name] ?? "");
+    };
+    const files = readdirSync(join(ADMIN, "routes"), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".svelte") && (file.startsWith("(admin)") || file.startsWith("setup-2fa")));
+    const drawn = [...new Set(files.flatMap(drawnSentences).filter(sentence))].sort();
+    expect(drawn).toEqual(Object.keys(ON_THE_PAGE).sort());
+  });
+});
+
 describe("design guide", () => {
   // The public page and the guide a generated app carries share everything from
   // "## Why" on; only the introduction differs.

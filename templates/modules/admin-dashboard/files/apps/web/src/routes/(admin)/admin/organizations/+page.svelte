@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoHint from "#lib/components/info-hint.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
   import Building2Icon from "@lucide/svelte/icons/building-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -171,7 +172,8 @@
 </script>
 
 <div class="flex flex-col gap-6">
-  <PageHeader title={i18n.t.organizations.title} description={i18n.t.organizations.subtitle}>
+  <PageHeader title={i18n.t.organizations.title}>
+    {#snippet status()}<InfoHint label={i18n.t.organizations.title} text={i18n.t.organizations.help} />{/snippet}
     {#snippet actions()}
       <Button onclick={() => (createOpen = true)}><PlusIcon />{i18n.t.organizations.create}</Button>
     {/snippet}
@@ -211,7 +213,6 @@
   <Dialog.Content class="max-w-lg">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Building2} /> {manageOrg?.name}</Dialog.Title>
-      <Dialog.Description>{i18n.t.organizations.membersDesc}</Dialog.Description>
     </Dialog.Header>
     <form class="flex items-end gap-2" onsubmit={invite}>
       <div class="flex flex-1 flex-col gap-1">
