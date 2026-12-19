@@ -127,9 +127,23 @@ function flatten(value: unknown, prefix = "", out = new Map<string, unknown>()):
   return out;
 }
 
+// A count in ICU's plural form, `{count, plural, =1 {# team} other {# teams}}`, as the
+// admin-dashboard's `fmt()` reads it.
+const PLURAL = /\{(\w+),\s*plural,((?:\s*(?:=\d+|[a-z]+)\s*\{(?:[^{}]|\{\w+\})*\})+)\s*\}/g;
+const PLURAL_TEXT = /(?:=\d+|[a-z]+)\s*\{((?:[^{}]|\{\w+\})*)\}/g;
+
+/**
+ * The values a message shows, each once. A translation may use the plural form where
+ * English does not, or the other way round: both show the same `count`.
+ */
 function placeholders(value: unknown): string[] {
   if (typeof value !== "string") return [];
-  return [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? "").sort();
+  const names: string[] = [];
+  const rest = value.replace(PLURAL, (_match, name: string, texts: string) => {
+    names.push(name);
+    return texts.replace(PLURAL_TEXT, "$1");
+  });
+  return [...new Set([...names, ...[...rest.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? "")])].sort();
 }
 
 export function validateLocale(projectRoot: string, rawCode: string): LocaleCoverage {

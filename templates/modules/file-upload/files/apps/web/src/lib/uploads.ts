@@ -345,7 +345,7 @@ export async function resumeUpload(id: string, file: Blob, options: UploadOption
   const transfer = new Transfer(options);
   const status = await transfer.status(id);
   if (status.size !== file.size) {
-    throw new Error(`The file has ${file.size} bytes, but upload ${id} expects ${status.size}`);
+    throw new Error(`The file has ${file.size} ${file.size === 1 ? "byte" : "bytes"}, but upload ${id} expects ${status.size}`);
   }
   return transfer.cancelOnAbort(id, () => transfer.run(status, file, status.receivedParts));
 }

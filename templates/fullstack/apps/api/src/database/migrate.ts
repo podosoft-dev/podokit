@@ -6,6 +6,7 @@ import { databaseUrl, migrationFailureText, sqliteDatabasePath } from "./databas
 import {
   assertMigrationsLoaded,
   loadMigrations,
+  migrationCount,
   migrationName,
   migrationSet,
   reportApplied,
@@ -22,7 +23,7 @@ async function list(): Promise<void> {
   const set = migrationSet();
   const loaded = await loadMigrations(set);
   for (const { migration } of loaded) process.stdout.write(`${migrationName(migration)}\n`);
-  process.stderr.write(`${loaded.length} migrations in ${set.directory}\n`);
+  process.stderr.write(`${migrationCount(loaded.length)} in ${set.directory}\n`);
 }
 
 async function migratePostgres(): Promise<void> {

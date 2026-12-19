@@ -84,6 +84,22 @@ describe("locale automation", () => {
     expect(() => validateLocale(root, "ko")).toThrow("must preserve placeholders name");
   });
 
+  it("accepts a plural form on either side when both show the same values", () => {
+    const root = temporaryProject();
+    write(root, "apps/web/src/lib/i18n/catalogs/admin-dashboard/en.json", {
+      teams: { total: "{count, plural, =1 {# team} other {# teams}}", seen: "{count} seen in {place}" },
+    });
+    addLocale(root, "ko", { name: "한국어" });
+    const catalog = "apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json";
+    write(root, catalog, {
+      teams: { total: "팀 {count}개", seen: "{count, plural, =1 {{place}에서 하나} other {{place}에서 #개}}" },
+    });
+    expect(validateLocale(root, "ko").missing).not.toContain("teams.total");
+
+    write(root, catalog, { teams: { total: "팀 여러 개", seen: "{count} {place}" } });
+    expect(() => validateLocale(root, "ko")).toThrow("ko:teams.total must preserve placeholders count");
+  });
+
   it("validates nested array entries and their placeholders", () => {
     const root = temporaryProject();
     write(root, "apps/web/src/lib/i18n/catalogs/core/en.json", {

@@ -105,7 +105,7 @@ The API container applies pending migrations itself before every start:
 listens. Compose Watch restarts the API container whenever a file under
 `apps/api/src` changes, so a migration that arrives with a pull or a rebase
 reaches the development database before a request needs it, and so does a module
-you just added. The log names what ran (`Applied 1 migrations: ...`) and how long
+you just added. The log names what ran (`Applied 1 migration: ...`) and how long
 it took; when the auth schema itself is pending, Better Auth first reports a
 schema mismatch as the API loads, and the following lines show it created; with nothing pending it adds about 0.7 s to a restart. A failing
 migration does not stop the API: the error stays in `podo dev logs api`,

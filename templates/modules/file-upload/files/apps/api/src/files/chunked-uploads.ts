@@ -284,7 +284,7 @@ export class ChunkedUploads {
     }
     const mismatch = new AppException(
       "UPLOAD_PART_SIZE_MISMATCH",
-      `Part ${partNumber} must be exactly ${expected} bytes`,
+      `Part ${partNumber} must be exactly ${expected} ${expected === 1 ? "byte" : "bytes"}`,
       400,
     );
     if (contentLength !== expected || body === null) throw mismatch;
