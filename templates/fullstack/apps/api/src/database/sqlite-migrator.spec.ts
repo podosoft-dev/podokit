@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MigrationInterface, QueryRunner } from "typeorm";
 import {
+  inSqliteMigrationTransaction,
   revertLatestSqliteMigration,
   runSqliteMigrations,
   type SqliteMigrationDefinition,
@@ -48,6 +49,31 @@ describe("SQLite migrator", () => {
       await expect(revertLatestSqliteMigration(database, definitions)).resolves.toBe(false);
     } finally {
       database.close();
+    }
+  });
+
+  it("commits once nobody reads a file that is not in WAL mode yet, without running the step again", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sqlite-migrator-"));
+    const open = (): SqliteDatabase => new SqliteDatabase(join(root, "app.sqlite"), { create: true });
+    const [database, reader] = [open(), open()];
+    let stopReading: ReturnType<typeof setTimeout> | undefined;
+    try {
+      database.run('CREATE TABLE "example" ("id" text PRIMARY KEY)');
+      let steps = 0;
+      await inSqliteMigrationTransaction(database, () => {
+        steps += 1;
+        database.run(`INSERT INTO "example" VALUES ('${steps}')`);
+        reader.run("BEGIN");
+        reader.query('SELECT * FROM "example"').all();
+        stopReading = setTimeout(() => reader.run("COMMIT"), 50);
+      });
+      expect(steps).toBe(1);
+      expect(reader.query<{ id: string }, []>('SELECT * FROM "example"').all()).toEqual([{ id: "1" }]);
+    } finally {
+      clearTimeout(stopReading);
+      database.close();
+      reader.close();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -63,7 +63,9 @@ export async function inSqliteMigrationTransaction<T>(database: SqliteDatabase, 
   await beginSqliteTransaction(sayingWhenBusy(() => void database.run("BEGIN IMMEDIATE")), BUSY_LIMIT_MS);
   try {
     const result = await step();
-    database.run("COMMIT");
+    // Until the file is in WAL mode, a command that only looks whether it is free
+    // refuses this COMMIT. SQLite keeps the transaction open then, so it is tried again.
+    await whenSqliteIsFree(() => void database.run("COMMIT"));
     return result;
   } catch (error) {
     // SQLite ends the transaction itself after some errors, such as a full disk.

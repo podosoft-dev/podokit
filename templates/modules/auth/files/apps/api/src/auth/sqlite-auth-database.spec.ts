@@ -178,4 +178,18 @@ describe("accounts on SQLite while the application writes to the same file", () 
     const notes = app.connection.query<{ text: string }, []>("SELECT text FROM note").all().map((row) => row.text);
     expect([failed, notes]).toEqual(["stop", ["beside", "inside"]]);
   });
+
+  it("commits once nobody reads a file that is not in WAL mode", async () => {
+    const { file, handle } = await migrated();
+    handle.run("PRAGMA journal_mode = DELETE");
+    const app = application(file);
+    const { db } = sqliteAuthDatabase(handle);
+    await db.transaction().execute(async (trx) => {
+      await sql`INSERT INTO note VALUES ('stored')`.execute(trx);
+      app.connection.run("BEGIN");
+      expect(count(app.connection, "note")).toBe(0);
+      setTimeout(() => app.connection.run("COMMIT"), 30);
+    });
+    expect(count(app.connection, "note")).toBe(1);
+  });
 });

@@ -99,8 +99,9 @@ class WaitingSqliteDriver extends SqliteDriver {
   }
 
   override async commitTransaction(session: SqliteSession): Promise<void> {
-    // A refused COMMIT leaves the transaction open for the rollback that follows.
-    await super.commitTransaction(session);
+    // Refused outside WAL mode while another connection reads. It leaves the transaction
+    // open, so it may run again, and after the limit the rollback that follows ends it.
+    await whileSqliteBusy(() => super.commitTransaction(session));
     session.endTransaction?.();
   }
 
