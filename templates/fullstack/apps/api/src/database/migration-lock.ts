@@ -37,6 +37,57 @@ async function tryLock(client: Client): Promise<boolean> {
   return false;
 }
 
+/** What a migration run holds against the other migration commands on its database. */
+export interface MigrationLock {
+  /**
+   * Call before each further step of the run. Takes the lock again when its
+   * connection was lost since, and waits while another command has it.
+   */
+  keep(): Promise<void>;
+}
+
+/** Holds the lock on a connection of its own, which it opens again when it is lost. */
+class HeldMigrationLock implements MigrationLock {
+  private client?: Client;
+
+  constructor(private readonly env: AppEnv) {}
+
+  async keep(): Promise<void> {
+    if (this.client) return;
+    const client = new Client({
+      connectionString: databaseUrl(this.env),
+      connectionTimeoutMillis: this.env.DB_CONNECT_TIMEOUT_MS,
+      keepAlive: true,
+    });
+    // Without a listener the error would stop this process halfway through a step.
+    client.on("error", () => {
+      if (this.client !== client) return;
+      this.client = undefined;
+      process.stderr.write(
+        "Lost the connection that keeps other migration commands waiting; one that starts now can run beside this one\n",
+      );
+    });
+    try {
+      await client.connect();
+      for (let attempt = 1; !(await tryLock(client)); attempt += 1) {
+        if (attempt === 1) process.stderr.write("Waiting for another migration command on this database to end\n");
+        await Bun.sleep(RETRY_MS);
+      }
+    } catch (error) {
+      await client.end().catch(() => undefined);
+      throw error;
+    }
+    this.client = client;
+  }
+
+  /** Closing the connection ends the transaction and frees the lock. */
+  async release(): Promise<void> {
+    const { client } = this;
+    this.client = undefined;
+    await client?.end().catch(() => undefined);
+  }
+}
+
 /**
  * Runs `migrate` while no other migration command runs on the same PostgreSQL
  * database. A second command waits until the first has ended, however long that
@@ -50,25 +101,17 @@ async function tryLock(client: Client): Promise<boolean> {
  * Waiting asks again instead of blocking in pg_advisory_xact_lock(): a statement
  * that blocks keeps its snapshot, and a CREATE INDEX CONCURRENTLY of the command
  * that holds the lock would wait for that snapshot for ever.
+ *
+ * When the connection is lost in the middle of a step, the step goes on, because
+ * stopping it would leave it half done. `lock.keep()` before the next one waits
+ * for a command that has started meanwhile.
  */
-export async function withMigrationLock<T>(env: AppEnv, migrate: () => Promise<T>): Promise<T> {
-  const client = new Client({
-    connectionString: databaseUrl(env),
-    connectionTimeoutMillis: env.DB_CONNECT_TIMEOUT_MS,
-    keepAlive: true,
-  });
-  // Losing this connection while the migrations run frees the lock and nothing
-  // else; without a listener the error would stop this process halfway.
-  client.on("error", () => undefined);
-  await client.connect();
+export async function withMigrationLock<T>(env: AppEnv, migrate: (lock: MigrationLock) => Promise<T>): Promise<T> {
+  const lock = new HeldMigrationLock(env);
+  await lock.keep();
   try {
-    for (let attempt = 1; !(await tryLock(client)); attempt += 1) {
-      if (attempt === 1) process.stderr.write("Waiting for another migration command on this database to end\n");
-      await Bun.sleep(RETRY_MS);
-    }
-    return await migrate();
+    return await migrate(lock);
   } finally {
-    // Closing the connection ends the transaction and frees the lock.
-    await client.end().catch(() => undefined);
+    await lock.release();
   }
 }

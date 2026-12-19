@@ -15,12 +15,14 @@ import {
 import { validateEnv } from "./config/env.validation";
 import { migrationFailureText } from "./database/database";
 import { assertMigrationsLoaded, reportApplied } from "./database/migration-files";
-import { withMigrationLock } from "./database/migration-lock";
+import { type MigrationLock, withMigrationLock } from "./database/migration-lock";
 import { inSqliteMigrationTransaction, runSqliteMigrations, whenSqliteIsFree } from "./database/sqlite-migrator";
 
-async function migratePostgres(pool: Pool): Promise<void> {
+async function migratePostgres(pool: Pool, lock: MigrationLock): Promise<void> {
   await migrateLegacyAccountIssuers(postgresAccountIssuerMigrationDatabase(pool));
+  await lock.keep();
   await migrateAuthSchema();
+  await lock.keep();
   const { appDataSource: dataSource, appMigrations } = await import("./database/data-source.js");
   await dataSource.initialize();
   try {
@@ -49,7 +51,7 @@ async function migrateAuthSchema(): Promise<void> {
 
 async function runMigrations(): Promise<void> {
   const pool = postgresPool;
-  if (pool) await withMigrationLock(validateEnv(process.env), () => migratePostgres(pool));
+  if (pool) await withMigrationLock(validateEnv(process.env), (lock) => migratePostgres(pool, lock));
   if (sqliteDatabase) await migrateSqlite(sqliteDatabase);
 }
 

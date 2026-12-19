@@ -8,6 +8,8 @@ import { withMigrationLock } from "./migration-lock";
 
 const API = join(__dirname, "../..");
 const WAITING = "Waiting for another migration command on this database to end\n";
+const LOST =
+  "Lost the connection that keeps other migration commands waiting; one that starts now can run beside this one\n";
 const named = PROVIDERS.database === "postgres" && Boolean(process.env.DATABASE_URL || process.env.POSTGRES_HOST);
 
 const cleanups: Array<() => unknown> = [];
@@ -73,6 +75,43 @@ describe.skipIf(!named)("the lock of a migration run in PostgreSQL", () => {
     child.kill("SIGKILL");
     expect(await second).toBe("ran");
     expect(lines).toEqual([WAITING]);
+  });
+
+  it("says that its connection was lost, and takes the lock again before the next step", async () => {
+    const lines = stderr();
+    const admin = new Client({ connectionString: databaseUrl(env) });
+    await admin.connect();
+    cleanups.push(() => admin.end());
+    const order: string[] = [];
+    let second: Promise<unknown> | undefined;
+    await withMigrationLock(env, async (lock) => {
+      order.push("first step");
+      const { rowCount } = await admin.query(`
+        SELECT pg_terminate_backend(pid) FROM pg_locks
+        WHERE locktype = 'advisory' AND classid = 1886350955 AND objid = 2 AND granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+      expect(rowCount).toBe(1);
+      for (let waited = 0; lines.length === 0 && waited < 1_000; waited += 10) await Bun.sleep(10);
+      expect(lines).toEqual([LOST]);
+      // Another command gets the lock now, and the next step waits for it.
+      let entered = (): void => undefined;
+      const inside = new Promise<void>((resolve) => { entered = resolve; });
+      second = withMigrationLock(env, async () => {
+        entered();
+        await Bun.sleep(400);
+        order.push("second command");
+      });
+      await inside;
+      await lock.keep();
+      order.push("next step");
+      // Held again: a third command waits.
+      await lock.keep();
+      const { rows } = await admin.query("SELECT pg_try_advisory_xact_lock(1886350955, 2) AS free");
+      expect(rows).toEqual([{ free: false }]);
+    });
+    await second;
+    expect(order).toEqual(["first step", "second command", "next step"]);
+    expect(lines).toEqual([LOST, WAITING]);
   });
 
   it("does not stop the running command from building an index concurrently while another waits", async () => {

@@ -248,9 +248,10 @@ Commands that run at the same time, such as those of two overlapping deployments
 take turns: a later one prints `Waiting for another migration command on this
 database to end`, starts when the first has ended, and then finds only what is still
 to do. On PostgreSQL the whole run holds an advisory lock on a connection of its own,
-which the server drops when the command's process dies. On SQLite each step takes
-the write lock and waits up to a minute for it. The TypeORM CLI (`bun run typeorm`)
-does not take part.
+which the server drops when the command's process dies. When only that connection is
+lost, the command says so, finishes its step, and takes the lock again before the next
+one. On SQLite each step takes the write lock and waits up to a minute for it. The
+TypeORM CLI (`bun run typeorm`) does not take part.
 
 - **Secure by default**: all module endpoints (jobs, storage, files, cache, …) are protected once `auth` is added.
 - **Configure it in the admin Settings page, not env.** Social OAuth providers, SMTP, the
