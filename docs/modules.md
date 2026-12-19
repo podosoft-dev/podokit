@@ -363,6 +363,14 @@ migration Job before a rolling deployment.
   that connection and opens a new one instead of reusing it. The migration runner and
   `admin:bootstrap` run without that timeout: they import `./auth/maintenance-command` first,
   which also skips Better Auth's startup schema check for their process.
+- **SQLite stores the steps of an action one by one.** With SQLite, Better Auth runs without
+  transactions: one that stays open while a password is hashed fails with `SQLITE_BUSY_SNAPSHOT`
+  as soon as the API writes to the same file. An action that fails halfway therefore keeps what
+  it stored until then. For example, a sign-up cut short after its user was stored leaves an
+  account without a password, which a password reset can still set. With PostgreSQL such an action
+  is rolled back as a whole. SQLite also allows one writer at a time, so do not wait for anything
+  but the database inside an application transaction (`sql.begin`): a sign-up meanwhile is still
+  refused, with `SQLITE_BUSY` in the API's log.
 - **Bearer tokens (API/mobile clients)**: always on. Sign-in returns the session token in
   a `set-auth-token` response header; send it back as `Authorization: Bearer <token>` to
   authenticate without a cookie. Useful for native apps and server-to-server calls.
