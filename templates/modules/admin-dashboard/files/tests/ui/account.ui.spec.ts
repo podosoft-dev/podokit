@@ -183,7 +183,8 @@ test("account shows which organization an API key is limited to", async ({ brows
   // No active organization: no limit, and nothing is said about one.
   await openKeys();
   await createKey("anywhere");
-  await expect(page.getByRole("row", { name: /anywhere/ }).getByRole("cell", { name: "Any", exact: true })).toBeVisible();
+  // The cell is found by its data attribute: an app may rename "Any" in its catalogue.
+  await expect(page.getByRole("row", { name: /anywhere/ }).getByTestId("api-key-organization-cell")).toHaveAttribute("data-organization", "any");
   await expect(page.getByTestId("api-key-organization")).toHaveCount(0);
 
   const name = `Keys ${Date.now()}`;
@@ -194,7 +195,9 @@ test("account shows which organization an API key is limited to", async ({ brows
     await openKeys();
     await expect(page.getByTestId("api-key-organization")).toHaveText(`This key will work only in ${name}.`);
     await createKey("confined");
-    await expect(page.getByRole("row", { name: /confined/ }).getByRole("cell", { name, exact: true })).toBeVisible();
+    const confined = page.getByRole("row", { name: /confined/ }).getByTestId("api-key-organization-cell");
+    await expect(confined).toHaveAttribute("data-organization", organizationId);
+    await expect(confined).toHaveText(name);
   } finally {
     await context.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
     await context.close();

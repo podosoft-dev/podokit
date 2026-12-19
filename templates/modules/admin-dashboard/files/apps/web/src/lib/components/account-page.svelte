@@ -1092,7 +1092,7 @@
                   {/if}
                 </Table.Cell>
                 {#if caps.organization}
-                  <Table.Cell class="text-muted-foreground">{keyOrganizationLabel(k.organizationId)}</Table.Cell>
+                  <Table.Cell class="text-muted-foreground" data-testid="api-key-organization-cell" data-organization={k.organizationId ?? "any"}>{keyOrganizationLabel(k.organizationId)}</Table.Cell>
                 {/if}
                 <Table.Cell class="text-muted-foreground">{formatDateTime(k.createdAt)}</Table.Cell>
                 <Table.Cell>
