@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { Database as SqliteDatabase } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { MigrationInterface, QueryRunner } from "typeorm";
 import {
   revertLatestSqliteMigration,
@@ -45,6 +48,35 @@ describe("SQLite migrator", () => {
       await expect(revertLatestSqliteMigration(database, definitions)).resolves.toBe(false);
     } finally {
       database.close();
+    }
+  });
+
+  it("applies each migration once when two commands run at the same time", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sqlite-migrator-"));
+    const open = (): SqliteDatabase => new SqliteDatabase(join(root, "app.sqlite"), { create: true });
+    const [first, second] = [open(), open()];
+    // Waits inside its transaction, as a migration that does more than one step.
+    const slow = (timestamp: number, table: string): SqliteMigrationDefinition => ({
+      timestamp,
+      migration: {
+        name: `Create${table}`,
+        up: async (runner: QueryRunner): Promise<void> => {
+          await runner.query(`CREATE TABLE "${table}" ("id" text)`);
+          await Bun.sleep(20);
+        },
+        down: async (): Promise<void> => undefined,
+      },
+    });
+    const both = [slow(1, "one"), slow(2, "two"), slow(3, "three")];
+    try {
+      const ran = await Promise.all([runSqliteMigrations(first, both), runSqliteMigrations(second, both)]);
+      expect(ran.flat().sort()).toEqual(["Createone", "Createthree", "Createtwo"]);
+      expect(first.query<{ name: string }, []>('SELECT "name" FROM "migrations" ORDER BY "id"').all())
+        .toEqual([{ name: "Createone" }, { name: "Createtwo" }, { name: "Createthree" }]);
+    } finally {
+      first.close();
+      second.close();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

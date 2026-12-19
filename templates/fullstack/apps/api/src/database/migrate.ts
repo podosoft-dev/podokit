@@ -10,6 +10,7 @@ import {
   migrationSet,
   reportApplied,
 } from "./migration-files";
+import { withMigrationLock } from "./migration-lock";
 import { revertLatestSqliteMigration, runSqliteMigrations } from "./sqlite-migrator";
 
 function databaseProvider(): DatabaseProviderName {
@@ -24,18 +25,7 @@ async function list(): Promise<void> {
   process.stderr.write(`${loaded.length} migrations in ${set.directory}\n`);
 }
 
-async function migrate(): Promise<void> {
-  if (databaseProvider() === "sqlite") {
-    const env = validateEnv(process.env);
-    const database = new SqliteDatabase(sqliteDatabasePath(databaseUrl(env)), { create: true });
-    try {
-      if (process.argv.includes("--revert")) await revertLatestSqliteMigration(database);
-      else reportApplied(await runSqliteMigrations(database));
-    } finally {
-      database.close();
-    }
-    return;
-  }
+async function migratePostgres(): Promise<void> {
   const { appDataSource: dataSource, appMigrations } = await import("./data-source.js");
   await dataSource.initialize();
   try {
@@ -44,6 +34,18 @@ async function migrate(): Promise<void> {
     else reportApplied((await dataSource.runMigrations()).map((migration) => migration.name));
   } finally {
     await dataSource.destroy();
+  }
+}
+
+async function migrate(): Promise<void> {
+  const env = validateEnv(process.env);
+  if (databaseProvider() !== "sqlite") return withMigrationLock(env, migratePostgres);
+  const database = new SqliteDatabase(sqliteDatabasePath(databaseUrl(env)), { create: true });
+  try {
+    if (process.argv.includes("--revert")) await revertLatestSqliteMigration(database);
+    else reportApplied(await runSqliteMigrations(database));
+  } finally {
+    database.close();
   }
 }
 

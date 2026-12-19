@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROVIDERS } from "./config/providers";
 
@@ -80,6 +82,34 @@ describe("src/migrate.ts without a reachable database", () => {
     } finally {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("two migrate:all commands at the same time", () => {
+  it("both succeed on a new SQLite database and create each auth table once", async () => {
+    const root = mkdtempSync(join(tmpdir(), "migrate-together-"));
+    const run = async (): Promise<{ code: number; output: string }> => {
+      const child = Bun.spawn([process.execPath, "scripts/run-migrations.mjs"], {
+        cwd: API,
+        env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(root, "app.sqlite")}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { code, output: stdout + stderr };
+    };
+    try {
+      const both = await Promise.all([run(), run()]);
+      const failures = both.flatMap(({ code, output }) => code === 0 ? [] : [output]);
+      expect(failures).toEqual([]);
+      expect(both.filter(({ output }) => output.includes("Created auth tables: "))).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

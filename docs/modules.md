@@ -244,6 +244,14 @@ The command selects `src/migrate.ts` during development and `dist/migrate.js`
 inside a built image, exits non-zero on failure, and is suitable for a Kubernetes
 migration Job before a rolling deployment.
 
+Commands that run at the same time, such as those of two overlapping deployments,
+take turns: a later one prints `Waiting for another migration command on this
+database to end`, starts when the first has ended, and then finds only what is still
+to do. On PostgreSQL the whole run holds an advisory lock on a connection of its own,
+which the server drops when the command's process dies. On SQLite each step takes
+the write lock and waits up to a minute for it. The TypeORM CLI (`bun run typeorm`)
+does not take part.
+
 - **Secure by default**: all module endpoints (jobs, storage, files, cache, …) are protected once `auth` is added.
 - **Configure it in the admin Settings page, not env.** Social OAuth providers, SMTP, the
   server-enforced toggles (email verification, sign-up approval, automatic logout, breached-password check, account deletion, and —

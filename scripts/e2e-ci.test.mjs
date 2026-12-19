@@ -293,8 +293,8 @@ test("fails a migration run that reports a Better Auth schema mismatch", () => {
   );
 
   const source = readFileSync(join(repoRoot, "scripts/e2e-ci.mjs"), "utf8");
-  assert.match(source, /spawnSync\("bun", \["run", "--cwd", "apps\/api", "migrate:all"\]/);
-  assert.match(source, /assertCleanMigrationOutput\(`\$\{migration\.stdout\}\$\{migration\.stderr\}`\)/);
+  assert.match(source, /spawn\("bun", \["run", "--cwd", "apps\/api", "migrate:all"\]/);
+  assert.match(source, /assertCleanMigrationOutput\(output\)/);
 });
 
 // Bun 1.4 output from failed installs against the local registry.
