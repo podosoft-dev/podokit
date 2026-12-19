@@ -272,7 +272,9 @@ export class Database {
     const url = databaseUrl(env);
     if (this.provider === "sqlite") {
       const open = (): SQL => new SQL(url, { adapter: "sqlite", create: true, readwrite: true, strict: true });
-      this.sql = waitingSqlite(open(), sqliteDatabasePath(url) === ":memory:" ? undefined : open);
+      const sql = open();
+      // As Bun read the URL: it gives every form of an in-memory database this name.
+      this.sql = waitingSqlite(sql, (sql.options as { filename?: unknown }).filename === ":memory:" ? undefined : open);
       return;
     }
     this.guard = new PoolGuard(() => new SQL(url, postgresPoolOptions(env)), {

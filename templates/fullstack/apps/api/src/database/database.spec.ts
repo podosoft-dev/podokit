@@ -2,7 +2,7 @@ import { SQL } from "bun";
 import { describe, expect, it } from "bun:test";
 import { createSocket } from "node:dgram";
 import { Resolver } from "node:dns/promises";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -199,9 +199,14 @@ describe("Database ping", () => {
 describe("Database on SQLite", () => {
   // PROVIDERS is read when the module loads, so this runs in a process of its own,
   // on a new file, whichever database the application selected.
-  async function inNewProcess(script: string, databaseUrlOf: (file: string) => string): Promise<[string, string]> {
+  async function inNewProcess(
+    script: string,
+    databaseUrlOf: (file: string) => string,
+    cwdOf: (root: string) => string = () => join(__dirname, "../.."),
+  ): Promise<[string, string]> {
     const root = mkdtempSync(join(tmpdir(), "database-sqlite-"));
     const file = join(root, "app.sqlite");
+    mkdirSync(join(root, "nested"));
     const setup = `
       const file = ${JSON.stringify(file)};
       const { Database: Sqlite } = await import("bun:sqlite");
@@ -212,7 +217,7 @@ describe("Database on SQLite", () => {
       await database.sql\`CREATE TABLE note (text TEXT NOT NULL)\`;`;
     try {
       const child = Bun.spawn([process.execPath, "--eval", `${setup}\n${script}\nprocess.exit(0);`], {
-        cwd: join(__dirname, "../.."),
+        cwd: cwdOf(root),
         env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: databaseUrlOf(file) },
         stdout: "pipe",
         stderr: "pipe",
@@ -264,10 +269,26 @@ describe("Database on SQLite", () => {
     expect(await inNewProcess(beside, (file) => `sqlite://${file}`)).toEqual([JSON.stringify([0, 1, ["beside"]]), ""]);
   });
 
-  it("keeps a statement out of a transaction in an in-memory database, where a read waits too", async () => {
-    expect(await inNewProcess(beside, () => ":memory:"))
-      .toEqual([JSON.stringify(["nothing yet", 1, ["beside"]]), ""]);
-  });
+  it.each([":memory:", "sqlite::memory:", "sqlite://:memory:", "file::memory:", "file::memory:?cache=shared", "sqlite:"])(
+    "keeps a statement out of a transaction in the in-memory database %s, where a read waits too",
+    async (url) => {
+      expect(await inNewProcess(beside, () => url))
+        .toEqual([JSON.stringify(["nothing yet", 1, ["beside"]]), ""]);
+    },
+  );
+
+  it.each(["sqlite:nested/app.db", "sqlite://nested/app.db", "file:nested/app.db", "file:./nested/app.db"])(
+    "opens %s below the current folder, for its transactions too",
+    async (url) => {
+      const script = `
+        const { existsSync } = await import("node:fs");
+        await database.sql.begin(async (tx) => { await tx\`INSERT INTO note VALUES ('stored')\`; });
+        const rows = new Sqlite("nested/app.db").query("SELECT text FROM note").all();
+        console.log(JSON.stringify([rows, existsSync("/nested")]));`;
+      expect(await inNewProcess(script, () => url, (root) => root))
+        .toEqual([JSON.stringify([[{ text: "stored" }], false]), ""]);
+    },
+  );
 });
 
 describe("PostgreSQL pool settings", () => {

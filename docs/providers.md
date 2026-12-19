@@ -467,8 +467,9 @@ during such a wait.
   can be open at once. They take over `PRAGMA foreign_keys`, `synchronous`,
   `cache_size`, `temp_store`, and `recursive_triggers` from `database.sql`, but not
   its temporary tables or attached files.
-- `:memory:` has a single connection, so there every statement on `database.sql`,
-  reads too, waits for an open transaction to end.
+- An in-memory database (`:memory:`, `sqlite::memory:`, `file::memory:`) has a single
+  connection, so there every statement on `database.sql`, reads too, waits for an
+  open transaction to end.
 - Keep transactions short: do not wait for a request, a file, or a timer inside one.
   Every other write waits for it.
 - Do not await a write outside an open transaction from inside it, such as
