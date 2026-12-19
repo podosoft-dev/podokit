@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { SQL } from "bun";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BackoffOptions, JobReference } from "@podosoft/podokit-runtime";
 import { LocalJobQueue, nextScheduledTime, retryDelayMs, STALLED_JOB_ERROR, type ScheduleTimer } from "./local-job.queue";
+import { waitingSqlite } from "../database/sqlite-wait";
 
 let sql: SQL | undefined;
 
@@ -65,6 +70,53 @@ describe("local job queue", () => {
       error: "expected failure",
     });
     queue.close();
+  });
+});
+
+describe("local job queue beside another connection of the same process", () => {
+  it("stores and runs each job once while that connection keeps transactions open", async () => {
+    const root = mkdtempSync(join(tmpdir(), "local-job-queue-"));
+    const file = join(root, "app.sqlite");
+    const other = new Database(file, { create: true, strict: true });
+    // As `Database` opens it on SQLite.
+    sql = waitingSqlite(new SQL(`sqlite://${file}`, { adapter: "sqlite" }));
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    try {
+      other.run("PRAGMA journal_mode = WAL");
+      other.run("CREATE TABLE note (text TEXT NOT NULL)");
+      const ran: string[] = [];
+      await queue.process("demo", (_payload, job) => { ran.push(job.id); }, { concurrency: 4 });
+      await queue.start();
+      const transactions = (async () => {
+        for (let index = 0; index < 6; index += 1) {
+          for (;;) {
+            try {
+              other.run("BEGIN IMMEDIATE");
+              break;
+            } catch {
+              await Bun.sleep(1);
+            }
+          }
+          other.run("INSERT INTO note VALUES ('held')");
+          await Bun.sleep(20);
+          other.run("COMMIT");
+          await Bun.sleep(5);
+        }
+      })();
+      const added: Array<Promise<JobReference>> = [];
+      for (let index = 0; index < 40; index += 1) {
+        added.push(queue.enqueue("demo", { index }));
+        await Bun.sleep(2);
+      }
+      const ids = (await Promise.all(added)).map((job) => job.id);
+      await transactions;
+      for (let waited = 0; ran.length < ids.length && waited < 2_000; waited += 10) await Bun.sleep(10);
+      expect([...ran].sort()).toEqual([...ids].sort());
+    } finally {
+      queue.close();
+      other.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

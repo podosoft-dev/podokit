@@ -441,7 +441,53 @@ SQLite defaults to `./data/podokit.sqlite` (`SQLITE_PATH` moves it when
 using `bun run --cwd apps/api` therefore use `apps/api/data` by default. Set
 absolute paths for packaged desktop and production use, and use the same
 database path for migrations and the API.
-SQLite enables WAL, foreign keys, and a busy timeout. Back up the database and
+SQLite enables WAL and foreign keys. Back up the database and
 local files as one logical snapshot, and include the authentication secret used
 to decrypt stored configuration. In-process cache and event state is ephemeral;
 the local job queue persists its records in the selected database.
+
+### SQLite writes one at a time
+
+SQLite lets one connection write at a time, and one API process holds several: the
+`DATABASE` service's, Better Auth's, and any the application opens itself. A write
+that meets another connection's open transaction gets `SQLITE_BUSY`. PodoKit's
+connections then wait on a timer and try again, for up to five seconds, and the
+API keeps answering in the meantime. They do not use `PRAGMA busy_timeout`, which
+waits by blocking the only thread: a transaction of the same process can never end
+during such a wait.
+
+- `database.sql.begin(...)` runs `BEGIN IMMEDIATE`, so it waits before its callback
+  starts and nothing inside it is refused. Pass a mode to choose another one, such
+  as `sql.begin("deferred", ...)` for a transaction that only reads.
+- Keep transactions short: do not wait for a request, a file, or a timer inside one.
+  Every other write waits for it.
+- Do not await a write on another connection inside an open transaction, such as
+  `jobs.enqueue()` inside a TypeORM transaction. It waits for that transaction,
+  which waits for it, and fails after five seconds with `SqliteBusyError` (`code`
+  `SQLITE_BUSY`). Make the write after the transaction has ended.
+- A text with several statements (`sql.unsafe("...; ...")`) and `sql.file()` are
+  not repeated, because the earlier statements may be stored already. They fail at
+  once when they meet a transaction; put them in `sql.begin`.
+
+A connection the application opens itself waits the same way with the functions of
+`apps/api/src/database/sqlite-wait.ts`. Leave its busy timeout at 0, put
+`beginSqliteTransaction` around its `BEGIN IMMEDIATE`, and `whileSqliteBusy` around
+each statement outside a transaction:
+
+```ts
+import { beginSqliteTransaction, whileSqliteBusy } from "./database/sqlite-wait";
+
+// TypeORM's `better-sqlite3` query runner over `bun:sqlite`.
+class QueryRunner extends BetterSqlite3QueryRunner {
+  override query(text: string, parameters?: unknown[], structured?: boolean) {
+    if (text === "BEGIN TRANSACTION") {
+      return beginSqliteTransaction(() => super.query("BEGIN IMMEDIATE"));
+    }
+    const run = () => super.query(text, parameters, structured);
+    return this.isTransactionActive ? run() : whileSqliteBusy(run);
+  }
+}
+```
+
+`beginSqliteTransaction` also lets writes that already wait go first. Without it, a
+loop of transactions on that connection can keep them waiting until it ends.

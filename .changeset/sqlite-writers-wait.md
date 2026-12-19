@@ -1,0 +1,11 @@
+---
+"@podosoft/podokit": patch
+---
+
+An app on SQLite no longer refuses a write, or stops answering, because another connection of the same process has a transaction open. A sign-up that met one was refused with `422 FAILED_TO_CREATE_USER`; a job, a setting, or any other write through `database.sql` blocked the whole API for five seconds and was then refused with `SQLITE_BUSY`. Such a write now waits on a timer and tries again, for up to five seconds, while the API keeps answering. After that it fails with `SqliteBusyError`, which keeps the code `SQLITE_BUSY` and says what to do.
+
+On SQLite `database.sql.begin()` now runs `BEGIN IMMEDIATE`: it waits for the write lock before its callback starts, so nothing inside the callback is refused. A transaction that only reads can ask for `sql.begin("deferred", ...)`.
+
+An application with a SQLite connection of its own, such as TypeORM's, gets the same with `whileSqliteBusy()` and `beginSqliteTransaction()` from `apps/api/src/database/sqlite-wait.ts`; see "SQLite writes one at a time" in `docs/providers.md`. Leave that connection's busy timeout at 0.
+
+Apps on PostgreSQL are unchanged. The files are managed: `podo update` brings this to an existing app.

@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import type { AppEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
 import { answersOnNewConnection, PoolGuard } from "./pool-guard";
+import { waitingSqlite } from "./sqlite-wait";
 
 function isSqliteUrl(url: string): boolean {
   return url === ":memory:" || /^(?:sqlite|file):/.test(url);
@@ -270,7 +271,7 @@ export class Database {
     }
     const url = databaseUrl(env);
     if (this.provider === "sqlite") {
-      this.sql = new SQL(url, { adapter: "sqlite", create: true, readwrite: true, strict: true });
+      this.sql = waitingSqlite(new SQL(url, { adapter: "sqlite", create: true, readwrite: true, strict: true }));
       return;
     }
     this.guard = new PoolGuard(() => new SQL(url, postgresPoolOptions(env)), {
@@ -314,7 +315,8 @@ export class Database {
     if (this.provider === "sqlite") {
       await this.sql`PRAGMA journal_mode = WAL`;
       await this.sql`PRAGMA foreign_keys = ON`;
-      await this.sql`PRAGMA busy_timeout = 5000`;
+      // SQLite would wait by sleeping on the server's only thread; see sqlite-wait.ts.
+      await this.sql`PRAGMA busy_timeout = 0`;
     }
     await this.sql`SELECT 1`;
   }

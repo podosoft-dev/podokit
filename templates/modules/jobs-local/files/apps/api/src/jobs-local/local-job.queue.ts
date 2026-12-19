@@ -194,6 +194,12 @@ export class LocalJobQueue implements JobQueue {
     for (const schedule of this.schedules.values()) this.arm(schedule);
   }
 
+  /**
+   * Adds a job. On SQLite this waits while another connection has a transaction
+   * open, so do not await it inside such a transaction: the two would wait for
+   * each other until this fails. Enqueue after the transaction has ended, which
+   * also keeps the job from starting before what it needs is stored.
+   */
   async enqueue(
     name: string,
     payload: unknown,

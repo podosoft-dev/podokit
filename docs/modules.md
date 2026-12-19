@@ -368,9 +368,9 @@ migration Job before a rolling deployment.
   as soon as the API writes to the same file. An action that fails halfway therefore keeps what
   it stored until then. For example, a sign-up cut short after its user was stored leaves an
   account without a password, which a password reset can still set. With PostgreSQL such an action
-  is rolled back as a whole. SQLite also allows one writer at a time, so do not wait for anything
-  but the database inside an application transaction (`sql.begin`): a sign-up meanwhile is still
-  refused, with `SQLITE_BUSY` in the API's log.
+  is rolled back as a whole. A step that meets another connection's open transaction waits for it,
+  for up to five seconds, while session lookups and the rest of the API go on (see
+  [SQLite writes one at a time](providers.md#sqlite-writes-one-at-a-time)).
 - **Bearer tokens (API/mobile clients)**: always on. Sign-in returns the session token in
   a `set-auth-token` response header; send it back as `Authorization: Bearer <token>` to
   authenticate without a cookie. Useful for native apps and server-to-server calls.

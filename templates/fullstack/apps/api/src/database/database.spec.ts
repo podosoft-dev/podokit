@@ -196,6 +196,47 @@ describe("Database ping", () => {
   });
 });
 
+describe("Database on SQLite", () => {
+  // PROVIDERS is read when the module loads, so this runs in a process of its own,
+  // on a new file, whichever database the application selected.
+  it("waits for another connection's transaction without stopping the server", async () => {
+    const root = mkdtempSync(join(tmpdir(), "database-sqlite-"));
+    const file = join(root, "app.sqlite");
+    const script = `
+      const { Database: Sqlite } = await import("bun:sqlite");
+      const { validateEnv } = await import(${JSON.stringify(join(__dirname, "../config/env.validation.ts"))});
+      const { Database } = await import(${JSON.stringify(join(__dirname, "database.ts"))});
+      const database = new Database(validateEnv(process.env));
+      await database.connect();
+      await database.sql\`CREATE TABLE note (text TEXT NOT NULL)\`;
+      const other = new Sqlite(${JSON.stringify(file)});
+      other.run("BEGIN IMMEDIATE");
+      other.run("INSERT INTO note VALUES ('held')");
+      setTimeout(() => other.run("COMMIT"), 50);
+      await database.sql\`INSERT INTO note VALUES ('written')\`;
+      const [{ timeout }] = await database.sql\`PRAGMA busy_timeout\`;
+      const rows = await database.sql\`SELECT text FROM note\`;
+      console.log(JSON.stringify([timeout, rows.map((row) => row.text)]));
+      process.exit(0);`;
+    try {
+      const child = Bun.spawn([process.execPath, "--eval", script], {
+        cwd: join(__dirname, "../.."),
+        env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${file}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect([stdout.trim(), stderr]).toEqual([JSON.stringify([0, ["held", "written"]]), ""]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("PostgreSQL pool settings", () => {
   it("bounds connections and converts the millisecond settings to Bun seconds", () => {
     expect(postgresPoolOptions(env)).toEqual({ max: 20, connectionTimeout: 10, idleTimeout: 30 });
