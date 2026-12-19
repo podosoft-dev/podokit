@@ -12,6 +12,8 @@ import type { AppPaths } from "./paths";
  *   homeReady: (page) => page.getByTestId("workspace"),
  *   indexable: [],
  *   footer: null,
+ *   // The API closes `/api/auth/*` to API keys except `/get-session`.
+ *   authRouterOpenToKeys: false,
  * };
  * ```
  */

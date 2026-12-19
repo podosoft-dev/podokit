@@ -443,6 +443,7 @@ those files instead of editing or ejecting managed specs.
 | `footer` | `/login` | a public page that renders `SiteFooter` (`data-testid="site-footer"`); `null` skips the footer test |
 | `accountMenu` | `/` | a page that renders `LanguageSwitch`, `ThemeToggle`, and `AccountMenu`; the account menu tests use it, and `null` skips them |
 | `themeToggle` | `accountMenu`, or `/admin` when that is `null` | a page that renders `ThemeToggle` (`data-testid="theme-toggle"`) for the signed-in administrator; the theme test uses it, and `null` skips it |
+| `authRouterOpenToKeys` | `true` | the API key specs: whether a key may call `/api/auth/*` beyond `/get-session`. Set `false` when the app's API refuses every key there; the specs then check each such call is refused with `API_KEY_FORBIDDEN` instead of what it returns |
 
 ```ts
 import type { AppPaths } from "./paths";

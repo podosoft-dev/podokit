@@ -26,9 +26,19 @@ export interface AppPaths {
    * the admin console, whose header renders the toggle, when that is null.
    */
   themeToggle: string | null;
+  /**
+   * Whether an API key may call the auth router (`/api/auth/*`) beyond
+   * `/get-session`: list organizations, read one, and the like. True by
+   * default. An application that closes the router to keys, so that a key
+   * cannot touch organizations, passwords, or sessions there, sets this to
+   * false: its key specs then check that those calls are refused with
+   * `API_KEY_FORBIDDEN` instead of checking what they return.
+   */
+  authRouterOpenToKeys: boolean;
 }
 
 const defaults: Omit<AppPaths, "themeToggle"> = {
+  authRouterOpenToKeys: true,
   home: "/",
   homeReady: (page) => page.getByRole("heading", { level: 1 }),
   indexable: ["/"],
