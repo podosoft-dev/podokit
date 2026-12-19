@@ -130,6 +130,7 @@ The full guide is [`docs/DESIGN.md`](docs/DESIGN.md); read it before UI work, an
 - **Type**: six sizes only — `text-2xs` 11, `text-xs` 12, `text-ui` 13 (default), `text-sm` 14, `text-base` 16, `text-xl` 20 (page title). Weights 400/500, titles 600, never `font-bold`.
 - **One filled primary button per screen.** Every page starts with `#lib/components/page-header.svelte`; tabs go directly under it.
 - **Popups**: menu, confirm (400px), edit panel (right, 480px), settings window. No table in a popup, no popup on a popup (except a confirm), Cancel before the action, a scrim that darkens and never blurs.
+- **Explanations**: no sentence that only repeats a name. A state, an error, a limit, a warning or the reason something is unavailable stays on the page; what a thing is and why it is there goes behind the circled i (`#lib/components/info-hint.svelte`, with `admin-dashboard`), at most three in one group.
 - **Lucide icons only** (no `✕`, `▸`, `✓` characters); touch targets at least 44px; all text at least 4.5:1 in light and dark.
 - `{{webRun}} test` runs the contrast tests and the design-rules check; `apps/web/design-rules.json` sets its scope and baseline (`DESIGN_RULES_UPDATE_BASELINE=1` rewrites the baseline).
 

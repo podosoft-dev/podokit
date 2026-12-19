@@ -1,6 +1,7 @@
 {
   "common": {
-    "appName": "관리자"
+    "appName": "관리자",
+    "helpFor": "도움말: {topic}"
   },
   "pagination": {
     "label": "페이지 이동",

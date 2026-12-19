@@ -206,6 +206,11 @@
   [data-slot="dropdown-menu-sub-trigger"] {
     min-height: 2.75rem;
   }
+
+  /* A table clips what reaches over its edge, so the head row makes room for a hint's 44px. */
+  [data-slot="table-head"]:has([data-info-hint]) {
+    height: 2.75rem;
+  }
 }
 
 /* A dialog is a grid, and a grid item is at least as wide as its longest line: a title kept

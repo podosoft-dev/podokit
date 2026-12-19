@@ -1,6 +1,7 @@
 {
   "common": {
-    "appName": "Admin"
+    "appName": "Admin",
+    "helpFor": "Help: {topic}"
   },
   "pagination": {
     "label": "Pagination",
