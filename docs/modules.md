@@ -890,9 +890,11 @@ does not accept". A job claimed while the API shuts down, whose handler did not
 start, goes back to the queue and does not lose an attempt.
 
 `process()` resolves to a function that removes the handler. Jobs of that name then
-wait in the queue for a new handler or the next process, as with BullMQ. A job whose
-name never had a handler in the process fails with "No handler is registered for job
-...".
+wait in the queue for a new handler or the next process, as with BullMQ. While the app
+starts, a job whose handler is not registered yet waits too, and the jobs of handlers
+that are registered run. Once every start hook has finished, a job whose name never had
+a handler in the process fails with "No handler is registered for job ...", so register
+handlers in `configure`, in a plugin or in `services.onStart()`, not later.
 
 Handlers registered without a `concurrency` share one slot, so they run one job
 at a time between them; a handler registered with

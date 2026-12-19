@@ -71,6 +71,12 @@ export interface LocalJobQueueOptions {
    * if its process stops again (60 seconds by default, more than `heartbeatMs`).
    */
   stalledAfterMs?: number;
+  /**
+   * Called by `start()`; resolves once everything that registers handlers at startup
+   * has done so. Until then a job whose name has no handler waits instead of failing,
+   * and the jobs of registered handlers run. Without it such a job fails from the start.
+   */
+  handlersRegistered?: () => Promise<unknown>;
 }
 
 interface Schedule {
@@ -168,6 +174,9 @@ export class LocalJobQueue implements JobQueue {
   private readonly scheduleTimer: ScheduleTimer;
   private readonly heartbeatMs: number;
   private readonly stalledAfterMs: number;
+  private readonly handlersRegistered?: () => Promise<unknown>;
+  // More handlers may come: the app is still starting.
+  private awaitingHandlers: boolean;
   // The jobs this process runs, or has run and not recorded yet.
   private readonly held = new Set<string>();
   private lastStalledCheck = Number.NEGATIVE_INFINITY;
@@ -188,6 +197,8 @@ export class LocalJobQueue implements JobQueue {
     this.scheduleTimer = options.timer ?? unrefTimer;
     this.heartbeatMs = options.heartbeatMs ?? 10_000;
     this.stalledAfterMs = options.stalledAfterMs ?? 60_000;
+    this.handlersRegistered = options.handlersRegistered;
+    this.awaitingHandlers = options.handlersRegistered !== undefined;
     if (!Number.isSafeInteger(this.heartbeatMs) || this.heartbeatMs < 10) {
       throw new Error("heartbeatMs must be an integer of at least 10");
     }
@@ -214,6 +225,8 @@ export class LocalJobQueue implements JobQueue {
     await this.initialize();
     this.started = true;
     this.closed = false;
+    // When it rejects the app does not start, and what waits is left to the next process.
+    void this.handlersRegistered?.().then(() => { this.awaitingHandlers = false; }, () => undefined);
     this.poll(0);
     for (const schedule of this.schedules.values()) this.arm(schedule);
   }
@@ -386,17 +399,21 @@ export class LocalJobQueue implements JobQueue {
   /**
    * The job names with a free slot: those of handlers with slots of their own
    * that are not all taken and, while the shared slot is free, every other
-   * name, jobs that never had a handler included. `null` when no slot is free.
+   * name, jobs that never had a handler included. While the app may still
+   * register handlers, only the names that have one. `null` when there is none.
    */
   private claimableNames(): ClaimableNames | null {
     const free: string[] = [];
     const full = [...this.stopped];
     for (const [name, { concurrency }] of this.handlers) {
-      if (concurrency === undefined) continue;
+      if (concurrency === undefined) {
+        if (this.awaitingHandlers && this.sharedRunning === 0) free.push(name);
+        continue;
+      }
       if ((this.running.get(name) ?? 0) < concurrency) free.push(name);
       else full.push(name);
     }
-    if (this.sharedRunning === 0) return { except: full };
+    if (this.sharedRunning === 0 && !this.awaitingHandlers) return { except: full };
     return free.length > 0 ? { only: free } : null;
   }
 

@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BackoffOptions, JobReference } from "@podosoft/podokit-runtime";
+import { JOBS, type BackoffOptions, type JobReference } from "@podosoft/podokit-runtime";
 import {
   LocalJobQueue,
   nextScheduledTime,
@@ -13,9 +13,11 @@ import {
   type ScheduleTimer,
   UNSTORED_JOB_ERROR,
 } from "./local-job.queue";
+import { jobsLocalModule } from "./jobs-local.module";
 import { validateEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
-import { databaseUrl } from "../database/database";
+import { DATABASE, ServiceRegistry } from "../core/services";
+import { databaseUrl, type Database as AppDatabase } from "../database/database";
 import { waitingSqlite } from "../database/sqlite-wait";
 
 let sql: SQL | undefined;
@@ -283,6 +285,87 @@ describe("local job queue whose handler was removed", () => {
     for (let waited = 0; runs.length < 2 && waited < 500; waited += 10) await Bun.sleep(10);
     expect(runs.sort()).toEqual(["own again", "shared again"]);
     queue.close();
+  });
+});
+
+describe("local job queue while the app starts", () => {
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    for (let waited = 0; !done() && waited < 2_000; waited += 5) await Bun.sleep(5);
+  };
+
+  it("leaves a job waiting until its handler is registered, and fails one without a handler after that", async () => {
+    sql = new SQL(":memory:");
+    let startupDone = (): void => undefined;
+    const startup = new Promise<void>((resolve) => { startupDone = resolve; });
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10, handlersRegistered: () => startup });
+    const runs: string[] = [];
+    await queue.process("early", () => void runs.push("early"));
+    const jobs = [await queue.enqueue("shared", {}), await queue.enqueue("own", {}), await queue.enqueue("unknown", {})];
+    await queue.start();
+
+    // A start hook may add a job and need it done: one whose handler is there runs.
+    const early = await queue.enqueue("early", {});
+    await waitFor(() => runs.length > 0);
+    expect(runs).toEqual(["early"]);
+    await Bun.sleep(60);
+    expect(await queue.get(early.id)).toMatchObject({ status: "completed" });
+    const waiting = { status: "waiting", attempts: 0 };
+    expect(await Promise.all(jobs.map(({ id }) => queue.get(id)))).toMatchObject([waiting, waiting, waiting]);
+
+    // A handler that is registered later in the start gets its jobs at once, whichever slot it uses.
+    await queue.process("shared", () => void runs.push("shared"));
+    await queue.process("own", () => void runs.push("own"), { concurrency: 1 });
+    await waitFor(() => runs.length === 3);
+    expect(runs.sort()).toEqual(["early", "own", "shared"]);
+    expect(await queue.get(jobs[2]?.id ?? "")).toMatchObject(waiting);
+
+    startupDone();
+    await Bun.sleep(60);
+    expect(await queue.get(jobs[2]?.id ?? "")).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "No handler is registered for job unknown",
+    });
+    // As without a start to wait for: registered afterwards, a handler gets the jobs added from then on.
+    await queue.process("unknown", () => void runs.push("late"));
+    await queue.enqueue("unknown", {});
+    await waitFor(() => runs.length === 4);
+    expect(runs).toContain("late");
+    queue.close();
+  });
+
+  it("fails no job when the app does not start", async () => {
+    sql = new SQL(":memory:");
+    const queue = new LocalJobQueue(sql, {
+      pollIntervalMs: 10,
+      handlersRegistered: () => Promise.reject(new Error("a start hook failed")),
+    });
+    const job = await queue.enqueue("demo", {});
+    await queue.start();
+    await Bun.sleep(60);
+    expect(await queue.get(job.id)).toMatchObject({ status: "waiting", attempts: 0 });
+    queue.close();
+  });
+
+  it.skipIf(PROVIDERS.jobs !== "local")("waits for a slow start hook before the one that registers the handler", async () => {
+    sql = new SQL(":memory:");
+    const services = new ServiceRegistry();
+    services.register(DATABASE, { sql } as AppDatabase);
+    jobsLocalModule.configure?.(validateEnv({ NODE_ENV: "test" }), services);
+    const jobs = services.resolve(JOBS);
+    const runs: unknown[] = [];
+    services.onStart(() => Bun.sleep(400));
+    services.onStart(async () => { await jobs.process("report", (payload) => void runs.push(payload)); });
+    const left = await jobs.enqueue("report", "left by the last process");
+    const unknown = await jobs.enqueue("unknown", {});
+
+    await services.start();
+    await waitFor(() => runs.length > 0);
+    expect(runs).toEqual(["left by the last process"]);
+    await Bun.sleep(300);
+    expect(await jobs.get(left.id)).toMatchObject({ status: "completed", attempts: 1 });
+    expect(await jobs.get(unknown.id)).toMatchObject({ status: "failed" });
+    await services.close();
   });
 });
 
