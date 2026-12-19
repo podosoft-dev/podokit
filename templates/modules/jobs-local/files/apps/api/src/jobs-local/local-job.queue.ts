@@ -148,9 +148,12 @@ export class LocalJobQueue implements JobQueue {
   private readonly scheduleTimer: ScheduleTimer;
   private readonly heartbeatMs: number;
   private readonly stalledAfterMs: number;
+  // The jobs this process runs, or has run and not recorded yet.
+  private readonly held = new Set<string>();
   private lastStalledCheck = Number.NEGATIVE_INFINITY;
   private timer?: ReturnType<typeof setTimeout>;
   private started = false;
+  private closed = false;
   private initialized?: Promise<void>;
 
   constructor(
@@ -190,6 +193,7 @@ export class LocalJobQueue implements JobQueue {
     if (this.started) return;
     await this.initialize();
     this.started = true;
+    this.closed = false;
     this.poll(0);
     for (const schedule of this.schedules.values()) this.arm(schedule);
   }
@@ -340,7 +344,16 @@ export class LocalJobQueue implements JobQueue {
                 "availableAt", "createdAt", "updatedAt", "error", "options"
     `;
     const row = rows[0];
-    return row ? { row, release: this.takeSlot(row.name) } : undefined;
+    if (!row) return undefined;
+    const freeSlot = this.takeSlot(row.name);
+    this.held.add(row.id);
+    return {
+      row,
+      release: () => {
+        this.held.delete(row.id);
+        freeSlot();
+      },
+    };
   }
 
   /**
@@ -382,44 +395,76 @@ export class LocalJobQueue implements JobQueue {
 
   /** Runs a claimed job, records how it ended, and frees its slot. */
   private async execute({ row, release }: Claim): Promise<void> {
+    const stopHeartbeat = this.heartbeat(row.id);
     try {
-      const registration = this.handlers.get(row.name);
-      if (!registration) {
-        await this.fail(row, new Error(`No handler is registered for job ${row.name}`));
-        return;
-      }
-      const stopHeartbeat = this.heartbeat(row.id);
+      let failure: { error: unknown } | undefined;
       try {
+        const registration = this.handlers.get(row.name);
+        if (!registration) throw new Error(`No handler is registered for job ${row.name}`);
         await registration.handler(JSON.parse(row.payload) as unknown, { id: row.id, name: row.name });
-        stopHeartbeat();
-        const completedAt = this.now();
-        await this.sql`
-          UPDATE "podokit_job"
-          SET "status" = 'completed', "updatedAt" = ${completedAt}, "error" = NULL
-          WHERE "id" = ${row.id}
-        `;
-        await this.removeFinished(row, "completed");
       } catch (error) {
-        stopHeartbeat();
-        await this.fail(row, error);
+        failure = { error };
       }
+      await (failure ? this.fail(row, failure.error) : this.complete(row));
     } finally {
+      stopHeartbeat();
       release();
     }
+  }
+
+  /**
+   * Stores how a job ended, again until that works: the handler has done its work,
+   * so a refused write must not make it run a second time. The job keeps its slot
+   * and its heartbeat meanwhile. Once the queue is closed this gives up, and the
+   * job is one that a stopped process left running.
+   *
+   * `store` may have gone through although its answer was lost, so its UPDATE names
+   * the attempt: it then leaves a job alone that has been claimed again since.
+   */
+  private async record(row: JobRow, store: () => Promise<void>): Promise<void> {
+    for (let refusals = 0; ; refusals += 1) {
+      try {
+        await store();
+        return;
+      } catch (error) {
+        if (this.closed) throw error;
+        if (refusals === 0) {
+          const message = error instanceof Error ? error.message : String(error);
+          process.stderr.write(`Record the end of job failed, trying again: ${row.id} ${message}\n`);
+        }
+      }
+      const delay = Math.min(this.pollIntervalMs * 2 ** refusals, this.heartbeatMs);
+      await new Promise<void>((resolve) => void this.scheduleTimer.after(delay, resolve));
+    }
+  }
+
+  private complete(row: JobRow): Promise<void> {
+    const completedAt = this.now();
+    return this.record(row, async () => {
+      await this.sql`
+        UPDATE "podokit_job"
+        SET "status" = 'completed', "updatedAt" = ${completedAt}, "error" = NULL
+        WHERE "id" = ${row.id} AND "attempts" = ${row.attempts}
+      `;
+      await this.removeFinished(row, "completed");
+    });
   }
 
   /**
    * Returns the jobs a stopped process left running to the queue, as BullMQ
    * does with stalled jobs. The interrupted run counts as an attempt and one
    * more run is allowed, so a job whose process stops every time it runs
-   * (for example one that exhausts memory) fails instead of looping.
+   * (for example one that exhausts memory) fails instead of looping. A job this
+   * process holds is not one of them, even when its heartbeats could not be stored.
    */
   private async recoverStalled(now: number): Promise<void> {
+    const held = [...this.held];
+    const notHeld = held.length > 0 ? this.sql`AND "id" NOT IN ${this.sql(held)}` : this.sql``;
     const rows = await this.sql<JobRow[]>`
       UPDATE "podokit_job"
       SET "status" = CASE WHEN "attempts" <= "maxAttempts" THEN 'waiting' ELSE 'failed' END,
           "availableAt" = ${now}, "updatedAt" = ${now}, "error" = ${STALLED_JOB_ERROR}
-      WHERE "status" = 'active' AND "updatedAt" < ${now - this.stalledAfterMs}
+      WHERE "status" = 'active' AND "updatedAt" < ${now - this.stalledAfterMs} ${notHeld}
       RETURNING "id", "name", "payload", "status", "attempts", "maxAttempts",
                 "availableAt", "createdAt", "updatedAt", "error", "options"
     `;
@@ -455,6 +500,7 @@ export class LocalJobQueue implements JobQueue {
 
   close(): void {
     this.started = false;
+    this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     for (const schedule of this.schedules.values()) schedule.cancel?.();
@@ -597,19 +643,22 @@ export class LocalJobQueue implements JobQueue {
     this.timer.unref?.();
   }
 
-  private async fail(row: JobRow, error: unknown): Promise<void> {
+  private fail(row: JobRow, error: unknown): Promise<void> {
     const failedAt = this.now();
     const message = error instanceof Error ? error.message : String(error);
     const retry = row.attempts < row.maxAttempts;
-    await this.sql`
-      UPDATE "podokit_job"
-      SET "status" = ${retry ? "waiting" : "failed"},
-          "availableAt" = ${retry ? this.retryAt(row, failedAt) : failedAt},
-          "updatedAt" = ${failedAt},
-          "error" = ${message.slice(0, 2_000)}
-      WHERE "id" = ${row.id}
-    `;
-    if (!retry) await this.removeFinished(row, "failed");
+    const availableAt = retry ? this.retryAt(row, failedAt) : failedAt;
+    return this.record(row, async () => {
+      await this.sql`
+        UPDATE "podokit_job"
+        SET "status" = ${retry ? "waiting" : "failed"},
+            "availableAt" = ${availableAt},
+            "updatedAt" = ${failedAt},
+            "error" = ${message.slice(0, 2_000)}
+        WHERE "id" = ${row.id} AND "attempts" = ${row.attempts}
+      `;
+      if (!retry) await this.removeFinished(row, "failed");
+    });
   }
 
   /**

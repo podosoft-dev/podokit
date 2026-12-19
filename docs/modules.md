@@ -868,8 +868,14 @@ process that stopped (a restart, a crash, or a deploy) has no heartbeat for 60
 seconds and is then queued again, as BullMQ does with stalled jobs. That run
 counts as an attempt and one more run is allowed, so a job whose process stops
 again fails with "The process running this job stopped before the job
-finished" instead of looping. Keep handlers idempotent: a job interrupted part
-way runs again from the start.
+finished" instead of looping.
+
+Expect every job to run at least once, not at most once. How a job ended is stored
+after its handler returns, and a refused write is tried again for as long as the
+process lives, so a finished job does not run again because the database was away.
+A process that stops between the two leaves no record, and the job runs again from
+the start, also one with `attempts: 1`. Keep handlers idempotent, and give a request
+that must not be repeated a key its receiver knows, such as the job's id.
 
 Handlers registered without a `concurrency` share one slot, so they run one job
 at a time between them; a handler registered with
