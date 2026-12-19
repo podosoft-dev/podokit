@@ -648,8 +648,10 @@ await notify({
   the title, status, attempts, and last error for 30 days. When the database
   refuses to store that a message was sent, only that is tried again, not the
   message; a process that stops before it is stored sends the message once more.
-  Without a jobs module, a delivery is attempted once, at once. `notify()` throws
-  only for an invalid request.
+  The deliveries of one `notify()` are stored together and queued after that. It
+  throws for an invalid request, and when the database refuses them: none is stored
+  then, and calling it again reaches no target twice. A delivery left without a job,
+  because the process stopped in between, is queued again after half an hour. Without a jobs module, a delivery is attempted once, at once.
 - **Long messages.** A message over 4000 characters is cut by `notify()`, and a
   channel cuts further to its service's limit. The title and the links stay whole;
   only the message is shortened, at a whole character, and it ends with a sentence

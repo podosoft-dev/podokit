@@ -774,11 +774,13 @@ export class NotifyService {
     return Boolean(row);
   }
 
-  private async createActions(
+  /** The links of the request's actions, and what stores the rows that make them work. */
+  private actionLinks(
     request: NotifyRequest,
     title: string,
-  ): Promise<Array<{ link: OutgoingLink; labels: Record<string, string> }>> {
-    if (!request.actions?.length) return [];
+  ): { links: Array<{ link: OutgoingLink; labels: Record<string, string> }>; store: Array<(sql: SQL) => Promise<unknown>> } {
+    const store: Array<(sql: SQL) => Promise<unknown>> = [];
+    if (!request.actions?.length) return { links: [], store };
     const groupId = randomUUID();
     const expiresAt = new Date(this.now() + (request.actionTtlSeconds ?? ACTION_TTL_SECONDS) * 1000).toISOString();
     const origin = notifyLinkOrigin(this.env);
@@ -789,14 +791,15 @@ export class NotifyService {
       // A Telegram button carries this instead of the token: 16 characters that
       // name the action row and nothing else (Telegram allows 64 bytes).
       const callbackId = randomBytes(12).toString("base64url");
-      await this.sql`
+      const createdAt = this.stamp();
+      store.push((sql) => sql`
         INSERT INTO "notify_actions"
           ("id", "tokenHash", "callbackId", "groupId", "handler", "label", "title", "style", "payload", "expiresAt", "createdAt",
            "localized")
         VALUES (${randomUUID()}, ${hashToken(token)}, ${callbackId}, ${groupId}, ${action.handler}, ${action.label.trim()}, ${title},
-          ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${this.stamp()},
+          ${action.style ?? null}, ${JSON.stringify(action.payload ?? null)}, ${expiresAt}, ${createdAt},
           ${Object.keys(texts).length ? JSON.stringify(texts) : null})
-      `;
+      `);
       links.push({
         link: {
           label: action.label.trim(),
@@ -807,13 +810,14 @@ export class NotifyService {
         labels: Object.fromEntries(Object.entries(texts).flatMap(([locale, text]) => text.label ? [[locale, text.label]] : [])),
       });
     }
-    return links;
+    return { links, store };
   }
 
   /**
-   * Record a delivery for each target the rules (or `request.targets`) select and
-   * queue it. Throws only for an invalid request; delivery problems are recorded
-   * on the delivery and logged, never thrown.
+   * Record a delivery for each target the rules (or `request.targets`) select, and
+   * queue them once all are stored. Throws for an invalid request, and when the
+   * database refuses: nothing is stored then, so calling it again reaches no target
+   * twice. Delivery problems are recorded on the delivery and logged, never thrown.
    */
   async notify(request: NotifyRequest): Promise<NotifyOutcome> {
     this.validateRequest(request);
@@ -827,7 +831,7 @@ export class NotifyService {
       else chosen.push(target);
     }
     if (chosen.length === 0) return { deliveryIds: [], throttled };
-    const actions = await this.createActions(request, title);
+    const { links: actions, store } = this.actionLinks(request, title);
     // Each target gets the request's text in its language (or as sent), so the
     // title, message and links are worked out per delivery.
     let site: Promise<string | null> | undefined;
@@ -850,15 +854,19 @@ export class NotifyService {
       const payload = JSON.stringify({ message, links, locale, ...(truncated ? { truncated } : {}) } satisfies DeliveryPayload);
       const id = randomUUID();
       const at = this.stamp();
-      await this.sql`
+      store.push((sql) => sql`
         INSERT INTO "notify_deliveries"
           ("id", "event", "severity", "targetId", "targetName", "channel", "status", "attempts", "title", "payload",
            "dedupeKey", "lastError", "createdAt", "updatedAt", "sentAt")
         VALUES (${id}, ${request.event}, ${severity}, ${target.id}, ${target.name}, ${target.channel}, ${"queued"}, ${0},
           ${localTitle}, ${payload}, ${request.dedupeKey ?? null}, ${null}, ${at}, ${at}, ${null})
-      `;
+      `);
       deliveryIds.push(id);
     }
+    await this.sql.begin(async (tx) => {
+      for (const insert of store) await insert(tx);
+    });
+    // A process that stops before all are queued leaves the rest to `sweep`.
     for (const id of deliveryIds) await this.dispatch(id);
     return { deliveryIds, throttled };
   }

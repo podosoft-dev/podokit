@@ -333,6 +333,59 @@ describe("delivery through the queue", () => {
     expect(sent).toEqual([]);
   });
 
+  describe("when the database refuses one of several deliveries", () => {
+    /** Two targets, and a table that refuses a second delivery until `accept` is called. */
+    async function refusingTheSecond(notifier: NotifyService): Promise<() => Promise<unknown>> {
+      await targetWithRule(notifier, "first", { event: "*" });
+      await targetWithRule(notifier, "second", { event: "*" });
+      await sql.unsafe(`
+        CREATE TRIGGER "refuse_second" BEFORE INSERT ON "notify_deliveries"
+        WHEN (SELECT count(*) FROM "notify_deliveries") = 1 BEGIN SELECT RAISE(ABORT, 'refused'); END
+      `);
+      return () => sql.unsafe('DROP TRIGGER "refuse_second"');
+    }
+
+    test("stores none, so a caller that tries again reaches every target once", async () => {
+      const enqueued: Enqueued[] = [];
+      const notifier = service({ jobs: fakeJobs(enqueued) });
+      handlers.set("approve", { run: () => "ok" });
+      const accept = await refusingTheSecond(notifier);
+      const request = { event: "x", title: "t", message: "m", actions: [{ label: "Approve", handler: "approve" }] };
+      await expect(notifier.notify(request)).rejects.toThrow("refused");
+      expect(await notifier.listDeliveries()).toEqual([]);
+      expect(await sql`SELECT "id" FROM "notify_actions"`).toHaveLength(0);
+      expect(enqueued).toEqual([]);
+
+      await accept();
+      const { deliveryIds } = await notifier.notify(request);
+      now += STALE_DELIVERY_MS + 1;
+      await notifier.sweep();
+      // The queue may run a delivery's job more than once; it is sent once.
+      for (const { payload } of enqueued) await notifier.deliver((payload as { id: string }).id);
+      expect(deliveryIds).toHaveLength(2);
+      expect(sent.map(({ outgoing }) => outgoing.deliveryId).sort()).toEqual([...deliveryIds].sort());
+    });
+  });
+
+  test("the sweep sends what a process that stopped after storing had not queued", async () => {
+    const stops = { enqueue: () => new Promise(() => {}) } as unknown as JobQueue;
+    const before = service({ jobs: stops });
+    await targetWithRule(before, "first", { event: "*" });
+    await targetWithRule(before, "second", { event: "*" });
+    void before.notify({ event: "x", title: "t", message: "m" });
+    await settle();
+    const enqueued: Enqueued[] = [];
+    const next = service({ jobs: fakeJobs(enqueued) });
+    expect((await next.listDeliveries()).map(({ status }) => status)).toEqual(["queued", "queued"]);
+    await next.sweep();
+    expect(enqueued).toEqual([]);
+    now += STALE_DELIVERY_MS + 1;
+    await next.sweep();
+    for (const { payload } of enqueued) await next.deliver((payload as { id: string }).id);
+    expect(sent).toHaveLength(2);
+    expect((await next.listDeliveries()).map(({ status }) => status)).toEqual(["sent", "sent"]);
+  });
+
   test("the sweep queues stalled deliveries again and removes old rows", async () => {
     const enqueued: Enqueued[] = [];
     const notifier = service({ jobs: fakeJobs(enqueued) });
