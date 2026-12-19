@@ -160,7 +160,7 @@
   const count = $derived(total ?? rows.length);
 </script>
 
-<div class="overflow-hidden rounded-lg border">
+<div data-slot="data-table" class={cn("overflow-hidden rounded-lg border", view.length === 0 && "@container")}>
   <Table.Root aria-label={ariaLabel}>
     <Table.Header class="bg-surface">
       <Table.Row class="hover:bg-transparent">
@@ -209,7 +209,12 @@
         {/if}
       {:else}
         <Table.Row>
-          <Table.Cell colspan={columns.length} class="text-muted-foreground text-ui py-8 text-center">{empty}</Table.Cell>
+          <!-- ⚠ As wide as the frame, not as the table, and it stays there (100cqw is the
+               frame's width): on a phone a sentence on one line, or the headers alone, made
+               the table wider than the screen, which cut a message centred on the table. -->
+          <Table.Cell colspan={columns.length} class="p-0">
+            <div class="text-muted-foreground text-ui sticky left-0 w-[100cqw] px-2 py-8 text-center whitespace-normal wrap-anywhere">{empty}</div>
+          </Table.Cell>
         </Table.Row>
       {/each}
     </Table.Body>

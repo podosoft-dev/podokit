@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { ready } from "../helpers/hydration";
 import { NOT_PORTED, usesSharedDesign } from "../helpers/admin-design";
 
@@ -118,6 +118,72 @@ test.describe("a pager with many pages on a phone", () => {
     await last.click();
     await fits("page 12");
   });
+});
+
+test.describe("an empty table on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  /** How far the words of the only cell are inside the table's frame, at each side. */
+  async function margins(list: Locator): Promise<{ words: string; left: number; right: number }> {
+    const cell = list.locator("tbody td");
+    await expect(cell).toHaveCount(1);
+    return cell.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const words = [...range.getClientRects()].filter((box) => box.width > 0);
+      const frame = (el.closest('[data-slot="data-table"]') ?? el).getBoundingClientRect();
+      return {
+        words: el.textContent?.trim() ?? "",
+        left: Math.min(...words.map((box) => box.left)) - frame.left,
+        right: frame.right - Math.max(...words.map((box) => box.right)),
+      };
+    });
+  }
+
+  async function expectWhole(list: Locator): Promise<void> {
+    const { words, left, right } = await margins(list);
+    expect(left, `"${words}" starts inside the table`).toBeGreaterThanOrEqual(0);
+    expect(right, `"${words}" ends inside the table`).toBeGreaterThanOrEqual(0);
+  }
+
+  for (const width of [390, 320]) {
+    for (const locale of ["en", "ko"] as const) {
+      test.describe(`${width}px in ${locale}`, () => {
+        test.beforeEach(async ({ page, context, baseURL }) => {
+          await page.setViewportSize({ width, height: 844 });
+          await context.addCookies([{ name: "locale", value: locale, url: baseURL ?? "http://localhost:5001" }]);
+        });
+
+        // Five columns that a phone does not hide: the headers alone are wider than it.
+        test("shows its whole message under headers that are wider than the screen", async ({ page }) => {
+          await page.route(/\/api\/auth\/organization\/list/, (route) => route.fulfill({ json: [] }));
+          await ready(page, "/admin/organizations");
+          const table = page.locator('main [data-slot="data-table"]').first();
+          await expectWhole(table);
+          await table.locator('[data-slot="table-container"]').evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+          await expectWhole(table);
+        });
+
+        // The longest messages are the notifier's; its tab is there only with that module.
+        test("wraps a long message", async ({ page }) => {
+          await page.route(/\/api\/admin\/notifier\/(rules|targets|deliveries)/, (route) =>
+            route.fulfill({ json: { rules: [], targets: [], deliveries: [] } }));
+          await ready(page, "/admin/settings");
+          const tab = page.getByRole("tab", { name: /^(Notifications|알림)$/ });
+          test.skip((await tab.count()) === 0, "The notifier module is not installed");
+          await tab.click();
+          const inner = page.getByTestId("notifier-settings").getByRole("tab");
+          for (const list of ["notify-targets", "notify-rules", "notify-deliveries"]) {
+            for (const choice of await inner.all()) {
+              await choice.click();
+              if (await page.getByTestId(list).isVisible()) break;
+            }
+            await expectWhole(page.getByTestId(list));
+          }
+        });
+      });
+    }
+  }
 });
 
 test("row details stay hidden where the columns show", async ({ page }) => {
