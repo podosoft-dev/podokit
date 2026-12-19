@@ -99,7 +99,7 @@ test.describe("a pager with many pages on a phone", () => {
     });
     await ready(page, "/admin/users");
     const frame = page.locator('main [data-slot="table-container"]').first();
-    const pager = frame.getByRole("navigation", { name: "Pagination" });
+    const pager = page.locator('main [data-slot="data-table"]').first().getByRole("navigation", { name: "Pagination" });
     const last = pager.getByRole("button", { name: "Page 12", exact: true });
     await expect(last).toBeVisible();
     const fits = async (where: string): Promise<void> => {
@@ -117,6 +117,43 @@ test.describe("a pager with many pages on a phone", () => {
     }
     await last.click();
     await fits("page 12");
+  });
+});
+
+test.describe("a table that is wider than a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 844 } });
+
+  test("keeps its page buttons in view while the columns scroll sideways", async ({ page }) => {
+    await page.route(/\/api\/auth\/organization\/list/, (route) => route.fulfill({
+      json: Array.from({ length: 100 }, (_, index) => ({
+        id: `org-${index}`,
+        name: `An organization with a rather long name, number ${index}`,
+        slug: `organization-with-a-long-address-${index}`,
+        parentOrganizationId: null,
+        createdAt: "2026-12-01T09:00:00.000Z",
+      })),
+    }));
+    await ready(page, "/admin/organizations");
+    const frame = page.locator('main [data-slot="data-table"]').first();
+    const scroller = frame.locator('[data-slot="table-container"]');
+    await expect(frame.locator("tbody tr").nth(14)).toBeVisible();
+    const wide = await scroller.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(wide, "this table scrolls sideways").toBeGreaterThan(0);
+    // Where each page button is in the frame, which clips what is outside it.
+    const places = (): Promise<{ left: number; right: number }[]> => frame.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll<HTMLElement>('nav button, [role="navigation"] button')]
+        .filter((button) => button.offsetWidth > 0)
+        .map((button) => button.getBoundingClientRect())
+        .map(({ left, right }) => ({ left: Math.round(left - box.left), right: Math.round(box.right - right) }));
+    });
+    const before = await places();
+    expect(before.length, "previous, first, last and next").toBeGreaterThanOrEqual(4);
+    for (const place of before) expect(Math.min(place.left, place.right), "a page button is cut").toBeGreaterThanOrEqual(0);
+    await scroller.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    expect(await places(), "the page buttons moved with the columns").toEqual(before);
+    await frame.getByRole("button", { name: "Page 7", exact: true }).click();
+    await expect(frame.locator("tbody tr")).toHaveCount(10);
   });
 });
 

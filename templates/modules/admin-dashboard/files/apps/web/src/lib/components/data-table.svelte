@@ -75,7 +75,7 @@
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
 
   // The one table used across the admin console: sortable headers + a shared
-  // pagination footer. Two modes:
+  // pagination footer, which stays in view when the columns scroll sideways. Two modes:
   //  - client (default): pass all `rows`; sorting + paging happen here.
   //  - manual (server): set manualSort/manualPagination, pass `total`, and refetch
   //    in `onChange` using the emitted sort + page.
@@ -218,22 +218,18 @@
         </Table.Row>
       {/each}
     </Table.Body>
-    <!-- Pagination lives in the table footer so every DataTable is consistent
-         top-to-bottom (sortable header, rows, footer pager). -->
-    {#if perPage}
-      <Table.Footer class="bg-transparent">
-        <Table.Row class="hover:bg-transparent">
-          <Table.Cell colspan={columns.length} class="py-2">
-            <TablePagination
-              {count}
-              {perPage}
-              bind:page
-              {label}
-              onPageChange={manualPagination ? (p) => onChange?.({ sort, page: p }) : undefined}
-            />
-          </Table.Cell>
-        </Table.Row>
-      </Table.Footer>
-    {/if}
   </Table.Root>
+  <!-- Every DataTable ends with its pager, inside the same frame. ⚠ Not in a `tfoot`: that
+       scrolls sideways with the columns, and on a phone the page buttons were out of view. -->
+  {#if perPage}
+    <div data-slot="data-table-pager" class="border-t p-2">
+      <TablePagination
+        {count}
+        {perPage}
+        bind:page
+        {label}
+        onPageChange={manualPagination ? (p) => onChange?.({ sort, page: p }) : undefined}
+      />
+    </div>
+  {/if}
 </div>
