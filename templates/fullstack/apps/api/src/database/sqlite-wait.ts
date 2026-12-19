@@ -22,11 +22,11 @@ const RETRY_DELAY_PER_WAITER_MS = 0.1;
 
 /**
  * A write that SQLite still refused after the limit. The usual cause is a write
- * that waits for itself: code inside an open transaction awaits a write on
- * another connection, such as `jobs.enqueue()` inside a TypeORM transaction. The
- * write cannot start before the transaction ends, and the transaction does not
- * end before the write. Make that write after the transaction has ended, or
- * through the transaction itself.
+ * that waits for itself: code inside an open transaction awaits a write outside
+ * it, such as `database.sql` or `jobs.enqueue()` in the callback of
+ * `database.sql.begin()` or of a TypeORM transaction. The write cannot start
+ * before the transaction ends, and the transaction does not end before the write.
+ * Make that write after the transaction has ended, or through the transaction itself.
  */
 export class SqliteBusyError extends Error {
   readonly code = "SQLITE_BUSY";
@@ -137,11 +137,11 @@ function severalStatements(text: string): boolean {
 }
 
 /**
- * The query `build` makes, run again while SQLite refuses it. Bun builds a query
- * without running it, and the same object can be nested in another query as a
- * fragment, so this changes only the members that run it.
+ * The query `build` makes, which `outside` runs. Bun builds a query without
+ * running it, and the same object can be nested in another query as a fragment,
+ * so this changes only the members that run it.
  */
-function waitingQuery(build: () => unknown): unknown {
+function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown>) => Promise<unknown>): unknown {
   const query = build();
   // `sql(values)` makes an insert or list helper, not a query.
   if (!(query instanceof Promise)) return query;
@@ -151,7 +151,7 @@ function waitingQuery(build: () => unknown): unknown {
   let first = true;
   let result: Promise<unknown> | undefined;
   const run = (): Promise<unknown> => {
-    result ??= whileSqliteBusy(() => {
+    result ??= outside(() => {
       if (first) {
         first = false;
         return new Promise((resolve, reject) => void runFirst.call(query, resolve, reject));
@@ -199,24 +199,174 @@ function beginOn(sql: SQL, mode: string, callback: TransactionCallback): Promise
   });
 }
 
+// Transactions open at once. One of them can write; the others read, or are beginning.
+const MAX_TRANSACTION_CONNECTIONS = 8;
+
+// Settings that SQLite keeps for a connection, not in the file. A transaction's
+// connection takes them over from the one for single statements.
+const CONNECTION_SETTINGS = ["foreign_keys", "synchronous", "cache_size", "temp_store", "recursive_triggers"];
+
+/** Refuses an attempt as SQLite does, so that it waits and is made again. */
+function locked(): Error {
+  return Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+}
+
+/**
+ * Keeps the statements made outside a transaction out of every transaction. SQLite
+ * has no say in who makes a statement: whatever runs on a connection while it has a
+ * transaction open is part of that transaction, and is gone when it is rolled back.
+ *
+ * Each transaction therefore runs on a connection of its own, which `open` makes,
+ * and single statements keep `main`. In WAL mode they then read what is stored
+ * without waiting, however long a transaction takes; queueing them behind it on one
+ * connection would stop every read of the API as well. A write waits for the lock.
+ *
+ * An in-memory database exists in one connection only, so without `open` the
+ * transactions share `main`, and every statement waits for an open one to end.
+ */
+class SqliteConnections {
+  /** The connections `open` made, each with the `settings` it took over. */
+  private readonly forTransactions = new Map<SQL, number>();
+  private readonly idle: SQL[] = [];
+  private readonly shared: boolean;
+  /** Counts the PRAGMAs run on `main`, any of which may have changed a setting. */
+  private settings = 0;
+  /** Open transactions that keep out the statements which cannot run beside one. */
+  private blocking = 0;
+  private statements = 0;
+
+  constructor(private readonly main: SQL, private readonly open?: () => SQL) {
+    this.shared = open === undefined;
+  }
+
+  /** Says that a PRAGMA has run on `main`. */
+  settingsChanged(): void {
+    this.settings += 1;
+  }
+
+  /** Runs a single statement, again while SQLite refuses it. */
+  statement<T>(run: () => Promise<T>): Promise<T> {
+    return whileSqliteBusy(() => this.outside(run, this.shared));
+  }
+
+  /** Runs what must not run twice, once no transaction of `begin` is in its way. */
+  async once<T>(run: () => Promise<T>): Promise<T> {
+    // The promise is wrapped so that only the wait before it is repeated.
+    const { result } = await whileSqliteBusy(() => ({ result: this.outside(run, true) }));
+    return result;
+  }
+
+  async begin(mode: string, callback: TransactionCallback): Promise<unknown> {
+    const blocks = this.shared || !/^deferred$/i.test(mode);
+    const { connection, done } = await beginSqliteTransaction(async () => {
+      if (this.shared && (this.blocking > 0 || this.statements > 0)) throw locked();
+      // Before anything is awaited, so that no statement starts in between.
+      if (blocks) this.blocking += 1;
+      let taken: SQL | undefined;
+      try {
+        taken = await this.take();
+        return { connection: taken, ...await beginOn(taken, mode, callback) };
+      } catch (error) {
+        if (blocks) this.blocking -= 1;
+        if (taken) this.giveBack(taken, isSqliteBusy(error));
+        throw error;
+      }
+    });
+    let intact = false;
+    try {
+      const result = await done;
+      intact = true;
+      return result;
+    } finally {
+      if (blocks) this.blocking -= 1;
+      this.giveBack(connection, intact);
+    }
+  }
+
+  async close(...options: Parameters<SQL["close"]>): Promise<void> {
+    const connections = [this.main, ...this.forTransactions.keys()];
+    this.forTransactions.clear();
+    this.idle.length = 0;
+    await Promise.all(connections.map((connection) => connection.close(...options)));
+  }
+
+  private outside<T>(run: () => Promise<T>, waitsForTransactions: boolean): Promise<T> {
+    if (waitsForTransactions && this.blocking > 0) throw locked();
+    this.statements += 1;
+    return run().finally(() => { this.statements -= 1; });
+  }
+
+  private async take(): Promise<SQL> {
+    if (!this.open) return this.main;
+    let connection = this.idle.pop();
+    if (!connection) {
+      if (this.forTransactions.size >= MAX_TRANSACTION_CONNECTIONS) throw locked();
+      connection = this.open();
+      this.forTransactions.set(connection, -1);
+    }
+    try {
+      await this.takeOverSettings(connection);
+      return connection;
+    } catch (error) {
+      this.discard(connection);
+      throw error;
+    }
+  }
+
+  private async takeOverSettings(connection: SQL): Promise<void> {
+    const { settings } = this;
+    if (this.forTransactions.get(connection) === settings) return;
+    for (const setting of CONNECTION_SETTINGS) {
+      const [[value]] = await this.main.unsafe(`PRAGMA ${setting}`).values();
+      await connection.unsafe(`PRAGMA ${setting} = ${value}`);
+    }
+    // Closed meanwhile when it is no longer there.
+    if (this.forTransactions.has(connection)) this.forTransactions.set(connection, settings);
+  }
+
+  private giveBack(connection: SQL, intact: boolean): void {
+    if (this.shared) return;
+    // A failed transaction's connection goes, so that nothing its rollback may have left stays open.
+    if (intact && this.forTransactions.has(connection)) this.idle.push(connection);
+    else this.discard(connection);
+  }
+
+  private discard(connection: SQL): void {
+    this.forTransactions.delete(connection);
+    void connection.close().catch(() => undefined);
+  }
+}
+
 /**
  * Stands in for a Bun `SQL` on SQLite and passes every call through. A statement
  * refused because of a lock waits and runs again, and `sql.begin` takes the write
  * lock at its start, so nothing inside it is refused and its callback runs once.
  * A transaction that only reads can leave the lock alone: `sql.begin("deferred", …)`.
+ * Only what is called on the callback's own handle is part of a transaction.
  *
- * A text with several statements, and a file, run once as they are: when a later
+ * `open` makes another connection to the same file; leave it out for an in-memory
+ * database (see `SqliteConnections`).
+ *
+ * A text with several statements, and a file, are not repeated: when a later
  * statement is refused, the earlier ones are already stored.
  */
-export function waitingSqlite(sql: SQL): SQL {
-  const begin = async (...args: [TransactionCallback] | [string, TransactionCallback]): Promise<unknown> => {
-    const [mode, callback] = args.length === 1 ? ["immediate", args[0]] as const : args;
-    const { done } = await beginSqliteTransaction(() => beginOn(sql, mode, callback));
-    return done;
-  };
+export function waitingSqlite(main: SQL, open?: () => SQL): SQL {
+  const connections = new SqliteConnections(main, open);
+  const begin = (...args: [TransactionCallback] | [string, TransactionCallback]): Promise<unknown> =>
+    args.length === 1 ? connections.begin("immediate", args[0]) : connections.begin(...args);
   const query = (text: string, build: () => unknown): unknown =>
-    severalStatements(text) ? build() : waitingQuery(build);
-  return new Proxy(sql, {
+    waitingQuery(build, async (run) => {
+      const result = await (severalStatements(text) ? connections.once(run) : connections.statement(run));
+      if (/\bPRAGMA\b/i.test(text)) connections.settingsChanged();
+      return result;
+    });
+  const file = (build: () => unknown): unknown =>
+    waitingQuery(build, async (run) => {
+      const result = await connections.once(run);
+      connections.settingsChanged();
+      return result;
+    });
+  return new Proxy(main, {
     apply: (target, _thisArg, args: unknown[]) => {
       const [strings] = args;
       const text = Array.isArray(strings) && "raw" in strings ? strings.join("?") : "";
@@ -224,10 +374,12 @@ export function waitingSqlite(sql: SQL): SQL {
     },
     get: (target, key) => {
       if (key === "begin" || key === "transaction") return begin;
+      if (key === "close" || key === "end" || key === Symbol.asyncDispose) return connections.close.bind(connections);
       const value: unknown = Reflect.get(target, key);
       if (typeof value !== "function") return value;
       const call = (...args: unknown[]): unknown => Reflect.apply(value, target, args);
-      return key === "unsafe" ? (...args: unknown[]) => query(String(args[0]), () => call(...args)) : call;
+      if (key === "unsafe") return (...args: unknown[]) => query(String(args[0]), () => call(...args));
+      return key === "file" ? (...args: unknown[]) => file(() => call(...args)) : call;
     },
   });
 }

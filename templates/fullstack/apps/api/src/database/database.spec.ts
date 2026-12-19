@@ -199,29 +199,21 @@ describe("Database ping", () => {
 describe("Database on SQLite", () => {
   // PROVIDERS is read when the module loads, so this runs in a process of its own,
   // on a new file, whichever database the application selected.
-  it("waits for another connection's transaction without stopping the server", async () => {
+  async function inNewProcess(script: string, databaseUrlOf: (file: string) => string): Promise<[string, string]> {
     const root = mkdtempSync(join(tmpdir(), "database-sqlite-"));
     const file = join(root, "app.sqlite");
-    const script = `
+    const setup = `
+      const file = ${JSON.stringify(file)};
       const { Database: Sqlite } = await import("bun:sqlite");
       const { validateEnv } = await import(${JSON.stringify(join(__dirname, "../config/env.validation.ts"))});
       const { Database } = await import(${JSON.stringify(join(__dirname, "database.ts"))});
       const database = new Database(validateEnv(process.env));
       await database.connect();
-      await database.sql\`CREATE TABLE note (text TEXT NOT NULL)\`;
-      const other = new Sqlite(${JSON.stringify(file)});
-      other.run("BEGIN IMMEDIATE");
-      other.run("INSERT INTO note VALUES ('held')");
-      setTimeout(() => other.run("COMMIT"), 50);
-      await database.sql\`INSERT INTO note VALUES ('written')\`;
-      const [{ timeout }] = await database.sql\`PRAGMA busy_timeout\`;
-      const rows = await database.sql\`SELECT text FROM note\`;
-      console.log(JSON.stringify([timeout, rows.map((row) => row.text)]));
-      process.exit(0);`;
+      await database.sql\`CREATE TABLE note (text TEXT NOT NULL)\`;`;
     try {
-      const child = Bun.spawn([process.execPath, "--eval", script], {
+      const child = Bun.spawn([process.execPath, "--eval", `${setup}\n${script}\nprocess.exit(0);`], {
         cwd: join(__dirname, "../.."),
-        env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${file}` },
+        env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: databaseUrlOf(file) },
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -230,10 +222,51 @@ describe("Database on SQLite", () => {
         new Response(child.stderr).text(),
         child.exited,
       ]);
-      expect([stdout.trim(), stderr]).toEqual([JSON.stringify([0, ["held", "written"]]), ""]);
+      return [stdout.trim(), stderr];
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+
+  it("waits for another connection's transaction without stopping the server", async () => {
+    const script = `
+      const other = new Sqlite(file);
+      other.run("BEGIN IMMEDIATE");
+      other.run("INSERT INTO note VALUES ('held')");
+      setTimeout(() => other.run("COMMIT"), 50);
+      await database.sql\`INSERT INTO note VALUES ('written')\`;
+      const [{ timeout }] = await database.sql\`PRAGMA busy_timeout\`;
+      const rows = await database.sql\`SELECT text FROM note\`;
+      console.log(JSON.stringify([timeout, rows.map((row) => row.text)]));`;
+    expect(await inNewProcess(script, (file) => `sqlite://${file}`))
+      .toEqual([JSON.stringify([0, ["held", "written"]]), ""]);
+  });
+
+  // Prints what a read made during a transaction sees, whether the transaction
+  // enforces foreign keys, and what is stored once it has been rolled back.
+  const beside = `
+    let seen, enforced;
+    const transaction = database.sql.begin(async (tx) => {
+      await tx\`INSERT INTO note VALUES ('inside')\`;
+      [[enforced]] = await tx\`PRAGMA foreign_keys\`.values();
+      await Bun.sleep(50);
+      seen ??= "nothing yet";
+      throw new Error("rolled back");
+    }).catch(() => undefined);
+    await Bun.sleep(5);
+    const read = database.sql\`SELECT text FROM note\`.then((rows) => { seen ??= rows.length; });
+    await database.sql\`INSERT INTO note VALUES ('beside')\`;
+    await Promise.all([transaction, read]);
+    const rows = await database.sql\`SELECT text FROM note\`;
+    console.log(JSON.stringify([seen, enforced, rows.map((row) => row.text)]));`;
+
+  it("keeps a statement out of a transaction that is open meanwhile, and reads without waiting for it", async () => {
+    expect(await inNewProcess(beside, (file) => `sqlite://${file}`)).toEqual([JSON.stringify([0, 1, ["beside"]]), ""]);
+  });
+
+  it("keeps a statement out of a transaction in an in-memory database, where a read waits too", async () => {
+    expect(await inNewProcess(beside, () => ":memory:"))
+      .toEqual([JSON.stringify(["nothing yet", 1, ["beside"]]), ""]);
   });
 });
 

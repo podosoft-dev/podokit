@@ -459,15 +459,27 @@ during such a wait.
 - `database.sql.begin(...)` runs `BEGIN IMMEDIATE`, so it waits before its callback
   starts and nothing inside it is refused. Pass a mode to choose another one, such
   as `sql.begin("deferred", ...)` for a transaction that only reads.
+- Each transaction has a connection of its own, as on PostgreSQL. Only what is
+  called on the callback's `tx` is part of it, savepoints (`tx.savepoint(...)`)
+  included. A statement on `database.sql` is stored on its own whatever becomes of a
+  transaction that is open meanwhile: a read returns at once and sees what is
+  committed, and a write waits for the transaction to end. Up to eight transactions
+  can be open at once. They take over `PRAGMA foreign_keys`, `synchronous`,
+  `cache_size`, `temp_store`, and `recursive_triggers` from `database.sql`, but not
+  its temporary tables or attached files.
+- `:memory:` has a single connection, so there every statement on `database.sql`,
+  reads too, waits for an open transaction to end.
 - Keep transactions short: do not wait for a request, a file, or a timer inside one.
   Every other write waits for it.
-- Do not await a write on another connection inside an open transaction, such as
-  `jobs.enqueue()` inside a TypeORM transaction. It waits for that transaction,
+- Do not await a write outside an open transaction from inside it, such as
+  `database.sql`, `database.sql.begin()`, or `jobs.enqueue()` in the callback of
+  `database.sql.begin()` or of a TypeORM transaction. It waits for that transaction,
   which waits for it, and fails after five seconds with `SqliteBusyError` (`code`
-  `SQLITE_BUSY`). Make the write after the transaction has ended.
-- A text with several statements (`sql.unsafe("...; ...")`) and `sql.file()` are
-  not repeated, because the earlier statements may be stored already. They fail at
-  once when they meet a transaction; put them in `sql.begin`.
+  `SQLITE_BUSY`). Use `tx`, or make the write after the transaction has ended.
+- A text with several statements (`sql.unsafe("...; ...")`) and `sql.file()` wait
+  for a transaction of `database.sql`, but fail at once when they meet another
+  connection's: they are not repeated, because the earlier statements may be stored
+  already. Put them in `sql.begin`.
 
 A connection the application opens itself waits the same way with the functions of
 `apps/api/src/database/sqlite-wait.ts`. Leave its busy timeout at 0, put

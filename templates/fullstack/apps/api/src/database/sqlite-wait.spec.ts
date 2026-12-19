@@ -20,6 +20,8 @@ interface Connections {
   /** Another connection of this process, as an application opens for itself. It never waits for a lock. */
   other: Database;
   notes: () => string[];
+  /** How many connections `sql` has made. */
+  opened: () => number;
 }
 
 async function connections(): Promise<Connections> {
@@ -30,11 +32,16 @@ async function connections(): Promise<Connections> {
   cleanups.push(() => other.close());
   other.run("PRAGMA journal_mode = WAL");
   other.run("CREATE TABLE note (text TEXT NOT NULL)");
-  const sql = waitingSqlite(new SQL(`sqlite://${file}`, { adapter: "sqlite" }));
+  let opened = 0;
+  const open = (): SQL => {
+    opened += 1;
+    return new SQL(`sqlite://${file}`, { adapter: "sqlite" });
+  };
+  const sql = waitingSqlite(open(), open);
   cleanups.push(() => sql.close());
   const notes = (): string[] =>
     other.query<{ text: string }, []>("SELECT text FROM note ORDER BY rowid").all().map((row) => row.text);
-  return { file, sql, other, notes };
+  return { file, sql, other, notes, opened: () => opened };
 }
 
 /** Keeps a transaction open on `connection` for `ms`, as one that awaits something does. */
@@ -223,5 +230,192 @@ describe("a transaction on SQLite beside other connections", () => {
     await loop;
     expect(before).toBeLessThan(transactions / 2);
     expect(notes()).toHaveLength(transactions + 2);
+  });
+});
+
+describe("a statement on SQLite while a transaction of the same `sql` is open", () => {
+  const failed = (transaction: Promise<unknown>): Promise<string> =>
+    transaction.then(() => "committed", (error: Error) => error.message);
+
+  it("is stored on its own: the transaction does not take it back", async () => {
+    const { sql, notes } = await connections();
+    const transaction = failed(sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('inside')`;
+      await Bun.sleep(30);
+      throw new Error("rolled back");
+    }));
+    await Bun.sleep(5);
+    await Promise.all([
+      sql`INSERT INTO note VALUES ('beside')`,
+      sql.unsafe("INSERT INTO note VALUES ('unsafe')"),
+      sql.unsafe("INSERT INTO note VALUES ('one'); INSERT INTO note VALUES ('two')"),
+    ]);
+    expect(await transaction).toBe("rolled back");
+    expect(notes().sort()).toEqual(["beside", "one", "two", "unsafe"]);
+  });
+
+  it("reads at once, and only what is stored", async () => {
+    const { sql } = await connections();
+    let ended = false;
+    const transaction = sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('inside')`;
+      await Bun.sleep(50);
+      expect([...await tx`SELECT text FROM note`.values()]).toEqual([["inside"]]);
+    }).then(() => { ended = true; });
+    await Bun.sleep(5);
+    expect([...await sql`SELECT text FROM note`.values()]).toEqual([]);
+    expect(ended).toBe(false);
+    await transaction;
+    expect([...await sql`SELECT text FROM note`.values()]).toEqual([["inside"]]);
+  });
+
+  it("keeps savepoints inside the transaction, and what its end decides", async () => {
+    const { sql, notes } = await connections();
+    const both = sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('outer')`;
+      const inner = tx.savepoint(async (savepoint) => {
+        await savepoint`INSERT INTO note VALUES ('taken back')`;
+        await Bun.sleep(10);
+        throw new Error("savepoint");
+      });
+      expect(await failed(inner)).toBe("savepoint");
+      await tx.savepoint(async (savepoint) => { await savepoint`INSERT INTO note VALUES ('kept')`; });
+    });
+    await Bun.sleep(2);
+    await sql`INSERT INTO note VALUES ('beside')`;
+    await both;
+    expect(notes()).toEqual(["outer", "kept", "beside"]);
+  });
+
+  it("builds a transaction's statement from fragments and lists of `sql`", async () => {
+    const { sql, notes } = await connections();
+    await sql.begin(async (tx) => {
+      await tx`INSERT INTO note ${sql([{ text: "a" }, { text: "b" }])}`;
+      await tx`DELETE FROM note ${sql`WHERE text IN ${sql(["a", "x"])}`}`;
+    });
+    expect(notes()).toEqual(["b"]);
+  });
+
+  it("goes on after a refused COMMIT, which stored nothing", async () => {
+    const { sql, notes } = await connections();
+    await sql`PRAGMA foreign_keys = ON`;
+    await sql`CREATE TABLE child (parent TEXT REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)`;
+    await sql`CREATE TABLE parent (id TEXT PRIMARY KEY)`;
+    const refused = failed(sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('refused')`;
+      await tx`INSERT INTO child VALUES ('missing')`;
+      await Bun.sleep(10);
+    }));
+    await Bun.sleep(2);
+    await sql`INSERT INTO note VALUES ('beside')`;
+    expect(await refused).toContain("FOREIGN KEY constraint failed");
+    await sql.begin(async (tx) => { await tx`INSERT INTO note VALUES ('next')`; });
+    expect(notes()).toEqual(["beside", "next"]);
+  });
+
+  it("runs transactions one after another, each in full, whatever becomes of the others", async () => {
+    const { sql, notes, opened } = await connections();
+    const results = await Promise.all(Array.from({ length: 30 }, (_, index) => failed(sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES (${`${index}a`})`;
+      await Bun.sleep(1);
+      if (index % 3 === 0) throw new Error("rolled back");
+      await tx`INSERT INTO note VALUES (${`${index}b`})`;
+    }))));
+    expect(results).toEqual(Array.from({ length: 30 }, (_, index) => index % 3 === 0 ? "rolled back" : "committed"));
+    const stored = notes();
+    expect(stored).toHaveLength(40);
+    for (let at = 0; at < stored.length; at += 2) expect(stored[at + 1]).toBe(stored[at]?.replace("a", "b"));
+    // The first one, up to eight at once, and one more for each of the ten that failed.
+    expect(opened()).toBeLessThanOrEqual(19);
+  });
+
+  it("is refused after the limit when the transaction awaits it, which then goes on", async () => {
+    const { sql, notes } = await connections();
+    let errors: unknown[] = [];
+    await sql.begin(async (tx) => {
+      errors = await Promise.all([
+        sql`INSERT INTO note VALUES ('waits for itself')`.catch((error: unknown) => error),
+        sql.begin(async () => undefined).catch((error: unknown) => error),
+      ]);
+      await tx`INSERT INTO note VALUES ('inside')`;
+    });
+    for (const error of errors) {
+      expect(error).toBeInstanceOf(SqliteBusyError);
+      expect((error as Error).message).toContain("make it after the transaction has ended");
+    }
+    expect(notes()).toEqual(["inside"]);
+  }, 10_000);
+
+  it("gives a transaction the settings of the connection for single statements", async () => {
+    const { sql } = await connections();
+    const settings = (): Promise<unknown[]> => sql.begin(async (tx) => [
+      ...await tx`PRAGMA foreign_keys`.values(),
+      ...await tx`PRAGMA synchronous`.values(),
+    ]);
+    await sql`PRAGMA synchronous = NORMAL`;
+    expect(await settings()).toEqual([[0], [1]]);
+    // A connection that is already open takes over what changes later.
+    await sql`PRAGMA foreign_keys = ON`;
+    expect(await settings()).toEqual([[1], [1]]);
+    await sql.unsafe("PRAGMA foreign_keys = OFF; PRAGMA synchronous = FULL");
+    expect(await settings()).toEqual([[0], [2]]);
+  });
+
+  it("closes every connection, also under an open transaction", async () => {
+    const { sql, other, notes } = await connections();
+    const transaction = failed(sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('cut off')`;
+      await Bun.sleep(20);
+      await tx`INSERT INTO note VALUES ('never')`;
+    }));
+    await Bun.sleep(5);
+    await sql.close();
+    other.run("INSERT INTO note VALUES ('the lock is free')");
+    expect(await transaction).toBe("Connection closed");
+    expect(await failed(sql.begin(async () => undefined))).toBe("Connection closed");
+    expect(notes()).toEqual(["the lock is free"]);
+  });
+
+  it("waits for the transaction in an in-memory database, which has one connection", async () => {
+    const sql = waitingSqlite(new SQL(":memory:", { adapter: "sqlite" }));
+    cleanups.push(() => sql.close());
+    await sql`CREATE TABLE note (text TEXT NOT NULL)`;
+    const transaction = failed(sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('inside')`;
+      await Bun.sleep(20);
+      throw new Error("rolled back");
+    }));
+    const statements: Array<Promise<unknown>> = [];
+    for (let turn = 0; turn < 20; turn += 1) {
+      await null;
+      statements.push(sql`INSERT INTO note VALUES (${`turn ${turn}`})`.execute());
+    }
+    await Promise.all([
+      ...statements,
+      sql`INSERT INTO note VALUES ('beside')`,
+      sql.unsafe("INSERT INTO note VALUES ('one'); INSERT INTO note VALUES ('two')"),
+      sql.begin(async (tx) => { await tx`INSERT INTO note VALUES ('next')`; }),
+    ]);
+    expect(await transaction).toBe("rolled back");
+    const texts = (await sql`SELECT text FROM note`.values()).map(([text]: string[]) => text);
+    expect(texts).toHaveLength(24);
+    expect(texts).not.toContain("inside");
+  });
+
+  it("does not let a transaction in an in-memory database take in a statement that is running", async () => {
+    const sql = waitingSqlite(new SQL(":memory:", { adapter: "sqlite" }));
+    cleanups.push(() => sql.close());
+    await sql`CREATE TABLE note (text TEXT NOT NULL)`;
+    const gaps = 20;
+    for (let gap = 0; gap < gaps; gap += 1) {
+      const statement = sql`INSERT INTO note VALUES (${`gap ${gap}`})`.execute();
+      for (let turn = 0; turn < gap; turn += 1) await null;
+      await failed(sql.begin(async (tx) => {
+        await tx`INSERT INTO note VALUES ('inside')`;
+        throw new Error("rolled back");
+      }));
+      await statement;
+    }
+    expect([...await sql`SELECT count(*) FROM note`.values()]).toEqual([[gaps]]);
   });
 });

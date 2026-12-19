@@ -79,7 +79,8 @@ describe("local job queue beside another connection of the same process", () => 
     const file = join(root, "app.sqlite");
     const other = new Database(file, { create: true, strict: true });
     // As `Database` opens it on SQLite.
-    sql = waitingSqlite(new SQL(`sqlite://${file}`, { adapter: "sqlite" }));
+    const open = (): SQL => new SQL(`sqlite://${file}`, { adapter: "sqlite" });
+    sql = waitingSqlite(open(), open);
     const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
     try {
       other.run("PRAGMA journal_mode = WAL");
@@ -116,6 +117,35 @@ describe("local job queue beside another connection of the same process", () => 
       queue.close();
       other.close();
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("local job queue while a transaction of the same `database.sql` is open", () => {
+  async function queueOnFile(): Promise<{ sql: SQL; queue: LocalJobQueue; remove: () => void }> {
+    const root = mkdtempSync(join(tmpdir(), "local-job-queue-"));
+    const open = (): SQL => new SQL(`sqlite://${join(root, "app.sqlite")}`, { adapter: "sqlite" });
+    sql = waitingSqlite(open(), open);
+    await sql`PRAGMA journal_mode = WAL`;
+    const queue = new LocalJobQueue(sql, { pollIntervalMs: 10 });
+    await queue.initialize();
+    return { sql, queue, remove: () => rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it("keeps a job added meanwhile when that transaction is rolled back", async () => {
+    const { sql: database, queue, remove } = await queueOnFile();
+    try {
+      const transaction = database.begin(async () => {
+        await Bun.sleep(30);
+        throw new Error("rolled back");
+      }).catch((error: Error) => error.message);
+      await Bun.sleep(5);
+      const job = await queue.enqueue("demo", {});
+      expect(await transaction).toBe("rolled back");
+      await expect(queue.get(job.id)).resolves.toMatchObject({ status: "waiting" });
+    } finally {
+      queue.close();
+      remove();
     }
   });
 });

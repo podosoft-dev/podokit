@@ -195,10 +195,11 @@ export class LocalJobQueue implements JobQueue {
   }
 
   /**
-   * Adds a job. On SQLite this waits while another connection has a transaction
-   * open, so do not await it inside such a transaction: the two would wait for
-   * each other until this fails. Enqueue after the transaction has ended, which
-   * also keeps the job from starting before what it needs is stored.
+   * Adds a job, which is never part of a transaction. On SQLite this waits while
+   * one is open, so do not await it inside a transaction, also not the callback of
+   * `database.sql.begin()`: the two would wait for each other until this fails.
+   * Enqueue after the transaction has ended, which also keeps the job from
+   * starting before what it needs is stored.
    */
   async enqueue(
     name: string,
