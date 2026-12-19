@@ -166,13 +166,13 @@
       <Table.Row class="hover:bg-transparent">
         {#each columns as col (col.key)}
           <Table.Head
-            class={cn("text-muted-foreground h-9 text-xs font-medium", getDataTableColumnClass(col))}
+            class={cn("text-muted-foreground h-9 text-xs font-medium", col.sortable && !col.head && "pointer-coarse:h-11", getDataTableColumnClass(col))}
             aria-sort={sort?.key === col.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
           >
             {#if col.head}
               {@render col.head()}
             {:else if col.sortable}
-              <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 text-xs font-medium" onclick={() => toggle(col)}>
+              <Button variant="ghost" size="sm" class="-mx-2 h-auto gap-1 px-2 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => toggle(col)}>
                 {#if col.icon}<LabelIcon icon={col.icon} class={COLUMN_ICON_CLASS} />{/if}
                 {col.label}
                 {#if sort?.key === col.key}
