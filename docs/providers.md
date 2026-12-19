@@ -100,7 +100,7 @@ selection, so run migrations with the same variables as the API.
 | Provider | Setting | Default behavior |
 | --- | --- | --- |
 | PostgreSQL | `DATABASE_URL`, or `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Example connects to `localhost:5432`, database/user `podokit`; `DATABASE_URL` takes precedence |
-| SQLite | `DATABASE_URL` with a `sqlite:` or `file:` URL, such as `sqlite:data/app.sqlite` (relative to the folder the command runs in) or `sqlite:///var/lib/app.sqlite`, or the file path `SQLITE_PATH` | `./data/podokit.sqlite` |
+| SQLite | `DATABASE_URL` with a `sqlite:` or `file:` URL, such as `sqlite:data/app.sqlite` (relative to the folder the command runs in) or `sqlite:///var/lib/app.sqlite`, or the file path `SQLITE_PATH` | `./data/podokit.sqlite`; see [accounts in the file that `DATABASE_URL` named before](#accounts-in-the-file-that-database_url-named-before) |
 | Redis cache/events | `REDIS_URL`, or `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, and optional auth/TLS settings | `localhost:6379`, database `0`; `REDIS_URL` takes precedence |
 | Memory cache/events | No external connection | Bounded state held inside the API process |
 | S3 | `STORAGE_PROVIDER`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, credentials, `S3_FORCE_PATH_STYLE` | Silo-compatible development settings described below |
@@ -445,6 +445,33 @@ SQLite enables WAL and foreign keys. Back up the database and
 local files as one logical snapshot, and include the authentication secret used
 to decrypt stored configuration. In-process cache and event state is ephemeral;
 the local job queue persists its records in the selected database.
+
+### Accounts in the file that `DATABASE_URL` named before
+
+`migrate:all`, Better Auth, and the API open one file for every `sqlite:` and `file:`
+URL. Up to 1.16.1, the first two read some URLs differently: they took
+`file:data/app.db` for `/data/app.db`, `file::memory:` for the file `/:memory:`, and
+a `?` with what follows it for part of the name. The accounts and the migrated tables
+of an app with such a URL are in that file.
+
+Such an app does not start without its accounts after an update. While the file that
+the URL names now has no rows in Better Auth's `user` table and the former one has,
+`migrate:all` and the API stop with exit code 1 and one line that names both files.
+Nothing is written to either file. Do one of these:
+
+- Set `DATABASE_URL` to the former file, such as `file:///data/app.db`, and leave it
+  where it is. This is the only way when the URL now names a database in memory.
+- Stop the API and move the file, with the `mv` command in that line. It includes the
+  `-wal` file, which holds what was committed last.
+- When the file that the URL names now already holds something, such as jobs, merge
+  the two with the `sqlite3` command in that line. It adds the tables and rows that
+  are missing there, and reports an error for each one that is there already. SQLite's
+  command-line program is not part of the API image.
+- Set `SQLITE_IGNORE_FORMER_FILE=true` to start without those accounts. The setting
+  has no effect once the file in use has an account.
+
+The line also comes when the former file exists and cannot be read, for example
+because the API ran as another user before.
 
 ### SQLite writes one at a time
 

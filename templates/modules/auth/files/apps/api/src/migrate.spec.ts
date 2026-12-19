@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -108,6 +109,33 @@ describe("two migrate:all commands at the same time", () => {
       const failures = both.flatMap(({ code, output }) => code === 0 ? [] : [output]);
       expect(failures).toEqual([]);
       expect(both.filter(({ output }) => output.includes("Created auth tables: "))).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("src/migrate.ts when the accounts are in the file that DATABASE_URL named before", () => {
+  it.skipIf(PROVIDERS.database !== "sqlite")("says so in one line and creates nothing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "podokit-sqlite-"));
+    try {
+      const former = new Database(join(root, "app.db?mode=rwc"), { create: true });
+      former.run(`CREATE TABLE "user" ("id" text, "emailVerified" integer)`);
+      former.run(`INSERT INTO "user" VALUES ('u1', 1)`);
+      former.close();
+      const child = Bun.spawn([process.execPath, "src/migrate.ts"], {
+        cwd: API,
+        env: { ...process.env, DATABASE_URL: `sqlite://${root}/app.db?mode=rwc` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect([code, stdout, stderr.trimEnd().split("\n")]).toEqual([1, "", [expect.stringContaining("the accounts are there")]]);
+      expect(readdirSync(root)).toEqual(["app.db?mode=rwc"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
