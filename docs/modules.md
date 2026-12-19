@@ -877,6 +877,12 @@ A process that stops between the two leaves no record, and the job runs again fr
 the start, also one with `attempts: 1`. Keep handlers idempotent, and give a request
 that must not be repeated a key its receiver knows, such as the job's id.
 
+A failed job keeps its error's message, up to 2000 characters, without the NUL
+characters that PostgreSQL refuses. When the database still refuses the text after
+three tries, the job fails with "The job failed with an error text that the database
+does not accept". A job claimed while the API shuts down, whose handler did not
+start, goes back to the queue and does not lose an attempt.
+
 Handlers registered without a `concurrency` share one slot, so they run one job
 at a time between them; a handler registered with
 `process(name, handler, { concurrency })` runs up to that many of its jobs at

@@ -90,6 +90,13 @@ const SCHEDULE_KEY = "schedule:";
 // The error a job keeps when the process running it stopped.
 export const STALLED_JOB_ERROR = "The process running this job stopped before the job finished";
 
+// The error a failed job keeps when the database refuses the text of its own.
+export const UNSTORED_JOB_ERROR = "The job failed with an error text that the database does not accept";
+
+const MAX_ERROR_LENGTH = 2_000;
+// How often the database may refuse a failed job's record before the text is taken for the reason.
+const ERROR_TEXT_REFUSALS = 3;
+
 // setTimeout fires at once for a delay above 2^31 - 1 ms, so longer waits are split.
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
@@ -105,6 +112,16 @@ type ClaimableNames = { only: string[] } | { except: string[] };
 
 function storedOptions(row: JobRow): JobOptions | undefined {
   return row.options ? JSON.parse(row.options) as JobOptions : undefined;
+}
+
+/**
+ * The text of `error` as a database stores it. PostgreSQL refuses a NUL, which a
+ * message quotes from what it is about: `JSON.parse("\0")` does. The cut does not
+ * leave half of a character that takes two units.
+ */
+function storableText(error: unknown): string {
+  const text = String(error instanceof Error ? error.message : error).replaceAll("\0", "");
+  return text.slice(0, MAX_ERROR_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
 }
 
 function reportFailure(error: unknown): void {
@@ -329,6 +346,8 @@ export class LocalJobQueue implements JobQueue {
   }
 
   private async claimNext(): Promise<Claim | undefined> {
+    // close() removes the handlers, and a job without one would be recorded as failed.
+    if (this.closed) return undefined;
     const names = this.claimableNames();
     if (!names) return undefined;
     const now = this.now();
@@ -397,6 +416,8 @@ export class LocalJobQueue implements JobQueue {
   private async execute({ row, release }: Claim): Promise<void> {
     const stopHeartbeat = this.heartbeat(row.id);
     try {
+      // The queue was closed while the claim waited for the database.
+      if (this.closed && !this.handlers.has(row.name)) return await this.giveBack(row);
       let failure: { error: unknown } | undefined;
       try {
         const registration = this.handlers.get(row.name);
@@ -413,18 +434,32 @@ export class LocalJobQueue implements JobQueue {
   }
 
   /**
+   * Returns a claimed job that was not started to the queue, for the next process.
+   * When this cannot be stored, the job is one that a stopped process left running.
+   */
+  private async giveBack(row: JobRow): Promise<void> {
+    await this.sql`
+      UPDATE "podokit_job"
+      SET "status" = 'waiting', "attempts" = "attempts" - 1, "updatedAt" = ${this.now()}
+      WHERE "id" = ${row.id} AND "status" = 'active' AND "attempts" = ${row.attempts}
+    `;
+  }
+
+  /**
    * Stores how a job ended, again until that works: the handler has done its work,
    * so a refused write must not make it run a second time. The job keeps its slot
    * and its heartbeat meanwhile. Once the queue is closed this gives up, and the
    * job is one that a stopped process left running.
    *
    * `store` may have gone through although its answer was lost, so its UPDATE names
-   * the attempt: it then leaves a job alone that has been claimed again since.
+   * the attempt: it then leaves a job alone that has been claimed again since. It
+   * gets the number of refusals so far, because it must in the end store something
+   * that the database accepts.
    */
-  private async record(row: JobRow, store: () => Promise<void>): Promise<void> {
+  private async record(row: JobRow, store: (refusals: number) => Promise<void>): Promise<void> {
     for (let refusals = 0; ; refusals += 1) {
       try {
-        await store();
+        await store(refusals);
         return;
       } catch (error) {
         if (this.closed) throw error;
@@ -645,18 +680,23 @@ export class LocalJobQueue implements JobQueue {
 
   private fail(row: JobRow, error: unknown): Promise<void> {
     const failedAt = this.now();
-    const message = error instanceof Error ? error.message : String(error);
+    const message = storableText(error);
     const retry = row.attempts < row.maxAttempts;
     const availableAt = retry ? this.retryAt(row, failedAt) : failedAt;
-    return this.record(row, async () => {
+    const store = async (text: string): Promise<void> => {
       await this.sql`
         UPDATE "podokit_job"
         SET "status" = ${retry ? "waiting" : "failed"},
             "availableAt" = ${availableAt},
             "updatedAt" = ${failedAt},
-            "error" = ${message.slice(0, 2_000)}
+            "error" = ${text}
         WHERE "id" = ${row.id} AND "attempts" = ${row.attempts}
       `;
+    };
+    return this.record(row, async (refusals) => {
+      // A database that cannot be reached refuses both, so an outage does not cost the text.
+      if (refusals < ERROR_TEXT_REFUSALS) await store(message);
+      else await store(message).catch(() => store(UNSTORED_JOB_ERROR));
       if (!retry) await this.removeFinished(row, "failed");
     });
   }
