@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readFilesLock } from "./lockfile";
 
 /**
  * The application's own `/api` proxy deadlines, read for deployment.
@@ -167,10 +168,37 @@ export function parseAppProxyTimeouts(source: string): AppProxyTimeout[] {
   return entries;
 }
 
-/** Reads the application's deadlines; an app without the module has none. */
+const WEB_SERVER_DIRECTORY = "apps/web/src/lib/server";
+
+/**
+ * Whether the project has the web module: the SvelteKit server that proxies
+ * `/api`, found by its server directory on disk or by the files PodoKit locked
+ * there. A project that only records the web server's files, without the
+ * source, has it too: its deployment still runs that server.
+ */
+function hasWebModule(projectRoot: string): boolean {
+  if (existsSync(join(projectRoot, WEB_SERVER_DIRECTORY))) return true;
+  return Object.keys(readFilesLock(projectRoot)?.files ?? {}).some((path) => path.startsWith(`${WEB_SERVER_DIRECTORY}/`));
+}
+
+/**
+ * Reads the application's deadlines. A project without the web module has none.
+ * When it has the module and the file is missing, the deadlines are unknown, and
+ * answering "none" would render idle timeouts of 35 seconds that a route with a
+ * longer wait makes the web server refuse to start with: that is an error.
+ */
 export function readAppProxyTimeouts(projectRoot: string): AppProxyTimeouts {
   const path = join(projectRoot, APP_PROXY_TIMEOUTS_PATH);
-  if (!existsSync(path)) return NO_APP_PROXY_TIMEOUTS;
+  if (!existsSync(path)) {
+    if (!hasWebModule(projectRoot)) return NO_APP_PROXY_TIMEOUTS;
+    return {
+      error:
+        `${APP_PROXY_TIMEOUTS_PATH} is missing, so the application's /api proxy deadlines are unknown and the idle timeouts ` +
+        "cannot be derived from them. Run the command in the project's own folder with its source, restore the file " +
+        `(the application owns it; podo diff ${APP_PROXY_TIMEOUTS_PATH} shows the template's version), or set ` +
+        "CONNECTION_IDLE_TIMEOUT and API_IDLE_TIMEOUT in runtimeConfig yourself.",
+    };
+  }
   try {
     return { entries: parseAppProxyTimeouts(readFileSync(path, "utf8")) };
   } catch (error) {

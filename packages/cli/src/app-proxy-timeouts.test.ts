@@ -67,10 +67,50 @@ describe("APP_PROXY_TIMEOUTS parsing", () => {
     );
   });
 
-  it("treats an app without the module as having no deadlines, and explains an unreadable one", () => {
+  function projectFolder(): string {
     const root = mkdtempSync(join(tmpdir(), "podokit-proxy-timeouts-"));
     created.push(root);
+    return root;
+  }
+
+  it("treats a project without the web module as having no deadlines", () => {
+    const root = projectFolder();
     expect(readAppProxyTimeouts(root)).toEqual({ entries: [] });
+    // The API's own source is not the web module.
+    mkdirSync(join(root, "apps/api/src"), { recursive: true });
+    expect(readAppProxyTimeouts(root)).toEqual({ entries: [] });
+  });
+
+  it("reads a file with no entries as no deadlines", () => {
+    const root = projectFolder();
+    mkdirSync(dirname(join(root, APP_PROXY_TIMEOUTS_PATH)), { recursive: true });
+    writeFileSync(join(root, APP_PROXY_TIMEOUTS_PATH), readFileSync(TEMPLATE));
+    expect(readAppProxyTimeouts(root)).toEqual({ entries: [] });
+  });
+
+  it("refuses a project with the web server source and no file that holds the deadlines", () => {
+    const root = projectFolder();
+    mkdirSync(join(root, "apps/web/src/lib/server"), { recursive: true });
+    writeFileSync(join(root, "apps/web/src/lib/server/api.ts"), "export {};\n");
+    const result = readAppProxyTimeouts(root);
+    expect("error" in result && result.error).toContain(`${APP_PROXY_TIMEOUTS_PATH} is missing`);
+    expect("error" in result && result.error).toContain("set CONNECTION_IDLE_TIMEOUT and API_IDLE_TIMEOUT");
+  });
+
+  it("refuses a project that records the web server's files without its source", () => {
+    const root = projectFolder();
+    mkdirSync(join(root, ".podokit"), { recursive: true });
+    const entry = { tier: "managed", hash: "sha256:x" };
+    writeFileSync(
+      join(root, ".podokit/files.lock"),
+      JSON.stringify({ schemaVersion: 1, files: { "apps/web/src/lib/server/backend-proxy.ts": entry } }),
+    );
+    const result = readAppProxyTimeouts(root);
+    expect("error" in result && result.error).toContain(`${APP_PROXY_TIMEOUTS_PATH} is missing`);
+  });
+
+  it("explains an unreadable file", () => {
+    const root = projectFolder();
     const path = join(root, APP_PROXY_TIMEOUTS_PATH);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, declare("  ...SHARED,"));

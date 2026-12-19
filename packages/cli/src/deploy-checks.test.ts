@@ -50,6 +50,24 @@ function edit(root: string, change: (profile: Record<string, any>) => void): Any
   return loadAnyDeploymentProfile(root, "production");
 }
 
+describe("the idle timeouts of a project whose proxy deadlines cannot be read", () => {
+  for (const driver of ["kubernetes-helm", "docker-compose"] as const) {
+    it(`fail the ${driver} check and rendering when the web server has no proxy-timeouts file`, () => {
+      const root = project(driver, []);
+      mkdirSync(join(root, "apps/web/src/lib/server"), { recursive: true });
+      const profile = loadAnyDeploymentProfile(root, "production");
+      const finding = profileFindings(root, profile).find(({ code }) => code === "idle-timeouts");
+      expect(finding).toMatchObject({ ok: false });
+      expect(finding?.message).toContain("proxy-timeouts.ts is missing");
+      const render = (): unknown =>
+        driver === "kubernetes-helm"
+          ? renderDeployment(root, "production", profile as never, "v1.2.3")
+          : renderComposeDeployment(root, "production", profile as never, "v1.2.3");
+      expect(render).toThrow("proxy-timeouts.ts is missing");
+    });
+  }
+});
+
 function rollingUpdate(manifest: string, name: string): { maxSurge: number; maxUnavailable: number } {
   const deployment = manifest
     .split(/\n---\n/)
