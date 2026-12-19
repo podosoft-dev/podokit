@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,20 +99,73 @@ test("tags every spec test that changes server-wide settings @exclusive", () => 
     "theme settings: invalid values are rejected (no CSS injection)",
     "account settings refuse an unknown flag and a body that is not JSON",
   ]);
+  // These change shared state on a screen or through another endpoint, which the source does
+  // not show, so they are named. A test that writes settings itself or through a helper is not.
+  const changesOutOfSight = [
+    "a page load costs three runtime lookups and an /api request none",
+    "a Telegram account links with a one-time code sent to the bot",
+    "a Telegram chat linked to a Korean-speaking account gets Korean text and buttons",
+    "a Telegram target answers buttons in the chat, and a person links Telegram under Account",
+    "account displays profile image limits and updates every avatar",
+    "admin can toggle a feature flag and it applies live @smoke",
+    "admin can update their profile name",
+    "admin creates a Google-only user without a password, with the email marked verified",
+    "analytics settings stores credentials without reading them back",
+    "appearance: pick a preset, save, apply live, then restore @smoke",
+    "general settings: edit the site name, save, and apply live",
+    "general: closing sign-up redirects /signup and hides the link",
+    "general: empty locale displays the application default",
+    "general: footer text and links render on public pages",
+    "general: maintenance mode holds non-admins on the maintenance page",
+    "managed admin labels react to locale changes",
+    "operator notifications tab saves a webhook and shows test results",
+    "profile image upload, replacement, public read, and removal",
+    "saved channels deliver the test notification and secrets stay hidden",
+    "targets and rules route operator alerts, and the log records them",
+    "targets and rules tabs add a target and a rule, and the log lists deliveries @smoke",
+  ];
+  // The names of a file's top-level functions that write settings: a test that calls one writes them too.
+  const writers = (source) =>
+    source
+      .split(/^(?=(?:export )?(?:async )?function \w|(?:export )?const \w+ = (?:async )?\()/m)
+      .flatMap((chunk) => {
+        const name = /^(?:export )?(?:async )?(?:function|const) (\w+)/.exec(chunk)?.[1];
+        return name && settingsWrite.test(chunk.split(/^\}/m)[0]) ? [name] : [];
+      });
+
+  const roots = outerTestRoots.map((root) => join(repoRoot, root));
+  const helperWriters = roots
+    .map((root) => join(root, "helpers"))
+    .filter((directory) => existsSync(directory))
+    .flatMap((directory) => readdirSync(directory).filter((name) => name.endsWith(".ts")).map((name) => join(directory, name)))
+    .flatMap((file) => writers(readFileSync(file, "utf8")));
   const untagged = [];
-  let tagged = 0;
-  for (const file of outerTestRoots.flatMap((root) => specFiles(join(repoRoot, root)))) {
-    const blocks = readFileSync(file, "utf8").split(/^(?=\s*test\()/m).slice(1);
+  const unread = [];
+  const taggedTitles = new Set();
+  let writes = 0;
+  for (const file of roots.flatMap((root) => specFiles(root))) {
+    const source = readFileSync(file, "utf8");
+    const calls = [...helperWriters, ...writers(source)].map((name) => new RegExp(`\\b${name}\\(`));
+    const blocks = source.split(/^(?=\s*test\()/m).slice(1);
+    let tagged = 0;
     for (const block of blocks) {
       const firstLine = block.slice(0, block.indexOf("\n"));
       const title = /test\(\s*"([^"]+)"/.exec(firstLine)?.[1] ?? firstLine.trim();
-      if (firstLine.includes('{ tag: "@exclusive" }')) tagged += 1;
-      else if (settingsWrite.test(block) && !refusals.has(title)) untagged.push(`${relative(repoRoot, file)}: ${title}`);
+      const changes = settingsWrite.test(block) || calls.some((call) => call.test(block));
+      if (changes) writes += 1;
+      if (firstLine.includes('{ tag: "@exclusive" }')) {
+        tagged += 1;
+        taggedTitles.add(title);
+      } else if (changes && !refusals.has(title)) untagged.push(`${relative(repoRoot, file)}: ${title}`);
     }
+    // A tag written another way, or a test declared another way, would pass unseen.
+    if ((source.match(/@exclusive/g) ?? []).length !== tagged) unread.push(relative(repoRoot, file));
   }
 
-  assert.deepEqual(untagged, []);
-  assert.equal(tagged, 57);
+  assert.deepEqual(untagged, [], "tests that change settings without the @exclusive tag");
+  assert.deepEqual(changesOutOfSight.filter((title) => !taggedTitles.has(title)), [], "tests that lost the @exclusive tag or their name");
+  assert.deepEqual(unread, [], "write the tag as { tag: \"@exclusive\" } on the line that starts the test");
+  assert.ok(writes > 0, "the scan finds the tests that write settings");
 });
 
 test("publishes and installs external modules in the faithful generated app", () => {
