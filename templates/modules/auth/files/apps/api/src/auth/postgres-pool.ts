@@ -38,9 +38,13 @@ function awaitingReply(client: PoolClient): boolean {
  * event nobody listens to ends the process, and the crash output prints the
  * client with its password. This pool listens to both and logs one line per lost
  * connection; pg has dropped the connection, so the next query opens a new one.
+ *
+ * An app that logs a lost connection in its own way calls `setConnectionLossReport`
+ * on `postgresPool` (from `./db`): its function replaces the default line, and a
+ * function that does nothing silences the pool, so a loss is logged once.
  */
 export class AuthPostgresPool extends Pool {
-  private readonly report: ConnectionLossReport;
+  private report: ConnectionLossReport;
   private readonly held = new WeakSet<PoolClient>();
   private readonly watched = new WeakSet<PoolClient>();
   private readonly lost = new WeakSet<PoolClient>();
@@ -49,6 +53,11 @@ export class AuthPostgresPool extends Pool {
     super(config);
     this.report = report;
     this.on("error", (error, client) => this.lose(error, client));
+  }
+
+  /** Replaces what is done with the one line per lost connection; the default is `console.warn`. */
+  setConnectionLossReport(report: ConnectionLossReport): void {
+    this.report = report;
   }
 
   override connect(): Promise<PoolClient>;

@@ -204,4 +204,22 @@ describe("AuthPostgresPool when PostgreSQL ends a connection", () => {
       server.stop();
     }
   });
+
+  it("reports a lost connection to the function an app set after building the pool", async () => {
+    const server = fakePostgres();
+    const first: string[] = [];
+    const second: string[] = [];
+    const pool = poolFor(server, (line) => first.push(line));
+    pool.setConnectionLossReport((line) => second.push(line));
+    try {
+      await pool.query("SELECT 1");
+      server.terminate();
+      await until(() => pool.totalCount === 0 && server.closed === 1);
+      expect(first).toEqual([]);
+      expect(second).toEqual([LINE]);
+    } finally {
+      await pool.end();
+      server.stop();
+    }
+  });
 });
