@@ -1,5 +1,17 @@
 # @podosoft/podokit
 
+## 1.16.1
+
+### Patch Changes
+
+- [#377](https://github.com/podosoft-dev/podokit/pull/377) [`8dc45d1`](https://github.com/podosoft-dev/podokit/commit/8dc45d19280c99f11d869ad9b9ad08972358d588) Thanks [@korone00](https://github.com/korone00)! - `bun run lint` passes again in an app that installs `@types/bun` 1.5.0. These declarations say that a child process stopped by a signal has no exit code, and the auth module's `admin-emails.spec.ts` did not allow for that. Every app generated since their release was affected, and so is an existing app that updates them.
+
+- [#378](https://github.com/podosoft-dev/podokit/pull/378) [`f47496b`](https://github.com/podosoft-dev/podokit/commit/f47496b19867ecdb9e66b87ce0bf7fa7a4047ec5) Thanks [@korone00](https://github.com/korone00)! - An app on SQLite no longer refuses a sign-up with `422 FAILED_TO_CREATE_USER` (`SQLITE_BUSY_SNAPSHOT` in the API's log) when it stores something else at the same time. Better Auth kept one transaction open over a whole sign-up, including the password hash, and any other write to the file in between made it fail. The auth module now turns Better Auth's transactions off on SQLite.
+  
+  On SQLite the steps of one authentication action are therefore stored one by one: an action that fails halfway, such as a sign-up or accepting an invitation, keeps what it stored until then instead of being rolled back. Apps on PostgreSQL keep their transactions and are unchanged.
+  
+  The auth module's files are managed: `podo update` brings this to an existing app.
+
 ## 1.16.0
 
 ### Minor Changes
