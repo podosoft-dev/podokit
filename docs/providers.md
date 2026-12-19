@@ -461,6 +461,10 @@ during such a wait.
   as `sql.begin("deferred", ...)` for a transaction that only reads.
 - `query.cancel()` also ends a statement that is still waiting: it is not stored, and
   the query is refused with `ERR_SQLITE_QUERY_CANCELLED`.
+- The API puts the file in WAL mode. On a file system without WAL, such as a network
+  share, a transaction of another connection that reads during a `COMMIT` makes SQLite
+  refuse it. Nothing of the transaction is stored then, and `sql.begin` fails with a
+  `SqliteBusyError` that says to begin again.
 - Each transaction has a connection of its own, as on PostgreSQL. Only what is
   called on the callback's `tx` is part of it, savepoints (`tx.savepoint(...)`)
   included. A statement on `database.sql` is stored on its own whatever becomes of a

@@ -31,14 +31,31 @@ const RETRY_DELAY_PER_WAITER_MS = 0.1;
 export class SqliteBusyError extends Error {
   readonly code = "SQLITE_BUSY";
 
-  constructor(limitMs: number, cause: unknown) {
-    super(
-      `SQLite was still locked by another transaction after ${limitMs} ms. ` +
-        "A write awaited inside that transaction waits for itself: make it after the transaction has ended",
-      { cause },
-    );
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
     this.name = "SqliteBusyError";
   }
+}
+
+function stillLocked(limitMs: number, cause: unknown): SqliteBusyError {
+  return new SqliteBusyError(
+    `SQLite was still locked by another transaction after ${limitMs} ms. ` +
+      "A write awaited inside that transaction waits for itself: make it after the transaction has ended",
+    cause,
+  );
+}
+
+/**
+ * Outside WAL mode, such as on a file system that does not support it, a COMMIT
+ * also needs every reader gone for a moment. Bun rolls a refused one back, and the
+ * callback may not run twice, so only the caller can begin again.
+ */
+function commitRefused(cause: unknown): SqliteBusyError {
+  return new SqliteBusyError(
+    "SQLite refused to commit the transaction because another connection was reading, and nothing of it is stored: " +
+      "begin it again. This happens only when the database is not in WAL mode",
+    cause,
+  );
 }
 
 /** Whether SQLite refused a statement because of a lock, also when TypeORM wraps the error. */
@@ -89,7 +106,7 @@ export async function whileSqliteBusy<T>(
     } catch (error) {
       if (error instanceof SqliteBusyError || !isSqliteBusy(error)) throw error;
       const left = limitMs - (performance.now() - started);
-      if (left <= 0) throw new SqliteBusyError(limitMs, error);
+      if (left <= 0) throw stillLocked(limitMs, error);
       await sleep(Math.min(left, retryDelay(attempts)));
     }
   }
@@ -201,9 +218,16 @@ type TransactionCallback = (tx: SQL) => unknown;
 /** Begins a transaction on `sql` and resolves once BEGIN went through, with what the transaction then comes to. */
 function beginOn(sql: SQL, mode: string, callback: TransactionCallback): Promise<{ done: Promise<unknown> }> {
   return new Promise((resolve, reject) => {
-    const done: Promise<unknown> = sql.begin(mode, (tx) => {
+    let committing = false;
+    const done: Promise<unknown> = sql.begin(mode, async (tx) => {
       resolve({ done });
-      return callback(tx) as Promise<unknown>;
+      const result = await callback(tx);
+      // Bun waits for the queries of an array before it commits.
+      const settled: unknown = Array.isArray(result) ? await Promise.all(result) : result;
+      committing = true;
+      return settled;
+    }).catch((error: unknown) => {
+      throw committing && isSqliteBusy(error) ? commitRefused(error) : error;
     });
     // Only a refused BEGIN is still unanswered here; a later failure belongs to `done`.
     done.catch(reject);

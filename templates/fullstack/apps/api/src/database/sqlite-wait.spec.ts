@@ -354,6 +354,21 @@ describe("a statement on SQLite while a transaction of the same `sql` is open", 
     expect(notes()).toEqual(["beside", "next"]);
   });
 
+  it("says what to do when a reader outside WAL mode makes SQLite refuse the COMMIT", async () => {
+    const { sql, other, notes } = await connections();
+    other.run("PRAGMA journal_mode = DELETE");
+    other.run("BEGIN");
+    expect(notes()).toEqual([]);
+    const error: unknown = await sql.begin(async (tx) => { await tx`INSERT INTO note VALUES ('refused')`; })
+      .then(() => undefined, (reason: unknown) => reason);
+    expect(error).toBeInstanceOf(SqliteBusyError);
+    expect((error as Error).message).toContain("begin it again");
+    expect(isSqliteBusy((error as Error).cause)).toBe(true);
+    other.run("COMMIT");
+    await sql.begin(async (tx) => { await tx`INSERT INTO note VALUES ('next')`; });
+    expect(notes()).toEqual(["next"]);
+  });
+
   it("runs transactions one after another, each in full, whatever becomes of the others", async () => {
     const { sql, notes, opened } = await connections();
     const results = await Promise.all(Array.from({ length: 30 }, (_, index) => failed(sql.begin(async (tx) => {
