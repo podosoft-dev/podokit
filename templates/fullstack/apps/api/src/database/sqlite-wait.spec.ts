@@ -128,6 +128,47 @@ describe("a statement on SQLite while another connection has a transaction open"
     await sql.unsafe(twice);
     expect(notes()).toEqual(["held", "one", "two"]);
   });
+
+  it("waits with one statement whose text only looks like several", async () => {
+    const { sql, other, notes } = await connections();
+    const held = hold(other, 50);
+    await Promise.all([
+      sql.unsafe("INSERT INTO note VALUES ('it''s one; not two')"),
+      sql.unsafe('INSERT INTO "note" ("text") VALUES (\'a\'); -- ends here; really'),
+      sql.unsafe("INSERT INTO [note] /* one; */ VALUES ('b');; /* and nothing after it */"),
+      sql`INSERT INTO note VALUES ('c;d')`,
+    ]);
+    await held;
+    expect(notes().sort()).toEqual(["a", "b", "c;d", "held", "it's one; not two"]);
+  });
+
+  it("does not take several statements for one because of a quote or a comment before them", async () => {
+    const { sql, other } = await connections();
+    const held = hold(other, 50);
+    for (const text of [
+      "INSERT INTO note VALUES ('--'); INSERT INTO note VALUES ('two')",
+      "INSERT INTO note VALUES ('/*'); INSERT INTO note VALUES ('two') /* ' */",
+      "INSERT INTO note VALUES ('one') -- it's\n; INSERT INTO note VALUES ('two')",
+    ]) {
+      const error: unknown = await sql.unsafe(text).then(() => undefined, (reason: unknown) => reason);
+      expect(isSqliteBusy(error)).toBe(true);
+      expect(error).not.toBeInstanceOf(SqliteBusyError);
+    }
+    await held;
+  });
+
+  it("does not store a query that is cancelled while it waits, and refuses it as Bun does", async () => {
+    const { sql, other, notes } = await connections();
+    const held = hold(other, 50);
+    const waiting = sql`INSERT INTO note VALUES ('cancelled')`.execute();
+    const outcome = waiting.then(() => "stored", (error: { code?: string }) => error.code);
+    await Bun.sleep(20);
+    waiting.cancel();
+    expect(await outcome).toBe("ERR_SQLITE_QUERY_CANCELLED");
+    await held;
+    await Bun.sleep(20);
+    expect(notes()).toEqual(["held"]);
+  });
 });
 
 describe("the limit of a wait for SQLite", () => {

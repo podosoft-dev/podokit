@@ -459,6 +459,8 @@ during such a wait.
 - `database.sql.begin(...)` runs `BEGIN IMMEDIATE`, so it waits before its callback
   starts and nothing inside it is refused. Pass a mode to choose another one, such
   as `sql.begin("deferred", ...)` for a transaction that only reads.
+- `query.cancel()` also ends a statement that is still waiting: it is not stored, and
+  the query is refused with `ERR_SQLITE_QUERY_CANCELLED`.
 - Each transaction has a connection of its own, as on PostgreSQL. Only what is
   called on the callback's `tx` is part of it, savepoints (`tx.savepoint(...)`)
   included. A statement on `database.sql` is stored on its own whatever becomes of a
@@ -480,7 +482,9 @@ during such a wait.
 - A text with several statements (`sql.unsafe("...; ...")`) and `sql.file()` wait
   for a transaction of `database.sql`, but fail at once when they meet another
   connection's: they are not repeated, because the earlier statements may be stored
-  already. Put them in `sql.begin`.
+  already. Put them in `sql.begin`. A `;` in a quoted text, a quoted name, or a
+  comment does not count, nor does one at the end; the ones inside a `CREATE TRIGGER`
+  do.
 
 A connection the application opens itself waits the same way with the functions of
 `apps/api/src/database/sqlite-wait.ts`. Leave its busy timeout at 0, put

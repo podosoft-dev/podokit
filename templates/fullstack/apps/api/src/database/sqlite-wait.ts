@@ -131,9 +131,12 @@ export async function beginSqliteTransaction<T>(
 // Set on a query before it runs, and again on the one that repeats it.
 const QUERY_MODES = ["raw", "simple", "values"] as const;
 
-/** Whether `text` may hold more than one statement; a `;` inside a string or a trigger counts too. */
+// Where a `;` ends no statement: 'text', "name", `name`, [name], and comments.
+const QUOTED_OR_COMMENT = /'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
+
+/** Whether `text` may hold more than one statement; the statements of a trigger count too. */
 function severalStatements(text: string): boolean {
-  return /;\s*\S/.test(text);
+  return /;\s*[^\s;]/.test(text.replace(QUOTED_OR_COMMENT, " "));
 }
 
 /**
@@ -146,9 +149,11 @@ function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown
   // `sql(values)` makes an insert or list helper, not a query.
   if (!(query instanceof Promise)) return query;
   const modes = new Set<(typeof QUERY_MODES)[number]>();
-  const members = query as Promise<unknown> & Record<(typeof QUERY_MODES)[number], () => unknown>;
+  const members = query as Promise<unknown> & Record<(typeof QUERY_MODES)[number] | "cancel", () => unknown>;
   const runFirst = members.then;
+  const cancelFirst = members.cancel;
   let first = true;
+  let cancelled = false;
   let result: Promise<unknown> | undefined;
   const run = (): Promise<unknown> => {
     result ??= outside(() => {
@@ -158,6 +163,8 @@ function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown
       }
       const again = build() as typeof members;
       for (const mode of modes) again[mode]();
+      // Bun then rejects it without running it, as it does the first one.
+      if (cancelled) again.cancel();
       return again;
     });
     return result;
@@ -173,6 +180,10 @@ function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown
       return query;
     });
   }
+  define("cancel", () => {
+    cancelled = true;
+    return cancelFirst.call(query);
+  });
   const start = (): unknown => {
     void run();
     return query;
