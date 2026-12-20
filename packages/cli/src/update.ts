@@ -55,6 +55,7 @@ import {
   type ApiPathResult,
   type ModuleApiPath,
 } from "./module-api-paths";
+import { ownersEntries } from "./module-entries";
 import { asOneChange, removeProjectFile, writeProjectFile } from "./project-files";
 
 /**
@@ -1245,6 +1246,30 @@ function updatedFilesLock(
 }
 
 /**
+ * Adds to each module what its new version declares for the first time and the owner
+ * has already, as `podo add` records it. Only an edited package.json can hold such a
+ * package, and merging that one needs the old tree. A module without a record stays
+ * without: for it nobody knows what the owner had.
+ */
+function withOwnersEntries(
+  projectRoot: string,
+  templatesDir: string,
+  manifest: PodokitManifest,
+  modules: ManifestModule[],
+  oldTree: VfsTree | null,
+): ManifestModule[] {
+  if (!oldTree) return modules;
+  return modules.map((module) => {
+    if (!module.ownersBefore) return module;
+    const resolved = resolveModule(module.packageName ?? module.name, join(templatesDir, "modules"), projectRoot);
+    if (!resolved) return module;
+    const declared = readModuleManifest(resolved.dir, manifestTemplateVars(manifest));
+    const entries = ownersEntries(projectRoot, oldTree, declared);
+    return { ...module, ownersBefore: [...new Set([...module.ownersBefore, ...entries])] };
+  });
+}
+
+/**
  * Apply an update to the working copy. Clean updates and additions are written,
  * upstream removals deleted, user-edited files whose template did not change
  * kept, and user-edited files whose template changed 3-way merged against the
@@ -1351,6 +1376,8 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     }
   }
 
+  const recordedModules = withOwnersEntries(projectRoot, templatesDir, manifest, modules, oldTree);
+
   const result: ApplyResult = {
     addedModules: plan.addedModules.map((module) => module.name),
     written: [],
@@ -1418,7 +1445,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     ids.push(pending.migration.id);
     appliedMigrations.set(pending.module, ids);
   }
-  const refreshedModules = modules.map((module) => {
+  const refreshedModules = recordedModules.map((module) => {
     const resolved = resolveModule(module.packageName ?? module.name, modulesDir, projectRoot);
     const applied = [
       ...new Set([

@@ -58,20 +58,26 @@ function generatedEntries({ templatesDir, template, vars, modules }: GeneratedPr
   const tree: VfsTree = existsSync(join(templatesDir, template))
     ? renderProjectTemplate(templatesDir, template, vars)
     : new Map();
-  return new Set([
-    ...modules.flatMap(declaredEntries),
-    ...[...tree]
-      .filter(([path]) => path === ENV_EXAMPLE || /^apps\/[^/]+\/package\.json$/.test(path))
-      .flatMap(([path, file]) => entriesOf(path, file.content.toString())),
-  ]);
+  return new Set([...modules.flatMap(declaredEntries), ...treeEntries(tree)]);
+}
+
+function treeEntries(tree: VfsTree): string[] {
+  return [...tree]
+    .filter(([path]) => path === ENV_EXAMPLE || /^apps\/[^/]+\/package\.json$/.test(path))
+    .flatMap(([path, file]) => entriesOf(path, file.content.toString()));
 }
 
 /**
- * What a module about to be added declares and the owner has already. `podo add`
- * records it, because nothing tells the two apart afterwards.
+ * What a module declares and the owner has already, when PodoKit generated the
+ * project as given until now. `podo add` and `podo update` record it before they
+ * write, because nothing tells the two apart afterwards.
  */
-export function ownersEntries(projectRoot: string, project: GeneratedProject, module: ModuleManifest): string[] {
-  const generated = generatedEntries(project);
+export function ownersEntries(
+  projectRoot: string,
+  project: GeneratedProject | VfsTree,
+  module: ModuleManifest,
+): string[] {
+  const generated = project instanceof Map ? new Set(treeEntries(project)) : generatedEntries(project);
   const present = new Set(
     [ENV_EXAMPLE, ...[...modulePackageOverlays(module).keys()].map(appPackage)]
       .filter((file) => existsSync(join(projectRoot, file)))

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { addModule } from "./add";
@@ -154,6 +154,51 @@ describe("podo remove and the packages of the module", () => {
     });
     expect(apiPackage(dir).dependencies["cron-parser"]).toBe("^5.0.0");
     expect(apiPackage(dir).scripts["dev:worker"]).toBeUndefined();
+  });
+
+  it("keeps one that an update of the module declares and the owner had already", () => {
+    // The mailer of this older version needs no package of its own.
+    const root = mkdtempSync(join(tmpdir(), "podokit-entries-"));
+    created.push(root);
+    const older = join(root, "templates");
+    cpSync(TEMPLATES, older, { recursive: true });
+    const manifest = join("modules", MAILER, "module.manifest.json");
+    const { dependencies, devDependencies, env, ...rest } = JSON.parse(read(older, manifest)) as Record<string, unknown>;
+    const version = (dependencies as Record<string, string>)[NODEMAILER]!;
+    expect(devDependencies).toHaveProperty([TYPES]);
+    const line = (env as string[]).at(-1)!;
+    write(older, manifest, JSON.stringify(rest));
+
+    const dir = join(root, "app");
+    create({ name: "app", template: "fullstack", templatesDir: older, targetDir: dir });
+    addModule({ projectRoot: dir, module: MAILER, modulesDir: join(older, "modules") });
+    addModule({ projectRoot: dir, module: "logging", modulesDir: join(older, "modules") });
+    editPackage(dir, (pkg) => {
+      pkg.dependencies[NODEMAILER] = version;
+    });
+    write(dir, ENV, `${read(dir, ENV)}${line}\n`);
+
+    const { conflicts } = applyUpdate(dir, TEMPLATES, { oldTemplatesDir: older });
+    expect(conflicts).toEqual([API]);
+    write(dir, API, read(dir, API).replace(/<{7}.*\n[^]*={7}\n([^]*)>{7}.*\n/, "$1"));
+    const recorded = Object.fromEntries(readManifest(dir)!.modules.map((module) => [module.name, module.ownersBefore]));
+    expect(recorded).toEqual({ [MAILER]: [`${ENV}: ${line}`, `${API}: dependencies.${NODEMAILER}`], logging: [] });
+    expect(apiPackage(dir).devDependencies[TYPES]).toBeDefined();
+
+    expect(kept(dir)).toEqual({ [`${API} ${NODEMAILER}`]: "you had it before the module" });
+    expect(apiPackage(dir).devDependencies[TYPES]).toBeUndefined();
+    expect(read(dir, ENV)).toContain(`${line}\n`);
+  });
+
+  it("does not take a package that an update brings for the owner's", () => {
+    const dir = project([MAILER]);
+    const manifest = readManifest(dir)!;
+    editPackage(dir, (pkg) => {
+      pkg.scripts.mine = "true";
+    });
+    applyUpdate(dir, TEMPLATES, { oldTemplatesDir: TEMPLATES });
+    expect(readManifest(dir)!.modules).toEqual(manifest.modules);
+    expect(kept(dir)).toEqual({});
   });
 
   it("keeps all of a module that an earlier PodoKit added to an edited package.json", () => {
