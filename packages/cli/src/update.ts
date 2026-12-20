@@ -108,7 +108,7 @@ function notText(path: string): string {
 function notJson(path: string): string {
   return (
     "edited locally and the template changed, but it is not valid JSON, so nothing was merged and your version stays; " +
-    `correct it and update again, or compare it with podo diff ${path}`
+    `correct it before --apply. After that, pass the templates it was generated from with --from <dir>, or compare it with podo diff ${path}`
   );
 }
 

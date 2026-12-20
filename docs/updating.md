@@ -146,8 +146,9 @@ Resolve the following, then commit:
 
 Decide on each one and edit the file if you want the template's value. The next
 update does not ask again, unless the template changes that entry once more. A
-`package.json` that is not valid JSON is kept and listed, and merged by the next
-update after you have corrected it.
+`package.json` that is not valid JSON is kept and listed. Correct it before you run
+`--apply`: the project is on the new version afterwards, and the file is then merged
+only with the templates of the earlier one, given with `--from`.
 
 The merge base is the templates of the version the project was last generated or
 updated with. When that is the installed CLI's version, its own templates serve.

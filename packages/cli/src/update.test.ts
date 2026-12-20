@@ -1613,7 +1613,7 @@ describe("update preview labels", () => {
     writeFileSync(file, `<<<<<<< current\n${whole}`);
 
     const { kept } = applyUpdate(dir, newTemplates, { oldTemplatesDir: oldTemplates });
-    expect(kept.find(({ path }) => path === PACKAGE)?.reason).toContain("it is not valid JSON, so nothing was merged");
+    expect(kept.find(({ path }) => path === PACKAGE)?.reason).toMatch(/it is not valid JSON, so nothing was merged.*--from <dir>/);
     expect(readFileSync(file, "utf8")).toBe(`<<<<<<< current\n${whole}`);
 
     writeFileSync(file, whole.replace('"scripts": {', '"scripts": {\n    "mine": "true",'));
