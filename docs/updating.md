@@ -133,15 +133,25 @@ with the template again instead of treating your lines as generated output.
 The merge base is the templates of the version the project was last generated or
 updated with. When that is the installed CLI's version, its own templates serve.
 Otherwise `--apply` installs that version of `@podosoft/podokit` from the npm
-registry into a temporary directory, reads its templates, and removes it. If it
-cannot, it stops before writing anything and lists the files that needed the
-merge. Pass that version's templates yourself to merge offline:
+registry into a temporary directory, reads its templates, and removes it. It uses
+npm, or Bun on a machine without npm. If it cannot, it stops before writing
+anything and lists the files that needed the merge. Pass that version's templates
+yourself to merge offline:
 
 ```bash
 podo update --apply --from ./previous-podokit/templates
 ```
 
 A published `@podosoft/podokit` package carries them in `dist/templates`.
+
+A module can come from another version than the project: `podo add` with a newer
+CLI adds that CLI's files, and a module with a package of its own has its own
+releases. The merge base of such a module is the version that
+`.podokit/manifest.json` records for it, which `podo update` installs the same way
+when a file needs it. `--from` does not hold it. If it cannot be installed, only
+that module's files wait: each one that may hold your edits is listed as `keep`
+with the reason, and everything else is updated. Compare such a file with
+`podo diff <path>`; `podo restore <path>` takes the new version of it.
 
 Line endings do not count as an edit. A working copy that Git checked out with
 CRLF is compared as if it had LF, and a file that an update writes keeps the line
@@ -171,7 +181,8 @@ templates of the version the project is on:
 - an owned page that you deleted stays deleted.
 
 It lists the files it found, and needs the check once. For the templates it
-installs that version from npm, as for a merge. Offline, pass them with `--from`;
+installs that version from npm, as for a merge, and the versions of modules that
+came later. Offline, pass them with `--from`;
 without them `--apply` stops before it writes anything, and the preview prints a
 `WARN` that the lock was not checked.
 

@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   threeWayMerge,
@@ -10,7 +8,9 @@ import {
 } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
 import { hashFile, utf8Text, withLineFeeds } from "./file-content";
+import { firstLine, recordedProject, type PreviousSources, type RecordedProject } from "./recorded-project";
 import { unifiedDiff } from "./text-diff";
+import { compareVersions } from "./versions";
 import {
   classifyTier,
   computeFilesLock,
@@ -36,8 +36,6 @@ import { BUN_VERSION, type Toolchain } from "./toolchain";
 import { NotAProjectError } from "./inspect";
 import { retiredClientAddressKeys } from "./deploy-schema";
 import {
-  listModules,
-  modulePackageOverlays,
   readModuleManifest,
   resolveModule,
   selectedProviderModule,
@@ -57,6 +55,9 @@ import {
 } from "./module-api-paths";
 import { ownersEntries } from "./module-entries";
 import { asOneChange, removeProjectFile, writeProjectFile } from "./project-files";
+
+export { firstLine, publishedTemplates, type PreviousTemplates } from "./recorded-project";
+export { compareVersions } from "./versions";
 
 /**
  * `podo update` planner. For now it produces a dry-run plan only: it assembles
@@ -188,29 +189,6 @@ interface TargetModules {
   modules: ManifestModule[];
   added: AddedModule[];
   downgrades: ModuleDowngrade[];
-}
-
-function versionParts(version: string): { core: number[]; prerelease: string | null } {
-  const [withoutBuild = ""] = version.split("+");
-  const dash = withoutBuild.indexOf("-");
-  const core = (dash === -1 ? withoutBuild : withoutBuild.slice(0, dash))
-    .split(".")
-    .map((part) => Number.parseInt(part, 10) || 0);
-  return { core, prerelease: dash === -1 ? null : withoutBuild.slice(dash + 1) };
-}
-
-/** Semantic version order of two exact versions: negative when `a` is older. */
-export function compareVersions(a: string, b: string): number {
-  const left = versionParts(a);
-  const right = versionParts(b);
-  for (let index = 0; index < Math.max(left.core.length, right.core.length); index += 1) {
-    const difference = (left.core[index] ?? 0) - (right.core[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  if (left.prerelease === right.prerelease) return 0;
-  if (left.prerelease === null) return 1;
-  if (right.prerelease === null) return -1;
-  return left.prerelease.localeCompare(right.prerelease, "en", { numeric: true });
 }
 
 /**
@@ -638,17 +616,7 @@ export function planUpdate(
   };
 }
 
-export interface ApplyOptions {
-  /**
-   * Templates for the version the project is currently on, for 3-way merges.
-   * Without it, the update uses the installed templates when the project is on
-   * the installed version and otherwise fetches that version's.
-   */
-  oldTemplatesDir?: string;
-  /** Fetches the templates a published PodoKit version ships. Defaults to npm. */
-  fetchTemplates?: (version: string) => PreviousTemplates;
-  /** Preinstalled previous external modules. Primarily useful for offline updates. */
-  oldExternalModulesRoot?: string;
+export interface ApplyOptions extends PreviousSources {
   /** Replay variables and manifest value used by a runtime conversion. */
   targetAnswers?: TemplateVars;
   targetToolchain?: Toolchain;
@@ -677,6 +645,8 @@ export interface ApplyResult {
   apiPaths: ApiPathResult;
   /** Files that the lock of an earlier version took for generated. */
   falseRecords: FalseRecords;
+  /** Modules whose recorded version could not be had while a file needed it, each with the reason. */
+  unavailableModules: string[];
 }
 
 /** Files that a lock before version 5 names as generated although the owner wrote them. */
@@ -692,269 +662,28 @@ export interface KeptFile {
   reason: string;
 }
 
-/** A template set to merge against, and how to dispose of it. */
-export interface PreviousTemplates {
-  dir: string;
-  cleanup(): void;
-}
-
-const CLI_PACKAGE = "@podosoft/podokit";
-const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
-/** Install a published PodoKit CLI into a temporary directory and return its templates. */
-export function publishedTemplates(version: string): PreviousTemplates {
-  if (!EXACT_VERSION.test(version)) {
-    throw new Error(`"${version}" is not a published ${CLI_PACKAGE} version.`);
-  }
-  const root = mkdtempSync(join(tmpdir(), "podokit-update-templates-"));
-  const cleanup = (): void => rmSync(root, { recursive: true, force: true });
-  try {
-    writeFileSync(
-      join(root, "package.json"),
-      `${JSON.stringify(
-        { name: "podokit-update-templates", private: true, devDependencies: { [CLI_PACKAGE]: version } },
-        null,
-        2,
-      )}\n`,
-    );
-    execFileSync(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false"],
-      { cwd: root, stdio: "pipe" },
-    );
-    const packageDir = join(root, "node_modules", ...CLI_PACKAGE.split("/"));
-    const installed = (JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as {
-      version?: string;
-    }).version;
-    const dir = join(packageDir, "dist", "templates");
-    if (installed !== version || !existsSync(dir)) {
-      throw new Error(`the installed package is not ${version} or ships no templates`);
-    }
-    return { dir, cleanup };
-  } catch (error) {
-    cleanup();
-    throw new Error(`Cannot install ${CLI_PACKAGE}@${version} from the npm registry: ${npmFailure(error)}`);
-  }
-}
-
-/** npm's error code, such as ECONNREFUSED or ETARGET, rather than the command line. */
-function npmFailure(error: unknown): string {
-  const stderr = (error as { stderr?: unknown } | null)?.stderr;
-  const code = String(stderr ?? "").match(/^npm (?:error|ERR!) code (\S+)/m)?.[1];
-  if (code) return `npm error ${code}`;
-  return error instanceof Error ? (error.message.split("\n")[0] ?? error.message) : String(error);
-}
-
 /**
- * The templates the project's edited managed files were generated from, which
- * a 3-way merge needs as its base: `--from` when given, the installed ones when
- * the project is on the installed version, and the recorded version's otherwise.
+ * Whether a change takes the lock's word for what PodoKit generated. The others
+ * follow from what this version generates and what is on disk.
  */
-export function mergeBaseTemplates(
-  recordedVersion: string,
-  templatesDir: string,
-  options: ApplyOptions,
-  paths: string[],
-): PreviousTemplates {
-  if (options.oldTemplatesDir) return { dir: options.oldTemplatesDir, cleanup: () => {} };
-  if (recordedVersion === podokitVersion()) return { dir: templatesDir, cleanup: () => {} };
-  try {
-    return (options.fetchTemplates ?? publishedTemplates)(recordedVersion);
-  } catch (error) {
-    throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\n` +
-        `The 3-way merge of these edited files needs the templates of ${recordedVersion}, ` +
-        `the version this project was last generated or updated with:\n${paths
-          .map((path) => `  - ${path}`)
-          .join("\n")}\n` +
-        "Nothing was written. Check npm registry access, or pass that version's templates with --from <dir>.",
-    );
-  }
+function restsOnRecord({ action, tier, path }: FileChange, newTree: VfsTree): boolean {
+  if (action === "keep") return !newTree.has(path);
+  if (action === "add") return tier === "owned";
+  return action === "update" || action === "merge" || action === "remove" || action === "move";
 }
 
 /**
- * The templates to check a lock of an earlier version against. The installed
- * ones are no proof between equal version numbers, because another build may have
- * generated the project; they serve when that version cannot be fetched.
- */
-export function recordedTemplates(recordedVersion: string, templatesDir: string, options: ApplyOptions): PreviousTemplates {
-  if (options.oldTemplatesDir) return { dir: options.oldTemplatesDir, cleanup: () => {} };
-  try {
-    return (options.fetchTemplates ?? publishedTemplates)(recordedVersion);
-  } catch (error) {
-    if (recordedVersion === podokitVersion()) return { dir: templatesDir, cleanup: () => {} };
-    throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\n` +
-        `PodoKit 1.16.1 or earlier wrote this project's lock. Its podo provider set and podo remove recorded files ` +
-        `you edited, and files of your own, as generated, so this update needs the templates of ${recordedVersion} ` +
-        "to tell which ones it may write.\n" +
-        "Nothing was written. Check npm registry access, or pass that version's templates with --from <dir>.",
-    );
-  }
-}
-
-function assertRecordedExternalModules(
-  moduleRoot: string,
-  templatesDir: string,
-  modules: { name: string; packageName?: string; moduleVersion?: string }[],
-): void {
-  const modulesDir = join(templatesDir, "modules");
-  for (const module of modules) {
-    if (!module.packageName || !module.moduleVersion) continue;
-    const resolved = resolveModule(module.packageName, modulesDir, moduleRoot);
-    if (resolved?.moduleVersion === module.moduleVersion) continue;
-    const actual = resolved?.moduleVersion ?? "not installed";
-    throw new Error(
-      `Previous external module root has ${module.packageName} at ${actual}; ` +
-        `expected ${module.moduleVersion} from the project manifest.`,
-    );
-  }
-}
-
-interface PreviousExternalModules {
-  root: string;
-  cleanup: boolean;
-}
-
-function previousExternalModules(
-  projectRoot: string,
-  templatesDir: string,
-  modules: { name: string; packageName?: string; moduleVersion?: string }[],
-  providedRoot?: string,
-): PreviousExternalModules {
-  const external = modules.filter(
-    (module): module is { name: string; packageName: string; moduleVersion: string } =>
-      Boolean(module.packageName && module.moduleVersion),
-  );
-  if (!external.length) return { root: projectRoot, cleanup: false };
-
-  if (providedRoot) {
-    assertRecordedExternalModules(providedRoot, templatesDir, external);
-    return { root: providedRoot, cleanup: false };
-  }
-
-  const currentMatchesRecorded = external.every((module) => {
-    const resolved = resolveModule(module.packageName, join(templatesDir, "modules"), projectRoot);
-    return resolved?.moduleVersion === module.moduleVersion;
-  });
-  if (currentMatchesRecorded) return { root: projectRoot, cleanup: false };
-
-  const root = mkdtempSync(join(tmpdir(), "podokit-update-modules-"));
-  const devDependencies = Object.fromEntries(
-    external.map((module) => [module.packageName, module.moduleVersion]),
-  );
-  writeFileSync(
-    join(root, "package.json"),
-    `${JSON.stringify({ name: "podokit-update-modules", private: true, devDependencies }, null, 2)}\n`,
-  );
-  try {
-    execFileSync(
-      "npm",
-      ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false"],
-      { cwd: root, stdio: "pipe" },
-    );
-    assertRecordedExternalModules(root, templatesDir, external);
-  } catch {
-    rmSync(root, { recursive: true, force: true });
-    const expected = external.map((module) => `${module.packageName}@${module.moduleVersion}`).join(", ");
-    throw new Error(
-      `Cannot install previous external modules (${expected}) for the 3-way merge. ` +
-        "Check npm registry access and try again.",
-    );
-  }
-  return { root, cleanup: true };
-}
-
-/** The project as the templates of the version it is on generated it. */
-export function previousTree(
-  projectRoot: string,
-  manifest: PodokitManifest,
-  oldTemplatesDir: string,
-  oldExternalModulesRoot?: string,
-): VfsTree {
-  const previousModules = previousExternalModules(
-    projectRoot,
-    oldTemplatesDir,
-    manifest.modules,
-    oldExternalModulesRoot,
-  );
-  try {
-    return assembleProject({
-      templatesDir: oldTemplatesDir,
-      template: manifest.template,
-      answers: manifestTemplateVars(manifest),
-      modules: manifest.modules,
-      projectRoot: previousModules.root,
-    });
-  } finally {
-    if (previousModules.cleanup) rmSync(previousModules.root, { recursive: true, force: true });
-  }
-}
-
-/**
- * Up to 1.16.1 `podo remove` also took out packages that the template declares
- * itself, such as pino with the logging module, and recorded the result. Takes
- * those out of the old tree too, so that the update puts them back instead of
- * taking their absence for an edit.
- */
-function forgetRemovedPackages(
-  projectRoot: string,
-  { files }: FilesLock,
-  installed: ManifestModule[],
-  oldTemplatesDir: string,
-  oldTree: VfsTree,
-): void {
-  const removed = new Map<string, Set<string>>();
-  const modulesDir = join(oldTemplatesDir, "modules");
-  for (const { name } of listModules(modulesDir)) {
-    if (installed.some((module) => module.name === name)) continue;
-    for (const [app, overlay] of modulePackageOverlays(readModuleManifest(join(modulesDir, name)))) {
-      const path = `apps/${app}/package.json`;
-      const packages = Object.keys({ ...overlay.dependencies, ...overlay.devDependencies });
-      removed.set(path, new Set([...(removed.get(path) ?? []), ...packages]));
-    }
-  }
-  for (const [path, packages] of removed) {
-    const generated = treeText(oldTree, path);
-    const current = packageDependencies(diskContent(projectRoot, path));
-    if (generated === null || !current || files[path]?.outHash === hashFile(generated)) continue;
-    const base = JSON.parse(generated) as PackageDependencies;
-    for (const declared of [base.dependencies, base.devDependencies]) {
-      for (const name of Object.keys(declared ?? {})) {
-        if (packages.has(name) && !current.has(name)) delete declared?.[name];
-      }
-    }
-    oldTree.set(path, { content: `${JSON.stringify(base, null, 2)}\n`, text: true });
-  }
-}
-
-interface PackageDependencies {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-}
-
-/** The packages a package.json names, or null when there is none that can be read. */
-function packageDependencies(content: string | Buffer | null): Set<string> | null {
-  if (content === null) return null;
-  try {
-    const { dependencies, devDependencies } = JSON.parse(content.toString()) as PackageDependencies;
-    return new Set(Object.keys({ ...dependencies, ...devDependencies }));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A lock before version 5 with its false records corrected, given the templates
- * it came from. A file counts as edited when the lock takes what is on disk for
- * generated and those templates generate something else. When they do not
+ * A lock before version 5 with its false records corrected, given what the
+ * recorded versions generated. A file counts as edited when the lock takes what is
+ * on disk for generated and they generate something else. When they do not
  * generate it at all, it is the application's, and its record goes. An owned seed
  * that is neither recorded nor on disk is one the owner deleted.
  */
 function checkRecords(
   projectRoot: string,
   lock: FilesLock,
-  oldTree: VfsTree,
+  recorded: RecordedProject,
+  doubts: Map<string, string>,
   isOwned: (path: string, content: string | Buffer) => boolean,
 ): { lock: FilesLock; falseRecords: FalseRecords } {
   const files: Record<string, FileEntry> = {};
@@ -964,17 +693,18 @@ function checkRecords(
     if (entry.tier === "owned") continue;
     const disk = diskContent(projectRoot, path);
     if (disk === null || hashFile(disk) !== entry.outHash) continue;
-    const generated = oldTree.get(path);
+    const generated = recorded.tree.get(path);
     if (!generated) {
       delete files[path];
       falseRecords.own.push(path);
     } else if (hashFile(generated.content) !== entry.outHash) {
       files[path] = { ...entry, outHash: hashFile(generated.content) };
-      falseRecords.edited.push(path);
+      if (!doubts.has(path)) falseRecords.edited.push(path);
     }
   }
-  for (const [path, { content }] of oldTree) {
+  for (const [path, { content }] of recorded.tree) {
     if (files[path] || existsSync(join(projectRoot, path)) || !isOwned(path, content)) continue;
+    if (recorded.doubt(path, undefined)) continue;
     files[path] = { tier: "owned", outHash: hashFile(content), templateHash: hashFile(content) };
   }
   return { lock: { schemaVersion: FILES_LOCK_SCHEMA_VERSION, files }, falseRecords };
@@ -982,43 +712,96 @@ function checkRecords(
 
 interface CheckedPlan {
   plan: UpdatePlan;
+  /** The lock with true records. */
   lock: FilesLock;
-  /** What the recorded version generated, when the lock had to be checked. */
+  /** What the recorded versions generated, when the lock or a merge needed it. */
   oldTree: VfsTree | null;
   falseRecords: FalseRecords;
+  /** Why nobody can tell what was generated for a path; see `RecordedProject`. */
+  doubts: Map<string, string>;
+  unavailableModules: string[];
+}
+
+function doubtful(lock: FilesLock, recorded: RecordedProject): Map<string, string> {
+  const doubts = new Map<string, string>();
+  for (const [path, entry] of Object.entries(lock.files)) {
+    const reason = recorded.doubt(path, recordedTemplateHash(entry));
+    if (reason) doubts.set(path, reason);
+  }
+  return doubts;
+}
+
+/** Leaves a file as it is when it may be edited and nothing can tell. */
+function keepDoubtful(plan: UpdatePlan, doubts: Map<string, string>, actions: Action[]): UpdatePlan {
+  return {
+    ...plan,
+    changes: plan.changes.map((change): FileChange => {
+      const reason = doubts.get(change.path);
+      if (!reason || !actions.includes(change.action)) return change;
+      const note = `left as it is, because what PodoKit generated here cannot be told: ${reason}; ` +
+        `compare it with podo diff ${change.path}`;
+      return { ...change, action: "keep", note };
+    }),
+  };
 }
 
 /** The plan, made with a lock whose records are true. */
 function planChecked(projectRoot: string, templatesDir: string, options: ApplyOptions, plan: UpdatePlan): CheckedPlan {
-  const { manifest, lock, ownedGlobs, managedOverrides } = targetProject(projectRoot, templatesDir, options.targetAnswers);
-  // Only these rest on the record that a file is as PodoKit generated it.
-  const trusting = plan.changes.some((change) =>
-    change.action === "update" || change.action === "remove" || change.action === "move"
-    || (change.action === "add" && change.tier === "owned")
-  );
-  if (lock.schemaVersion >= FILES_LOCK_SCHEMA_VERSION || !trusting) {
-    return { plan, lock, oldTree: null, falseRecords: { edited: [], own: [] } };
-  }
-  const base = recordedTemplates(manifest.podokitVersion, templatesDir, options);
-  try {
-    const oldTree = previousTree(projectRoot, manifest, base.dir, options.oldExternalModulesRoot);
-    forgetRemovedPackages(projectRoot, lock, manifest.modules, base.dir, oldTree);
-    const checked = checkRecords(projectRoot, lock, oldTree, (path, content) =>
-      classifyTier(path, content, ownedGlobs, managedOverrides) === "owned"
-    );
+  const target = targetProject(projectRoot, templatesDir, options.targetAnswers);
+  const { lock, ownedGlobs, managedOverrides } = target;
+  if (
+    lock.schemaVersion >= FILES_LOCK_SCHEMA_VERSION
+    || !plan.changes.some((change) => restsOnRecord(change, target.tree))
+  ) {
     return {
-      ...checked,
-      oldTree,
-      plan: planUpdate(projectRoot, templatesDir, {
-        targetAnswers: options.targetAnswers,
-        forceManagedPaths: options.forceManagedPaths,
-        onlyPaths: options.onlyPaths,
-        lock: checked.lock,
-      }),
+      plan,
+      lock,
+      oldTree: null,
+      falseRecords: { edited: [], own: [] },
+      doubts: new Map(),
+      unavailableModules: [],
     };
-  } finally {
-    base.cleanup();
   }
+  const recorded = recordedProject(projectRoot, templatesDir, target, options);
+  const doubts = doubtful(lock, recorded);
+  const checked = checkRecords(projectRoot, lock, recorded, doubts, (path, content) =>
+    classifyTier(path, content, ownedGlobs, managedOverrides) === "owned"
+  );
+  const next = planUpdate(projectRoot, templatesDir, {
+    targetAnswers: options.targetAnswers,
+    forceManagedPaths: options.forceManagedPaths,
+    onlyPaths: options.onlyPaths,
+    lock: checked.lock,
+  });
+  return {
+    ...checked,
+    plan: keepDoubtful(next, doubts, ["update", "merge", "remove", "keep"]),
+    oldTree: recorded.tree,
+    doubts,
+    unavailableModules: doubts.size || checked.falseRecords.own.length ? recorded.unavailable : [],
+  };
+}
+
+/** Fetches the merge base of a plan that merges, unless checking the lock has already. */
+function withMergeBase(
+  projectRoot: string,
+  templatesDir: string,
+  options: ApplyOptions,
+  checked: CheckedPlan,
+): CheckedPlan {
+  const paths = checked.plan.changes.filter((change) => change.action === "merge").map((change) => change.path);
+  if (!paths.length || checked.oldTree) return checked;
+  const { manifest } = targetProject(projectRoot, templatesDir, options.targetAnswers);
+  const recorded = recordedProject(projectRoot, templatesDir, { manifest, lock: checked.lock }, options, paths);
+  const doubts = doubtful(checked.lock, recorded);
+  return {
+    ...checked,
+    // The records are true, so only a merge needs more than them.
+    plan: keepDoubtful(checked.plan, doubts, ["merge"]),
+    oldTree: recorded.tree,
+    doubts,
+    unavailableModules: paths.some((path) => doubts.has(path)) ? recorded.unavailable : [],
+  };
 }
 
 export interface UpstreamChange {
@@ -1038,22 +821,24 @@ export function upstreamChanges(
   templatesDir: string,
   plan: UpdatePlan,
   oldTemplatesDir: string,
-  oldExternalModulesRoot?: string,
 ): UpstreamChange[] {
   const review = plan.changes.filter((change) => change.action === "review");
   if (!review.length) return [];
   const target = targetProject(projectRoot, templatesDir);
-  const oldTree = previousTree(projectRoot, target.manifest, oldTemplatesDir, oldExternalModulesRoot);
-  return review.map((change) => {
-    const before = treeText(oldTree, change.path);
-    const after = treeText(target.tree, change.path) ?? "";
+  return upstreamOf(plan, target.tree, recordedProject(projectRoot, templatesDir, target, { oldTemplatesDir }).tree);
+}
+
+function upstreamOf(plan: UpdatePlan, newTree: VfsTree, oldTree: VfsTree): UpstreamChange[] {
+  return plan.changes.filter((change) => change.action === "review").map(({ path }) => {
+    const before = treeText(oldTree, path);
+    const after = treeText(newTree, path) ?? "";
     return {
-      path: change.path,
+      path,
       diff: before === null
         ? ""
         : unifiedDiff(before, after, {
-            fromLabel: `podokit-${plan.fromVersion}/${change.path}`,
-            toLabel: `podokit-${plan.toVersion}/${change.path}`,
+            fromLabel: `podokit-${plan.fromVersion}/${path}`,
+            toLabel: `podokit-${plan.toVersion}/${path}`,
           }),
     };
   });
@@ -1104,11 +889,11 @@ export function predictMerges(
   templatesDir: string,
   plan: UpdatePlan,
   oldTemplatesDir: string,
-  oldExternalModulesRoot?: string,
 ): UpdatePlan {
   if (!plan.changes.some((change) => change.action === "merge")) return plan;
-  const { manifest, tree } = targetProject(projectRoot, templatesDir);
-  return resolveMerges(projectRoot, plan, tree, previousTree(projectRoot, manifest, oldTemplatesDir, oldExternalModulesRoot));
+  const target = targetProject(projectRoot, templatesDir);
+  const recorded = recordedProject(projectRoot, templatesDir, target, { oldTemplatesDir });
+  return resolveMerges(projectRoot, plan, target.tree, recorded.tree);
 }
 
 function resolveMerges(projectRoot: string, plan: UpdatePlan, newTree: VfsTree, oldTree: VfsTree): UpdatePlan {
@@ -1132,6 +917,10 @@ export interface UpdatePreview {
   /** Why the lock of an earlier version was not checked for false records; see `checkRecords`. */
   recordsUnchecked?: string;
   falseRecords: FalseRecords;
+  /** Modules whose recorded version could not be had while a file needed it, each with the reason. */
+  unavailableModules: string[];
+  /** With `oldTemplatesDir`: what changed in the templates of the files to review. */
+  upstream?: UpstreamChange[];
 }
 
 /**
@@ -1144,7 +933,7 @@ export interface UpdatePreview {
 export function previewUpdate(
   projectRoot: string,
   templatesDir: string,
-  options: Pick<ApplyOptions, "oldTemplatesDir" | "fetchTemplates" | "oldExternalModulesRoot"> = {},
+  options: PreviousSources = {},
 ): UpdatePreview {
   const unchecked = planUpdate(projectRoot, templatesDir);
   let checked: CheckedPlan;
@@ -1157,39 +946,33 @@ export function previewUpdate(
       plan: unchecked,
       recordsUnchecked: reason,
       falseRecords: { edited: [], own: [] },
+      unavailableModules: [],
       ...(unchecked.changes.some((change) => change.action === "merge") ? { mergesUnchecked: reason } : {}),
     };
   }
-  const { plan, oldTree, falseRecords } = checked;
-  if (oldTree) {
-    const { tree } = targetProject(projectRoot, templatesDir);
-    return { plan: resolveMerges(projectRoot, plan, tree, oldTree), falseRecords };
-  }
-  const mergePaths = plan.changes.filter((change) => change.action === "merge").map((change) => change.path);
-  if (!mergePaths.length) return { plan, falseRecords };
-  let base: PreviousTemplates;
   try {
-    base = mergeBaseTemplates(plan.fromVersion, templatesDir, options, mergePaths);
-  } catch (error) {
-    return { plan, falseRecords, mergesUnchecked: firstLine(error) };
-  }
-  try {
-    return {
-      plan: predictMerges(projectRoot, templatesDir, plan, base.dir, options.oldExternalModulesRoot),
-      falseRecords,
-    };
+    checked = withMergeBase(projectRoot, templatesDir, options, checked);
   } catch (error) {
     if (options.oldTemplatesDir) throw error;
-    return { plan, falseRecords, mergesUnchecked: firstLine(error) };
-  } finally {
-    base.cleanup();
+    const { plan, falseRecords, unavailableModules } = checked;
+    return { plan, falseRecords, unavailableModules, mergesUnchecked: firstLine(error) };
   }
-}
-
-/** The first line of an error, without the advice that follows it. */
-export function firstLine(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.split("\n")[0] ?? message;
+  const { oldTree, falseRecords, unavailableModules } = checked;
+  const { tree } = targetProject(projectRoot, templatesDir);
+  const plan = oldTree ? resolveMerges(projectRoot, checked.plan, tree, oldTree) : checked.plan;
+  const { oldTemplatesDir } = options;
+  return {
+    plan,
+    falseRecords,
+    unavailableModules,
+    ...(oldTemplatesDir
+      ? {
+          upstream: oldTree
+            ? upstreamOf(plan, tree, oldTree)
+            : upstreamChanges(projectRoot, templatesDir, plan, oldTemplatesDir),
+        }
+      : {}),
+  };
 }
 
 /**
@@ -1322,8 +1105,12 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
         "Install at least the recorded version (for example bun install), then run podo update again.",
     );
   }
-  const checked = planChecked(projectRoot, templatesDir, options, unchecked);
-  const { plan, lock: previousLock, falseRecords } = checked;
+  const { plan, lock: previousLock, oldTree, falseRecords, doubts, unavailableModules } = withMergeBase(
+    projectRoot,
+    templatesDir,
+    options,
+    planChecked(projectRoot, templatesDir, options, unchecked),
+  );
   const { modules } = targetModules(
     projectRoot,
     templatesDir,
@@ -1366,24 +1153,10 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
       managedOverrides.map((glob) => migrateConfiguredPath(glob, pendingMigrations)),
     ),
   ];
-  // Only edits the template also changed need the previous templates; an edit
-  // to a file whose template did not change is kept without them.
-  const mergePaths = plan.changes
-    .filter((change) => change.action === "merge")
-    .map((change) => change.path);
-  let { oldTree } = checked;
-  if (mergePaths.length && !oldTree) {
-    const base = mergeBaseTemplates(manifest.podokitVersion, templatesDir, options, mergePaths);
-    try {
-      oldTree = previousTree(projectRoot, manifest, base.dir, options.oldExternalModulesRoot);
-    } finally {
-      base.cleanup();
-    }
-  }
-
   if (options.abortOnConflict) {
     const unresolved: string[] = [];
     for (const change of plan.changes) {
+      if (change.action === "keep" && doubts.has(change.path)) unresolved.push(change.path);
       if (change.action !== "merge") continue;
       const merge = mergeWorkingFile(projectRoot, change.path, newTree, oldTree);
       if ("keep" in merge || merge.conflicts > 0) unresolved.push(change.path);
@@ -1410,6 +1183,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     kept: [],
     apiPaths: { changed: [], skipped: [] },
     falseRecords,
+    unavailableModules,
   };
 
   const pending: string[] = [];
@@ -1422,6 +1196,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
       result.removed.push(change.path);
     } else if (change.action === "keep") {
       result.kept.push({ path: change.path, reason: change.note });
+      if (doubts.has(change.path)) pending.push(change.path);
     } else if (change.action === "merge") {
       const merge = mergeWorkingFile(projectRoot, change.path, newTree, oldTree);
       if ("keep" in merge) {
@@ -1481,6 +1256,8 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     ];
     return {
       ...module,
+      // The files are this version's now, also where a newer CLI had added the module.
+      ...(compareVersions(module.addedWith ?? "", podokitVersion()) > 0 ? { addedWith: podokitVersion() } : {}),
       ...(resolved?.packageName
         ? {
             packageName: resolved.packageName,
@@ -1517,6 +1294,18 @@ export function describeFalseRecords({ edited, own }: FalseRecords): string {
       ...(own.length > 10 ? [`  your own  ${own.length - 10} more`] : []),
     ].join("\n") +
     "\n"
+  );
+}
+
+/** The report for unavailableModules, or an empty string when there are none. */
+export function describeUnavailableModules(modules: string[]): string {
+  if (!modules.length) return "";
+  return (
+    "\nWARN this needs the version of these modules that the project has, and cannot get it:\n" +
+    modules.map((module) => `  ${module}`).join("\n") +
+    "\nFiles of theirs that may hold your edits stay as they are. They are listed as kept, or as your own when this " +
+    "version does not have them. podo diff <path> compares one with this version, and podo restore <path> takes this " +
+    "version of it once the update is applied.\n"
   );
 }
 

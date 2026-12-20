@@ -9,17 +9,14 @@ import { addModule, listModules } from "./add";
 import { removeModule } from "./remove";
 import { status, diff, doctor } from "./inspect";
 import {
-  addedModuleReason,
-  describeDowngrades,
   describeFalseRecords,
   describeRetiredDeploymentKeys,
+  describeUnavailableModules,
   applyUpdate,
   previewUpdate,
   retiredDeploymentKeys,
-  summarize,
-  upstreamChanges,
-  type UpdatePlan,
 } from "./update";
+import { describeUpdatePreview } from "./update-report";
 import { eject } from "./eject";
 import { restore, templateDiff, type TemplateFileDiff } from "./template-files";
 import { runDevCommand } from "./dev";
@@ -154,30 +151,6 @@ build output into the running containers and restarts them, so the deployment ru
 code its image tag does not describe until the next apply recreates the containers.
 It never runs migrations and refuses when runtime dependencies have changed.
 `;
-
-/** Explain owned files whose template changed, with the upstream diff when the previous templates are given. */
-function writeOwnedTemplateNotes(plan: UpdatePlan, templatesDir: string, from?: string): void {
-  if (plan.changes.some((change) => change.action === "review")) {
-    if (from) {
-      process.stdout.write("\nTemplate changes to files you own (not applied):\n");
-      for (const change of upstreamChanges(process.cwd(), templatesDir, plan, from)) {
-        process.stdout.write(change.diff || `${change.path}: new in this version's template.\n`);
-      }
-    } else {
-      process.stdout.write(
-        "\nreview: the template changed for a file you own. podo update never writes it; " +
-          "podo diff <path> compares it with the new template, and --from <previous templates> shows what changed upstream.\n",
-      );
-    }
-  }
-  if (plan.ownedWithoutTemplate.length) {
-    process.stdout.write(
-      `\n${plan.ownedWithoutTemplate.length} owned file(s) marked "differs from this version's template" come from a lock ` +
-        "that does not record their template, so podo cannot tell a template change from your own edit. podo diff <path> " +
-        "shows the difference; applying this update records the template so the next update reports only real template changes.\n",
-    );
-  }
-}
 
 function writeApiPaths(heading: string, result: ApiPathResult, verb: "add" | "remove"): void {
   const lines = describeApiPaths(result, verb);
@@ -791,6 +764,7 @@ async function main(argv: string[]): Promise<void> {
         );
         writeApiPaths("Direct API paths:", result.apiPaths, "add");
         process.stdout.write(describeFalseRecords(result.falseRecords));
+        process.stdout.write(describeUnavailableModules(result.unavailableModules));
         const retiredKeys = describeRetiredDeploymentKeys(retiredDeploymentKeys(process.cwd()));
         if (retiredKeys) process.stdout.write(`\n${retiredKeys}`);
         if (result.conflicts.length) {
@@ -817,61 +791,8 @@ async function main(argv: string[]): Promise<void> {
         }
         return;
       }
-      const { plan, mergesUnchecked, recordsUnchecked, falseRecords } = previewUpdate(process.cwd(), templatesDir, {
-        oldTemplatesDir: args.from,
-      });
-      const counts = summarize(plan);
-      const shown = plan.changes.filter((c) => c.action !== "up-to-date" && c.action !== "skip");
-      process.stdout.write(
-        `podo update ${plan.fromVersion} -> ${plan.toVersion}  (template: ${plan.template}; modules: ${plan.modules.join(", ") || "none"})\n\n`,
-      );
-      if (plan.moduleDowngrades.length) {
-        process.stdout.write(
-          "WARN older external modules are installed than this project applied:\n" +
-            `${describeDowngrades(plan.moduleDowngrades)}\n` +
-            "--apply refuses until you install the recorded versions; the plan below would downgrade them.\n\n",
-        );
-      }
-      if (plan.addedModules.length) {
-        process.stdout.write(
-          "Modules to add:\n" +
-            plan.addedModules.map((module) => `  ${module.name}  (${addedModuleReason(module)})`).join("\n") +
-            "\n\n",
-        );
-      }
-      const apiPathLines = describeApiPaths(plan.apiPaths, "add");
-      if (apiPathLines.length) {
-        process.stdout.write(`Direct API paths to add:\n${apiPathLines.join("\n")}\n\n`);
-      }
-      if (!shown.length && !plan.apiPaths.changed.length) {
-        process.stdout.write("Everything is up to date.\n");
-      } else {
-        for (const c of shown) {
-          const path = c.fromPath ? `${c.fromPath} -> ${c.path}` : c.path;
-          process.stdout.write(`  ${c.action.padEnd(9)} ${path}  (${c.note})\n`);
-        }
-        process.stdout.write(
-          `${shown.length ? "\n" : ""}${counts.update} update, ${counts.add} add, ${counts.move} move, ` +
-            `${counts.remove} remove, ${counts.merge} merge, ${counts.conflict} conflict, ` +
-            `${counts.keep} keep, ${counts.review} review. ` +
-            `Dry-run — nothing was written. Re-run with --apply to write.\n` +
-            (mergesUnchecked
-              ? `WARN the ${counts.merge} merge(s) were not checked, so --apply may still leave conflict markers in them: ` +
-                `${mergesUnchecked}\nPass the ${plan.fromVersion} templates with --from <dir> to check them.\n`
-              : ""),
-        );
-      }
-      process.stdout.write(describeFalseRecords(falseRecords));
-      if (recordsUnchecked) {
-        process.stdout.write(
-          "\nWARN PodoKit 1.16.1 or earlier wrote this project's lock, and it was not checked: a file you edited, or one of " +
-            `your own, can show as update or remove above. ${recordsUnchecked}\n--apply checks it first and stops when it ` +
-            `cannot. Pass the ${plan.fromVersion} templates with --from <dir> to check it without the npm registry.\n`,
-        );
-      }
-      writeOwnedTemplateNotes(plan, templatesDir, args.from);
-      const retiredKeys = describeRetiredDeploymentKeys(retiredDeploymentKeys(process.cwd()));
-      if (retiredKeys) process.stdout.write(`\n${retiredKeys}`);
+      const preview = previewUpdate(process.cwd(), templatesDir, { oldTemplatesDir: args.from });
+      process.stdout.write(describeUpdatePreview(process.cwd(), preview));
     } catch (err) {
       fail((err as Error).message);
     }

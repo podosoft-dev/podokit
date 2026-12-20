@@ -114,7 +114,8 @@ A merge needs the content that PodoKit generated. In a project that an earlier
 version generated or last updated, `podo add` installs that version from npm for it
 when a file you edited, or one that an
 [older lock](updating.md#a-lock-from-podokit-1161-or-earlier) leaves in doubt, is
-among those the module writes. Offline, run `podo update --apply --from <dir>` first.
+among those the module writes. A module that a newer CLI added is compared with that
+version. Offline, run `podo update --apply --from <dir>` first.
 
 If an application already has the same feature and the package declares explicit
 `managedGlobs`, use `--adopt` to hand only those paths back to the module. Existing

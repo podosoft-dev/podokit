@@ -6,22 +6,15 @@ import { editableText, hashFile } from "./file-content";
 import {
   FILES_LOCK_SCHEMA_VERSION,
   manifestTemplateVars,
-  podokitVersion,
   readFilesLock,
   readManifest,
   recordedTemplateHash,
   walkFiles,
 } from "./lockfile";
 import { readProjectFile, removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
-import {
-  firstLine,
-  mergeBaseTemplates,
-  mergeEdited,
-  previousTree,
-  recordedTemplates,
-  treeText,
-  type ApplyOptions,
-} from "./update";
+import { firstLine, recordedProject, type PreviousSources, type RecordedProject } from "./recorded-project";
+import { installAdvice } from "./registry";
+import { mergeEdited, treeText } from "./update";
 
 /**
  * The owner's edits, for the commands besides `podo update` that write a managed
@@ -29,7 +22,7 @@ import {
  * merge an edit as the update does, but refuse where it leaves conflict markers.
  */
 
-export type EditOptions = Pick<ApplyOptions, "fetchTemplates">;
+export type EditOptions = Pick<PreviousSources, "fetchTemplates" | "fetchModule">;
 
 export interface GeneratedFiles {
   /** Whether a file that the lock names as generated holds something else than PodoKit generated. */
@@ -55,7 +48,7 @@ export function generatedFiles(
   // Up to version 4 the lock can name an edit as generated; see FILES_LOCK_SCHEMA_VERSION.
   const trusted = lock !== null && lock.schemaVersion >= FILES_LOCK_SCHEMA_VERSION;
   let installed: VfsTree | undefined;
-  let recorded: VfsTree | undefined;
+  let recorded: Pick<RecordedProject, "tree" | "doubt"> | undefined;
 
   const installedTree = (): VfsTree => {
     installed ??= manifest && existsSync(join(templatesDir, manifest.template))
@@ -70,29 +63,33 @@ export function generatedFiles(
     return installed;
   };
 
-  const recordedTree = (path: string): VfsTree => {
+  const unknown = (path: string, reason: string, advice = "Check npm registry access"): Error =>
+    new Error(
+      `Cannot tell what you edited in ${path} without the templates of PodoKit ${manifest?.podokitVersion}, ` +
+        `which this project is on: ${reason}\n` +
+        `Nothing was changed. ${advice}, or run podo update --apply first.`,
+    );
+
+  const recordedFiles = (path: string): Pick<RecordedProject, "tree" | "doubt"> => {
     if (recorded) return recorded;
-    if (!manifest || (trusted && manifest.podokitVersion === podokitVersion())) return installedTree();
+    if (!manifest || !lock) return { tree: installedTree(), doubt: () => null };
     try {
-      const base = trusted
-        ? mergeBaseTemplates(manifest.podokitVersion, templatesDir, options, [path])
-        : recordedTemplates(manifest.podokitVersion, templatesDir, options);
-      try {
-        recorded = previousTree(projectRoot, manifest, base.dir);
-      } finally {
-        base.cleanup();
-      }
+      recorded = recordedProject(projectRoot, templatesDir, { manifest, lock }, options, [path]);
     } catch (error) {
-      throw new Error(
-        `Cannot tell what you edited in ${path} without the templates of PodoKit ${manifest.podokitVersion}, ` +
-          `which this project is on: ${firstLine(error)}\n` +
-          "Nothing was changed. Check npm registry access, or run podo update --apply first.",
-      );
+      throw unknown(path, firstLine(error), installAdvice(error));
     }
     return recorded;
   };
 
   const recordedHash = (path: string): string | undefined => recordedTemplateHash(lock?.files[path]);
+
+  /** What the recorded versions generated for a path. Refuses when a version that is missing leaves that open. */
+  const recordedTree = (path: string): VfsTree => {
+    const { tree, doubt } = recordedFiles(path);
+    const reason = doubt(path, recordedHash(path));
+    if (reason) throw unknown(path, reason);
+    return tree;
+  };
 
   const content = (path: string): string | null => {
     const file = installedTree().get(path);

@@ -6,6 +6,7 @@ import { addModule } from "./add";
 import { create } from "./create";
 import { computeFilesLock, readFilesLock, readManifest, writeFilesLock, writeManifest } from "./lockfile";
 import { applyProviderChange } from "./provider";
+import { hashContent } from "@podosoft/podokit-template-engine";
 import { removeModule } from "./remove";
 import { applyUpdate, describeFalseRecords, previewUpdate, type PreviousTemplates } from "./update";
 
@@ -138,11 +139,22 @@ describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
     writeFilesLock(dir, { ...lock, schemaVersion: 4 });
     writeManifest(dir, { ...manifest, podokitVersion: version });
   }
-  function fetched(versions: string[] = []): (version: string) => PreviousTemplates {
+  /** The registry: every version has these templates, or the ones given for it. */
+  function fetched(versions: string[] = [], templates: Record<string, string> = {}): (version: string) => PreviousTemplates {
     return (version) => {
       versions.push(version);
-      return { dir: TEMPLATES, cleanup: () => {} };
+      return { dir: templates[version] ?? TEMPLATES, cleanup: () => {} };
     };
+  }
+  /** The templates of an earlier version, whose files say something else. */
+  function earlierTemplates(): string {
+    const dir = join(tmp(), "earlier");
+    cpSync(TEMPLATES, dir, { recursive: true });
+    const template = join(dir, "fullstack");
+    for (const path of [CHANGING, STAYING, UNTOUCHED]) {
+      writeFileSync(join(template, path), `// as of the earlier version\n${read(template, path)}`);
+    }
+    return dir;
   }
   const unreachable = (): PreviousTemplates => {
     throw new Error("registry unreachable");
@@ -172,6 +184,56 @@ describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
     const again = applyUpdate(dir, next, { fetchTemplates: unreachable });
     expect(again.written).toEqual([]);
     expectOwnersWorkKept(dir);
+  });
+
+  it("is checked and merged against what that version generated, not this one", () => {
+    const earlier = earlierTemplates();
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: earlier, targetDir: dir });
+    append(dir, CHANGING, EDIT);
+    append(dir, STAYING, EDIT);
+    recordAsIs(dir, "1.0.0");
+
+    const result = applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched([], { "1.0.0": earlier }) });
+    expect(result.falseRecords).toEqual({ edited: [STAYING, CHANGING], own: [] });
+    expect([result.merged.sort(), result.conflicts, result.kept]).toEqual([[STAYING, CHANGING], [], []]);
+    for (const path of [CHANGING, STAYING]) {
+      expect(read(dir, path)).toBe(read(join(TEMPLATES, "fullstack"), path) + EDIT);
+    }
+    expect(read(dir, UNTOUCHED)).toBe(read(join(TEMPLATES, "fullstack"), UNTOUCHED));
+  });
+
+  // The workflow names the Bun release of the version that wrote it, which is a value and not a part of the template.
+  it("takes no file for edited that differs only by the Bun release of its version", () => {
+    const dir = editedProject();
+    const workflow = ".github/workflows/release.yml";
+    const current = read(dir, workflow);
+    const earlier = (text: string): string => text.replace(/bun-version: \S+/, "bun-version: 1.4.0");
+    expect(earlier(current)).not.toBe(current);
+    writeFileSync(join(dir, workflow), earlier(current));
+    const manifest = readManifest(dir)!;
+    manifest.answers.ciSetup = earlier(manifest.answers.ciSetup!);
+    writeManifest(dir, { ...manifest, toolchain: { ...manifest.toolchain, runtimeVersion: "1.4.0" } });
+    recordAsIs(dir, "1.0.0");
+
+    const result = applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
+    expect(result.written).toContain(workflow);
+    expect(result.falseRecords.edited).toEqual([STAYING, CHANGING]);
+    expect(read(dir, workflow)).toBe(current);
+  });
+
+  it("does not bring back an owned file that the owner deleted, also when the lock forgot it", () => {
+    // No other file differs, so the page alone has to ask for the check.
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: TEMPLATES, targetDir: dir });
+    rmSync(join(dir, DELETED_PAGE));
+    recordAsIs(dir);
+    expect(readFilesLock(dir)!.files[DELETED_PAGE]).toBeUndefined();
+    const preview = previewUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
+    expect(preview.plan.changes.find((change) => change.path === DELETED_PAGE)?.action).not.toBe("add");
+    applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
+    expect(existsSync(join(dir, DELETED_PAGE))).toBe(false);
+    expect(readFilesLock(dir)!.files[DELETED_PAGE]?.tier).toBe("owned");
   });
 
   it("stops the update when it cannot be checked", () => {
@@ -249,6 +311,15 @@ describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
     const result = removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
     expect(result.keptEdited).toEqual([file]);
     expect(read(dir, file)).toContain(EDIT);
+  });
+
+  it("refuses a directory given for the earlier templates that does not have the template", () => {
+    const dir = editedProject();
+    recordAsIs(dir);
+    const empty = tmp();
+    const wrong = `${empty} has no "fullstack" template. Pass the directory that holds it`;
+    expect(() => previewUpdate(dir, nextTemplates(), { oldTemplatesDir: empty })).toThrow(wrong);
+    expect(() => applyUpdate(dir, nextTemplates(), { oldTemplatesDir: empty })).toThrow(wrong);
   });
 
   it("names the files in the report, and not every file of a large application", () => {
