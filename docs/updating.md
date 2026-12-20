@@ -299,6 +299,10 @@ command names those files.
 Only one of these commands writes to a project at a time. A second one waits up to ten
 seconds for the first, and reads the project again before it writes.
 
+These commands change files inside the project only. A path that leads out of it stops
+them, also when a folder of the project is a link to another place. To keep such a link,
+take ownership of the files behind it with [`podo eject`](#taking-ownership).
+
 ## Removing a module
 
 ```bash

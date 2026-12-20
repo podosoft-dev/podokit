@@ -3,12 +3,14 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -21,8 +23,8 @@ import { hashContent } from "@podosoft/podokit-template-engine";
 import { addModule, type AddOptions } from "./add";
 import { create } from "./create";
 import { eject } from "./eject";
-import { readFilesLock } from "./lockfile";
-import { asOneChange, unfinishedCommand, writeProjectFile } from "./project-files";
+import { readFilesLock, writeFilesLock } from "./lockfile";
+import { asOneChange, insideProject, removeProjectFile, unfinishedCommand, writeProjectFile } from "./project-files";
 import { applyProviderChange, PROVIDERS_SOURCE, providerSource } from "./provider";
 import { removeModule } from "./remove";
 import { restore } from "./template-files";
@@ -385,6 +387,12 @@ describe("a command that is cut off", () => {
     write(dir, LOG, "{ broken\n");
     expect(() => eject(dir, [TYPES])).toThrow(`Cannot read ${LOG}: `);
     expect(() => eject(dir, [TYPES])).toThrow("Delete it to go on with the files as they are.");
+
+    const entry = { path: "../a", before: null, after: null };
+    write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: 0 })}\n${JSON.stringify(entry)}\n`);
+    expect(() => eject(dir, [TYPES])).toThrow(
+      /^podo add core did not finish the last time, and what it had changed cannot be taken back: \.\.\/a leads outside/,
+    );
   });
 });
 
@@ -444,5 +452,77 @@ describe("a project that cannot be read", () => {
       expect(refusal(dir, () => applyProviderChange(dir, "cache", "memory", { modulesDir }))).toContain(named);
       write(dir, path, content);
     }
+  });
+});
+
+describe("a path that leads outside the project", () => {
+  it.each(["", "..", "../a", "a/../../b", "a/../b", "/etc/a", "C:\\a", "..\\a", "\\a"])("is refused: %j", (path) => {
+    const { dir } = fixture();
+    expect(() => insideProject(dir, path)).toThrow("leads outside the project");
+    expect(() => writeProjectFile(dir, path, "x")).toThrow("leads outside the project");
+    expect(() => removeProjectFile(dir, path)).toThrow("leads outside the project");
+  });
+
+  it("is refused through a link, and one that stays inside is not", () => {
+    const { dir, root } = fixture();
+    const outside = join(root, "outside");
+    write(outside, "kept.txt", "kept");
+    symlinkSync(outside, join(dir, "shared"));
+    symlinkSync(join(outside, "kept.txt"), join(dir, "file.txt"));
+    symlinkSync(join(outside, "missing"), join(dir, "nowhere"));
+    for (const path of ["shared/kept.txt", "shared/new/a.txt", "file.txt"]) {
+      expect(() => writeProjectFile(dir, path, "x"), path).toThrow("leads outside the project");
+    }
+    expect(() => writeProjectFile(dir, "nowhere/a.txt", "x")).toThrow("leads through a link to nowhere");
+    expect(() => writeProjectFile(dir, "nowhere", "x")).toThrow("leads through a link to nowhere");
+    expect(() => removeProjectFile(dir, "shared/kept.txt")).toThrow("leads outside the project");
+    expect(readdirSync(outside)).toEqual(["kept.txt"]);
+
+    // Deleting the link leaves what it points to.
+    removeProjectFile(dir, "file.txt");
+    expect(lstatSync(join(dir, "file.txt"), { throwIfNoEntry: false })).toBeUndefined();
+    expect(read(outside, "kept.txt")).toBe("kept");
+
+    symlinkSync("apps/web", join(dir, "web"));
+    writeProjectFile(dir, "web/inside.txt", "x");
+    expect(read(dir, "apps/web/inside.txt")).toBe("x");
+    // A project that is itself behind a link is not outside of itself.
+    symlinkSync(dir, join(root, "link"));
+    writeProjectFile(join(root, "link"), "b.txt", "x");
+    expect(read(dir, "b.txt")).toBe("x");
+  });
+
+  it("is not deleted or written by podo update when a lock names it", () => {
+    const project = fixture();
+    const { dir, root } = project;
+    write(root, "outside.txt", "kept");
+    const lock = readFilesLock(dir)!;
+    lock.files["../outside.txt"] = { tier: "managed", outHash: hashContent("kept") };
+    writeFilesLock(dir, lock);
+    const before = contents(dir);
+    const next = newerTemplates(project);
+    expect(() => applyUpdate(dir, next, { oldTemplatesDir: project.templatesDir })).toThrow(
+      "../outside.txt leads outside the project",
+    );
+    expect(read(root, "outside.txt")).toBe("kept");
+    expect(contents(dir)).toEqual(before);
+  });
+
+  it.each([
+    ["the app of a package.json", { packageOverlays: { "../../outside": { dependencies: { a: "1.0.0" } } } }, {}],
+    ["the target of its wiring", { inject: [{ file: "../outside/index.ts", marker: "// here", text: "wired();" }] }, {}],
+    ["a file", {}, { "dot-./outside/new.ts": "export {};\n" }],
+    ["a file below a folder that is a link", {}, { "linked/new.ts": "export {};\n" }],
+  ])("is not written by podo add when a module names it as %s", (_name, manifest, files) => {
+    const project = fixture();
+    const { dir, root, modulesDir } = project;
+    write(root, "outside/package.json", json({ name: "outside" }));
+    write(root, "outside/index.ts", "// here\n");
+    symlinkSync(join(root, "outside"), join(dir, "linked"));
+    write(modulesDir, "crafted/module.manifest.json", json({ name: "crafted", description: "", targetApp: "api", ...manifest }));
+    for (const [path, content] of Object.entries(files)) write(modulesDir, `crafted/files/${path}`, content as string);
+    const before = contents(root);
+    expect(() => add(project, "crafted")).toThrow("leads outside the project");
+    expect(contents(root)).toEqual(before);
   });
 });

@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { API_PATH_PREFIX, apiPathBase, parseApiPaths } from "./api-paths";
 import { readManifest } from "./lockfile";
+import { insideProject, writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
 
 const GATEWAY_CONTAINER = "podokit-dev-gateway";
@@ -553,14 +554,13 @@ export function ensureContainerEnv(projectRoot: string): boolean {
     (_line, name: string, carriageReturn: string) =>
       `${name}=${randomBytes(32).toString("base64url")}${carriageReturn}`,
   );
-  writeFileSync(target, content, { mode: 0o600 });
+  writeFileSync(insideProject(projectRoot, CONTAINER_ENV), content, { mode: 0o600 });
   process.stdout.write(`Created ${CONTAINER_ENV} from ${CONTAINER_ENV_EXAMPLE} with generated secrets.\n`);
   return true;
 }
 
 function writeRuntimeFiles(runtime: DevRuntime): void {
-  mkdirSync(join(runtime.projectRoot, ".podokit", "runtime"), { recursive: true });
-  writeFileSync(runtime.runtimeComposePath, renderRuntimeCompose(runtime));
+  writeProjectFile(runtime.projectRoot, RUNTIME_COMPOSE, renderRuntimeCompose(runtime));
 }
 
 function registerRoute(runtime: DevRuntime): void {

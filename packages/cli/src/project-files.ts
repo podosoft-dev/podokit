@@ -5,16 +5,18 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, sep, win32 } from "node:path";
 
 /**
- * Every command that changes a project writes and deletes through this file. One that
- * fails or is killed half way leaves no half: what it had changed is taken back.
+ * Every command that changes a project writes and deletes through this file. No
+ * path leads it out of the project, and a command that fails or is killed half
+ * way leaves no half: what it had changed is taken back.
  *
  * Running a command over its own half would not do. Nothing tells the packages it
  * wrote into package.json from the owner's, or a merge it wrote from an edit. So
@@ -64,8 +66,33 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const modeOf = (file: string): number => statSync(file).mode & 0o7777;
 const errorCode = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code;
 
-export function writeProjectFile(projectRoot: string, path: string, content: string | Buffer): void {
+/**
+ * The absolute path of a project file that is about to be written, or with `entry`
+ * of one about to be deleted. Refuses a path that leads out of the project by
+ * itself or through a link. Lock files, manifests, and modules all name paths.
+ */
+export function insideProject(projectRoot: string, path: string, use: "file" | "entry" = "file"): string {
+  const refusal = `${path} leads outside the project, and podo changes files only inside it.`;
+  if (!path || path.startsWith("/") || win32.isAbsolute(path) || path.split(/[\\/]/).includes("..")) {
+    throw new Error(refusal);
+  }
   const target = join(projectRoot, path);
+  const root = realpathSync(projectRoot);
+  // Deleting a link leaves alone what it points to, so there only the folder counts.
+  let existing = use === "entry" ? dirname(target) : target;
+  while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing);
+  let real: string;
+  try {
+    real = realpathSync(existing);
+  } catch {
+    throw new Error(`${path} leads through a link to nowhere: ${existing}`);
+  }
+  if (real !== root && !real.startsWith(root + sep)) throw new Error(`${refusal} ${existing} is in fact ${real}.`);
+  return target;
+}
+
+export function writeProjectFile(projectRoot: string, path: string, content: string | Buffer): void {
+  const target = insideProject(projectRoot, path);
   const after = typeof content === "string" ? Buffer.from(content) : content;
   const before = existsSync(target) ? readFileSync(target) : null;
   if (before?.equals(after)) return;
@@ -75,7 +102,7 @@ export function writeProjectFile(projectRoot: string, path: string, content: str
 }
 
 export function removeProjectFile(projectRoot: string, path: string): void {
-  const target = join(projectRoot, path);
+  const target = insideProject(projectRoot, path, "entry");
   if (!lstatSync(target, { throwIfNoEntry: false })) return;
   log(projectRoot, path, existsSync(target) ? readFileSync(target) : null, null);
   rmSync(target);
@@ -198,7 +225,7 @@ function startLog(change: Change): void {
   const { projectRoot, command } = change;
   const header: LogHeader = { command, pid: process.pid };
   try {
-    mkdirSync(dirname(join(projectRoot, LOG)), { recursive: true });
+    mkdirSync(dirname(insideProject(projectRoot, LOG)), { recursive: true });
     writeFileSync(join(projectRoot, LOG), `${JSON.stringify(header)}\n`, { flag: "wx", mode: 0o600 });
   } catch (error) {
     if (errorCode(error) === "EEXIST") throw new Overtaken(isWriting("Another podo command"));
@@ -292,7 +319,7 @@ function takeBack(projectRoot: string, entries: LogEntry[]): Set<string> {
   const changedSince = new Set<string>();
   // Backwards, so that a folder is empty when the file it was created for goes.
   for (const [path, { first, contents }] of [...files].reverse()) {
-    const target = join(projectRoot, path);
+    const target = insideProject(projectRoot, path);
     const disk = existsSync(target) ? readFileSync(target) : null;
     // A process killed while it writes a file leaves the beginning of the content.
     const isOurs = contents.some((content) =>
