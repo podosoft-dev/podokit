@@ -141,6 +141,12 @@ podo update --apply --from ./previous-podokit/templates
 
 A published `@podosoft/podokit` package carries them in `dist/templates`.
 
+A project that another build with the same version number generated, such as an
+unreleased one, can have files whose template changed all the same. The installed
+CLI's own templates cannot merge them: the file is listed as `keep` with that
+reason, and the change stays pending until you pass the templates it was
+generated from with `--from`.
+
 ### Owned files whose template changed
 
 PodoKit never writes an owned file after it seeds it, so an improvement to its
