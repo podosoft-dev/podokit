@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { APP_TEXT_SIZES } from "./cn.extensions";
 import { cn } from "./utils";
 
-/** The names app.css adds to each Tailwind scale in its `@theme` blocks, such as `ui` for `--text-ui`. */
-function themeScales(): Map<string, string[]> {
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+/** The names a stylesheet adds to each Tailwind scale in its `@theme` blocks, such as `ui` for `--text-ui`. */
+function themeScales(stylesheet = "app.css"): Map<string, string[]> {
+  const css = readFileSync(new URL(`../${stylesheet}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const scales = new Map<string, string[]>();
   for (const [, block = ""] of css.matchAll(/@theme[^{]*\{([^}]*)\}/g)) {
     // `--text-ui--line-height` belongs to the size, so a name has no double dash.
@@ -45,6 +46,24 @@ describe("cn", () => {
       // A scale without a check here may need teaching to cn in utils.ts too.
       expect(check, `app.css adds names to --${scale}-*; say here what cn must do with them`).toBeDefined();
       for (const name of names) check?.(name);
+    }
+  });
+
+  it("takes the application's text sizes from cn.extensions.ts", async () => {
+    vi.resetModules();
+    vi.doMock("./cn.extensions", () => ({ APP_TEXT_SIZES: ["huge"] }));
+    const extended = await import("./utils");
+    vi.doUnmock("./cn.extensions");
+    expect(extended.cn("text-muted-foreground", "text-sm", "text-huge")).toBe("text-muted-foreground text-huge");
+    expect(extended.cn("text-sm", "text-ui")).toBe("text-ui");
+  });
+
+  it("knows every text size of app.extensions.css", () => {
+    // `--text-shadow-*` is a scale of its own.
+    const sizes = (themeScales("app.extensions.css").get("text") ?? []).filter((name) => !name.startsWith("shadow-"));
+    for (const name of sizes) {
+      expect(APP_TEXT_SIZES, `add "${name}" to APP_TEXT_SIZES in src/lib/cn.extensions.ts, or cn() drops the colour next to text-${name}`)
+        .toContain(name);
     }
   });
 });

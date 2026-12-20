@@ -167,6 +167,8 @@ export const DEFAULT_OWNED_GLOBS = [
   "apps/web/src/env.ts",
   // Owned styles the managed app.css imports last.
   "apps/web/src/app.extensions.css",
+  // Owned text sizes of the application's theme, which the managed cn() must know.
+  "apps/web/src/lib/cn.extensions.ts",
   // Owned scope and baseline of the managed design-rules check.
   "apps/web/design-rules.json",
   // Owned fallback page SvelteKit serves when the root layout or a hook fails.

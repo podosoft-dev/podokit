@@ -546,6 +546,7 @@ ships it, and never overwritten.
 | `apps/web/vite.extensions.ts` | `appViteConfig`, `appSvelteKitConfig` | Vite options merged into the managed `vite.config.ts`, and SvelteKit options passed to `sveltekit()` |
 | `apps/web/src/env.ts` | `variables` | Environment variables the web server reads, including those modules declare ([Environment variables](#environment-variables)) |
 | `apps/web/src/app.extensions.css` | | Styles the managed `app.css` imports last: `@source` paths, theme variable overrides, `@theme` entries, base styles ([UI foundation](#ui-foundation)) |
+| `apps/web/src/lib/cn.extensions.ts` | `APP_TEXT_SIZES` | Names of the text sizes the application adds to its theme, for `cn()` ([UI foundation](#ui-foundation)) |
 | `apps/web/design-rules.json` | | Paths, ownership tiers, and the baseline of the design-rules check ([Design principles](design.md#design-rules-check)) |
 | `apps/web/src/lib/server/proxy-headers.ts` | `APP_FORWARDED_REQUEST_HEADERS`, `APP_RELAYED_RESPONSE_HEADERS` | [Proxy headers](#proxy-headers) |
 | `apps/web/src/lib/server/body-limits.ts` | `APP_BODY_LIMITS` | [Request body limits](#request-body-limits) |
@@ -750,6 +751,19 @@ The managed `app.css` also defines the shared design tokens: derived surfaces
 [Design principles](design.md); the generated app has the same guide in
 `docs/DESIGN.md` and a design-rules check configured by
 `apps/web/design-rules.json`.
+
+A text size of your own needs an entry in a second owned file. `cn()` takes a
+`text-*` class that it does not know for a colour, so
+`cn("text-muted-foreground", "text-huge")` would drop the colour. For a
+`--text-huge` in `app.extensions.css`, add its name to
+`apps/web/src/lib/cn.extensions.ts`:
+
+```ts
+export const APP_TEXT_SIZES: string[] = ["huge"];
+```
+
+`apps/web/src/lib/utils.test.ts` fails when a size of `app.extensions.css` is
+missing there.
 
 mode-watcher puts `dark` on `<html>` in dark mode and `light` in light mode, so a
 component library that follows either class, and falls back to the system
