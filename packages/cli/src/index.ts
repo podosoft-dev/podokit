@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { parseArgs, type ParsedArgs } from "./args";
 import { create, assertValidName } from "./create";
 import { resolveCreateOptions, type Ask } from "./prompt";
 import { templateListText } from "./templates";
@@ -26,7 +27,6 @@ import {
   listLocales,
   setLocaleEnabled,
   validateLocale,
-  type LocaleDirection,
 } from "./locale";
 import {
   applyDeployment,
@@ -44,7 +44,6 @@ import {
 } from "./deploy-profile";
 import { renderDeployment } from "./deploy-render";
 import {
-  DEPLOY_DRIVERS,
   loadComposeProfile,
   readDeploymentDriver,
   type DeployDriver,
@@ -65,6 +64,7 @@ import {
 import { revertComposeSync, syncComposeDeployment } from "./deploy-compose-sync";
 import { applyProviderChange, listProviders, planProviderChange } from "./provider";
 import { describeApiPaths, type ApiPathResult } from "./module-api-paths";
+import { podokitVersion } from "./lockfile";
 
 const HELP = `podo — PodoKit project generator
 
@@ -100,10 +100,15 @@ Options:
   --cluster-fingerprint <sha256:...>  Expected cluster fingerprint (auto-detected if omitted)
   --host <hostname>        Public hostname for profile initialization
   --json                   Emit machine-readable JSON when supported
+  --from <dir>   Previous version's templates, for the merges of podo update
   --adopt        Adopt colliding paths explicitly declared managed by a module
   --no-ai        Skip AI agent guidance (AGENTS.md, CLAUDE.md, editor rules)
   -y, --yes      Skip prompts and accept defaults
   -h, --help     Show this help
+  --version      Show the version of this CLI
+
+A command stops at an option it does not have, before it writes anything. Every
+word after podo dev <action> goes to docker compose.
 
 Templates:
 ${templateListText()}
@@ -147,131 +152,6 @@ code its image tag does not describe until the next apply recreates the containe
 It never runs migrations and refuses when runtime dependencies have changed.
 `;
 
-interface ParsedArgs {
-  command?: string;
-  name?: string;
-  template?: string;
-  dir?: string;
-  pm?: string;
-  runtime?: string;
-  database?: string;
-  from?: string;
-  apply: boolean;
-  adopt: boolean;
-  yes: boolean;
-  help: boolean;
-  ai: boolean;
-  positionals: string[];
-  localeName?: string;
-  localeDirection?: LocaleDirection;
-  profile?: string;
-  release?: string;
-  confirm?: string;
-  revision?: number;
-  context?: string;
-  clusterFingerprint?: string;
-  endpointFingerprint?: string;
-  driver?: DeployDriver;
-  secretsDir?: string;
-  host?: string;
-  json: boolean;
-  build: boolean;
-  clean: boolean;
-  revert: boolean;
-}
-
-export function parseArgs(argv: string[]): ParsedArgs {
-  const parsed: ParsedArgs = {
-    help: false,
-    yes: false,
-    apply: false,
-    adopt: false,
-    ai: true,
-    json: false,
-    build: false,
-    clean: false,
-    revert: false,
-    positionals: [],
-  };
-  const positionals: string[] = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "-h" || arg === "--help") {
-      parsed.help = true;
-    } else if (arg === "-y" || arg === "--yes") {
-      parsed.yes = true;
-    } else if (arg === "--no-ai") {
-      parsed.ai = false;
-    } else if (arg === "--apply") {
-      parsed.apply = true;
-    } else if (arg === "--adopt") {
-      parsed.adopt = true;
-    } else if (arg === "--template") {
-      parsed.template = argv[++i];
-    } else if (arg === "--dir") {
-      parsed.dir = argv[++i];
-    } else if (arg === "--from") {
-      parsed.from = argv[++i];
-    } else if (arg === "--pm") {
-      parsed.pm = argv[++i];
-    } else if (arg === "--runtime") {
-      parsed.runtime = argv[++i];
-    } else if (arg === "--database") {
-      parsed.database = argv[++i];
-    } else if (arg === "--name") {
-      parsed.localeName = argv[++i];
-    } else if (arg === "--direction") {
-      const direction = argv[++i];
-      if (direction !== "ltr" && direction !== "rtl") {
-        throw new Error('--direction must be either "ltr" or "rtl".');
-      }
-      parsed.localeDirection = direction;
-    } else if (arg === "--profile") {
-      parsed.profile = argv[++i];
-    } else if (arg === "--release") {
-      parsed.release = argv[++i];
-    } else if (arg === "--confirm") {
-      parsed.confirm = argv[++i];
-    } else if (arg === "--revision") {
-      const revision = Number(argv[++i]);
-      if (!Number.isInteger(revision) || revision < 1) {
-        throw new Error("--revision must be a positive integer.");
-      }
-      parsed.revision = revision;
-    } else if (arg === "--context") {
-      parsed.context = argv[++i];
-    } else if (arg === "--cluster-fingerprint") {
-      parsed.clusterFingerprint = argv[++i];
-    } else if (arg === "--endpoint-fingerprint") {
-      parsed.endpointFingerprint = argv[++i];
-    } else if (arg === "--driver") {
-      const driver = argv[++i];
-      if (driver !== "kubernetes-helm" && driver !== "docker-compose") {
-        throw new Error(`--driver must be one of: ${DEPLOY_DRIVERS.join(", ")}.`);
-      }
-      parsed.driver = driver;
-    } else if (arg === "--secrets-dir") {
-      parsed.secretsDir = argv[++i];
-    } else if (arg === "--host") {
-      parsed.host = argv[++i];
-    } else if (arg === "--json") {
-      parsed.json = true;
-    } else if (arg === "--build") {
-      parsed.build = true;
-    } else if (arg === "--clean") {
-      parsed.clean = true;
-    } else if (arg === "--revert") {
-      parsed.revert = true;
-    } else if (arg !== undefined && !arg.startsWith("-")) {
-      positionals.push(arg);
-    }
-  }
-  parsed.command = positionals[0];
-  parsed.name = positionals[1];
-  parsed.positionals = positionals;
-  return parsed;
-}
-
 /** Explain owned files whose template changed, with the upstream diff when the previous templates are given. */
 function writeOwnedTemplateNotes(plan: UpdatePlan, templatesDir: string, from?: string): void {
   if (plan.changes.some((change) => change.action === "review")) {
@@ -313,7 +193,7 @@ function fail(message: string): never {
  */
 async function runComposeDeploy(
   action: string,
-  args: ReturnType<typeof parseArgs>,
+  args: ParsedArgs,
   profileName: string,
 ): Promise<void> {
   const cwd = process.cwd();
@@ -441,8 +321,17 @@ async function runComposeDeploy(
 }
 
 async function main(argv: string[]): Promise<void> {
-  const args = parseArgs(argv);
+  let args: ParsedArgs;
+  try {
+    args = parseArgs(argv);
+  } catch (err) {
+    fail((err as Error).message);
+  }
 
+  if (args.version) {
+    process.stdout.write(`${podokitVersion()}\n`);
+    return;
+  }
   if (args.help || !args.command) {
     process.stdout.write(args.help && args.command === "deploy" ? DEPLOY_HELP : HELP);
     return;
@@ -649,7 +538,7 @@ async function main(argv: string[]): Promise<void> {
 
   if (args.command === "dev") {
     try {
-      await runDevCommand(process.cwd(), args.name, argv.slice(2));
+      await runDevCommand(process.cwd(), args.name, args.devArgs);
     } catch (err) {
       fail((err as Error).message);
     }
