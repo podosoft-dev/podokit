@@ -258,7 +258,18 @@ to do. On PostgreSQL the whole run holds an advisory lock on a connection of its
 which the server drops when the command's process dies. When only that connection is
 lost, the command says so, finishes its step, and takes the lock again before the next
 one. On SQLite each step takes the write lock and waits up to a minute for it. The
-TypeORM CLI (`bun run typeorm`) does not take part.
+TypeORM CLI (`bun run typeorm`) and the commands of PodoKit 1.16.1 and earlier do not
+take part.
+
+On PostgreSQL a command waits without a limit. To see which connection it waits for:
+
+```sql
+SELECT pid, backend_start, client_addr, state FROM pg_locks JOIN pg_stat_activity USING (pid)
+WHERE locktype = 'advisory' AND classid = 1886350955 AND objid = 2 AND granted;
+```
+
+`SELECT pg_terminate_backend(<pid>)` gives the lock to the next command. Use it only
+when the command that holds it is gone or hangs: it does not stop that command.
 
 - **Secure by default**: all module endpoints (jobs, storage, files, cache, …) are protected once `auth` is added.
 - **Configure it in the admin Settings page, not env.** Social OAuth providers, SMTP, the
