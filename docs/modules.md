@@ -124,6 +124,9 @@ owned presentation paths are preserved:
 podo add blog --adopt
 ```
 
+A `podo add` that fails or is killed half way can be run again; see
+[When a command is cut off](updating.md#when-a-command-is-cut-off).
+
 ### `blog` (external package)
 
 Authenticated Markdown publishing with image attachments, paginated public posts,

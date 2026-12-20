@@ -279,6 +279,26 @@ The preflight refuses to proceed if a destination exists, a replacement count
 does not match, or an installed external package still ships an incompatible
 layout.
 
+## When a command is cut off
+
+`podo add`, `podo remove`, `podo provider set --apply`, `podo eject`, `podo restore`,
+and `podo update --apply` make all of their changes or none. When one cannot write a
+file, for example in a folder that is read-only, it names the file and gives every other
+file its earlier content back. Solve the cause and run the command again.
+
+A command that is killed, with Ctrl+C or because the machine stops, has no time for that.
+Run it again: it first takes back what it had changed, then starts from the beginning, and
+ends as if it had never been cut off. Any other of these commands takes the changes back
+as well, and then does its own work. Commands that change nothing, such as `podo status`,
+only tell you that a part of the changes is there.
+
+Until then the earlier content is in `.podokit/unfinished.log`, so leave that file there.
+What you change yourself after the command was cut off stays as you left it, and the next
+command names those files.
+
+Only one of these commands writes to a project at a time. A second one waits up to ten
+seconds for the first, and reads the project again before it writes.
+
 ## Removing a module
 
 ```bash

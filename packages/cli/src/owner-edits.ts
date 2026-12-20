@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { hashContent, type VfsFile, type VfsTree } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
 import {
@@ -10,6 +10,7 @@ import {
   readManifest,
   recordedTemplateHash,
 } from "./lockfile";
+import { readProjectFile, writeProjectFile } from "./project-files";
 import {
   firstLine,
   mergeBaseTemplates,
@@ -137,15 +138,12 @@ export function stageProject(root: string): StagedProject {
   return {
     root,
     exists: (path) => writes.has(path) || existsSync(join(root, path)),
-    read: (path) => writes.get(path) ?? readFileSync(join(root, path)),
+    read: (path) => writes.get(path) ?? readProjectFile(root, path),
     write: (path, content) => {
       writes.set(path, Buffer.from(content as string));
     },
     commit: () => {
-      for (const [path, content] of writes) {
-        mkdirSync(dirname(join(root, path)), { recursive: true });
-        writeFileSync(join(root, path), content);
-      }
+      for (const [path, content] of writes) writeProjectFile(root, path, content);
     },
   };
 }

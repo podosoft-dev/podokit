@@ -1,0 +1,381 @@
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { spawn } from "node:child_process";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { SERVER_PROVIDER_SELECTIONS } from "@podosoft/podokit-runtime";
+import { hashContent } from "@podosoft/podokit-template-engine";
+import { addModule, type AddOptions } from "./add";
+import { create } from "./create";
+import { eject } from "./eject";
+import { readFilesLock } from "./lockfile";
+import { asOneChange, unfinishedCommand, writeProjectFile } from "./project-files";
+import { applyProviderChange, PROVIDERS_SOURCE, providerSource } from "./provider";
+import { restore } from "./template-files";
+import { applyUpdate } from "./update";
+
+const LOG = ".podokit/unfinished.log";
+const APP = "apps/api/src/app.ts";
+const API = "apps/api/package.json";
+const TYPES = "apps/web/src/app.d.ts";
+const WIDGET = "apps/api/src/widget/widget.ts";
+const CORE = "apps/api/src/core/parts/core.ts";
+const EDIT = "\nexport type OwnersType = string;\n";
+
+const roots: string[] = [];
+let stderr: MockInstance;
+beforeEach(() => {
+  stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+});
+afterEach(() => {
+  stderr.mockRestore();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function write(dir: string, path: string, content: string | Buffer): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), content);
+}
+const read = (dir: string, path: string): string => readFileSync(join(dir, path), "utf8");
+const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+const lines = (count: number, name: string): string =>
+  Array.from({ length: count }, (_, index) => `export const ${name}${index} = ${index};\n`).join("");
+
+/** A small template with modules, because the tests run each command once for every file it changes. */
+function templates(root: string): string {
+  const dir = join(root, "templates");
+  const files: Record<string, string | Buffer> = {
+    "package.json": json({ name: "{{projectName}}", private: true }),
+    "AGENTS.md": "# Agents\n<!-- podokit:end:agents-modules -->\n",
+    "dot-env.example": "PORT=5002\n",
+    "dot-podokit/dev.json": json({ schemaVersion: 1, hostname: "{{devHostname}}", webSocketPaths: [], apiPaths: [] }),
+    "apps/api/package.json": json({ name: "api", dependencies: { elysia: "^1.0.0" } }),
+    [APP]: "// podokit:begin:imports\n// podokit:end:imports\nexport const app = [\n  // podokit:end:modules\n];\n",
+    [PROVIDERS_SOURCE]: providerSource(SERVER_PROVIDER_SELECTIONS),
+    "apps/web/package.json": json({ name: "web" }),
+    [TYPES]: lines(8, "base"),
+    "apps/web/src/old.ts": "export const old = true;\n",
+  };
+  for (const [path, content] of Object.entries(files)) write(join(dir, "fullstack"), path, content);
+
+  const module = (name: string, manifest: object, moduleFiles: Record<string, string | Buffer> = {}): void => {
+    write(dir, `modules/${name}/module.manifest.json`, json({ name, description: name, targetApp: "api", ...manifest }));
+    for (const [path, content] of Object.entries(moduleFiles)) write(dir, `modules/${name}/files/${path}`, content);
+  };
+  module("core", {}, { [CORE]: "// podokit:begin:core\n// podokit:end:core\n", "apps/api/src/core/index.ts": "export {};\n" });
+  module(
+    "widget",
+    {
+      requires: ["core"],
+      dependencies: { "widget-lib": "^1.0.0", "cron-parser": "^4.9.0" },
+      packageOverlays: { web: { devDependencies: { "widget-ui": "^1.0.0" } } },
+      env: ["# widget", "WIDGET=1"],
+      apiPaths: ["/api/widget/upload"],
+      ownedGlobs: ["apps/web/src/widget.css"],
+      inject: [
+        { file: APP, marker: "// podokit:end:imports", text: 'import { widget } from "./widget/widget";' },
+        { file: APP, marker: "// podokit:end:modules", text: "widget," },
+        // Wiring in a file of another new module: what is on disk then is not what that module ships.
+        { file: CORE, marker: "// podokit:end:core", text: 'export * from "../../widget/widget";' },
+        { file: "AGENTS.md", marker: "<!-- podokit:end:agents-modules -->", text: "### widget\n- A widget.\n" },
+      ],
+    },
+    {
+      [WIDGET]: lines(40, "widget"),
+      [TYPES]: lines(8, "base").replace("base0 = 0", "base0 = 10"),
+      "apps/web/src/widget.css": ".widget {}\n",
+      "apps/web/static/widget.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff, 0xfe, 0x80]),
+    },
+  );
+  module(
+    "cache-memory",
+    { provides: { cache: "memory" }, managedGlobs: ["apps/api/src/cache-memory/**", TYPES] },
+    { "apps/api/src/cache-memory/cache.ts": "export const cache = new Map();\n" },
+  );
+  return dir;
+}
+
+interface Fixture {
+  root: string;
+  dir: string;
+  templatesDir: string;
+  modulesDir: string;
+}
+
+/** A project in which the owner edited a managed file, and has a package and a line that the widget declares too. */
+function fixture(): Fixture {
+  const root = mkdtempSync(join(tmpdir(), "podokit-project-files-"));
+  roots.push(root);
+  const templatesDir = templates(root);
+  const dir = join(root, "app");
+  create({ name: "app", template: "fullstack", templatesDir, targetDir: dir });
+  write(dir, TYPES, read(dir, TYPES) + EDIT);
+  write(dir, API, json({ name: "api", dependencies: { elysia: "^1.0.0", "cron-parser": "^4.9.0" }, scripts: { mine: "true" } }));
+  write(dir, ".env.example", "PORT=5002\nWIDGET=1\nMINE=1\n");
+  write(dir, "apps/api/src/mine.ts", "export const mine = true;\n");
+  return { root, dir, templatesDir, modulesDir: join(templatesDir, "modules") };
+}
+
+const add = ({ dir, modulesDir }: Fixture, module = "widget", options: Partial<AddOptions> = {}) =>
+  addModule({ projectRoot: dir, module, modulesDir, ...options });
+
+/** Every file with its hash and permissions, and every folder, so that a leftover of any kind shows. */
+function contents(dir: string): Record<string, string> {
+  const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
+  return Object.fromEntries(
+    entries
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .map((path) => [
+        path.slice(dir.length + 1),
+        statSync(path).isDirectory() ? "folder" : `${hashContent(readFileSync(path))} ${statSync(path).mode.toString(8)}`,
+      ]),
+  );
+}
+
+const fs = createRequire(import.meta.url)("node:fs") as Record<string, (...args: never[]) => unknown>;
+
+/**
+ * Runs a command that is killed at its nth change on the disk: from there on nothing
+ * reaches it, taking back included. With `half`, the nth write leaves the first half.
+ * Returns how many changes the command made when it was not killed.
+ */
+function killedAt(nth: number, half: boolean, command: () => unknown): number | "killed" {
+  let count = 0;
+  const changes: Record<string, (target: string) => boolean> = {
+    writeFileSync: () => true,
+    appendFileSync: () => true,
+    chmodSync: () => true,
+    rmSync: () => true,
+    mkdirSync: (target) => !existsSync(target),
+    rmdirSync: (target) => existsSync(target) && readdirSync(target).length === 0,
+  };
+  const real = Object.fromEntries(Object.keys(changes).map((name) => [name, fs[name]!]));
+  for (const [name, isChange] of Object.entries(changes)) {
+    fs[name] = ((target: string, ...rest: unknown[]) => {
+      if (!isChange(target)) return real[name]!(...([target, ...rest] as never[]));
+      count += 1;
+      if (count < nth) return real[name]!(...([target, ...rest] as never[]));
+      if (count === nth && half && name.endsWith("FileSync")) {
+        const content = Buffer.from(rest[0] as string);
+        real[name]!(...([target, content.subarray(0, content.length / 2), rest[1]] as never[]));
+      }
+      throw new Error("killed");
+    }) as never;
+  }
+  syncBuiltinESMExports();
+  try {
+    command();
+    return count;
+  } catch (error) {
+    expect((error as Error).message).toContain("killed");
+    return "killed";
+  } finally {
+    Object.assign(fs, real);
+    syncBuiltinESMExports();
+  }
+}
+
+/** A newer version of the templates: one file changed, one gone, and two new ones in new folders. */
+function newerTemplates({ root, templatesDir }: Fixture): string {
+  const next = join(root, "next");
+  cpSync(templatesDir, next, { recursive: true });
+  const template = join(next, "fullstack");
+  write(template, TYPES, lines(8, "base").replace("base2 = 2", "base2 = 20"));
+  write(template, APP, read(template, APP).replace("export const app", "export const application"));
+  rmSync(join(template, "apps/web/src/old.ts"));
+  write(template, "apps/web/src/new/deep/a.ts", "export const a = 1;\n");
+  write(template, "apps/web/src/new/b.ts", "export const b = 1;\n");
+  return next;
+}
+
+const commands: [name: string, prepare: (project: Fixture) => () => unknown][] = [
+  ["podo add widget", (project) => () => add(project)],
+  ["podo provider set cache memory --apply", ({ dir, modulesDir }) => () =>
+    applyProviderChange(dir, "cache", "memory", { modulesDir })],
+  [`podo eject ${TYPES}`, ({ dir }) => () => eject(dir, [TYPES])],
+  [`podo restore ${TYPES} apps/web/src/old.ts`, ({ dir, templatesDir }) => {
+    eject(dir, [TYPES]);
+    rmSync(join(dir, "apps/web/src/old.ts"));
+    return () => restore(dir, templatesDir, [TYPES, "apps/web/src/old.ts"]);
+  }],
+  ["podo update --apply", (project) => {
+    const next = newerTemplates(project);
+    return () => applyUpdate(project.dir, next, { oldTemplatesDir: project.templatesDir });
+  }],
+];
+
+describe("a command that is cut off", () => {
+  it.each(commands)("%s, killed at any change, can be run again as if nothing had happened", (name, prepare) => {
+    const project = fixture();
+    const { dir, root } = project;
+    const run = prepare(project);
+    const before = contents(dir);
+    cpSync(dir, join(root, "before"), { recursive: true });
+
+    const total = killedAt(Infinity, false, run) as number;
+    const after = contents(dir);
+    expect(after).not.toEqual(before);
+    expect(existsSync(join(dir, LOG))).toBe(false);
+    expect(total).toBeGreaterThan(5);
+    rmSync(dir, { recursive: true });
+    cpSync(join(root, "before"), dir, { recursive: true });
+
+    for (const half of [false, true]) {
+      for (let nth = 1; nth <= total; nth += 1) {
+        expect(killedAt(nth, half, run)).toBe("killed");
+        // Any command takes the changes back; this one makes none of its own.
+        eject(dir, []);
+        expect(contents(dir), `killed at change ${nth} of ${total}`).toEqual(before);
+      }
+    }
+    expect(killedAt(total - 1, false, run)).toBe("killed");
+    expect(unfinishedCommand(dir)).toBe(name);
+    stderr.mockClear();
+    run();
+    expect(stderr.mock.calls.join("")).toBe(`${name} did not finish the last time. What it had changed was taken back.\n`);
+    expect(contents(dir)).toEqual(after);
+    expect(unfinishedCommand(dir)).toBeNull();
+  });
+
+  it("takes the rest back when taking back is killed too", () => {
+    const project = fixture();
+    const { dir } = project;
+    const before = contents(dir);
+    const other = fixture();
+    const total = killedAt(Infinity, false, () => add(other)) as number;
+    for (const half of [false, true]) {
+      for (let nth = 1; ; nth += 1) {
+        expect(killedAt(total - 4, true, () => add(project))).toBe("killed");
+        const killed = killedAt(nth, half, () => eject(dir, [])) === "killed";
+        eject(dir, []);
+        expect(contents(dir), `taking back, killed at change ${nth}`).toEqual(before);
+        if (!killed) break;
+      }
+    }
+  });
+
+  it("leaves what the owner changed after the kill, and adds the module around it", () => {
+    const project = fixture();
+    const { dir } = project;
+    const other = fixture();
+    const total = killedAt(Infinity, false, () => add(other)) as number;
+    expect(killedAt(total, false, () => add(project))).toBe("killed");
+    const mine = `${read(dir, WIDGET)}// mine\n`;
+    write(dir, WIDGET, mine);
+    write(dir, APP, `${read(dir, APP)}// mine too\n`);
+
+    const result = add(project);
+    expect(stderr.mock.calls.join("")).toContain(`You changed these files since, so they stay as they are:\n`);
+    expect(result.merged).toContain(WIDGET);
+    expect(read(dir, WIDGET)).toBe(mine);
+    // The record is what the module ships, so that the edit still counts as one.
+    expect(readFilesLock(dir)?.files[WIDGET]).toEqual({ tier: "managed", outHash: hashContent(lines(40, "widget")) });
+    expect(read(dir, APP)).toContain("// mine too\n");
+    expect(read(dir, APP).match(/widget,/g)).toHaveLength(1);
+  });
+
+  it("leaves an edit made after the kill for podo provider set as well, whose preview sees no file of the owner", () => {
+    const { dir, modulesDir } = fixture();
+    const set = (project: string) => applyProviderChange(project, "cache", "memory", { modulesDir });
+    const other = fixture();
+    const total = killedAt(Infinity, false, () => set(other.dir)) as number;
+    expect(killedAt(total, false, () => set(dir))).toBe("killed");
+    const path = "apps/api/src/cache-memory/cache.ts";
+    write(dir, path, `${read(dir, path)}// mine\n`);
+    set(dir);
+    expect(read(dir, path)).toContain("// mine\n");
+    expect(read(dir, PROVIDERS_SOURCE)).toContain('cache: "memory"');
+  });
+
+  it("puts everything back at once when a file cannot be written", () => {
+    const project = fixture();
+    const { dir } = project;
+    const folder = join(dir, "apps/web/src");
+    const before = contents(dir);
+    chmodSync(folder, 0o555);
+    const path = join(folder, "widget.css");
+    let message = "";
+    try {
+      // Root writes anywhere, so there a folder in the place of the file has to do.
+      if (process.getuid?.() === 0) mkdirSync(path);
+      add(project);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    chmodSync(folder, 0o755);
+    if (process.getuid?.() === 0) rmSync(path, { recursive: true });
+    expect(message).toContain(path);
+    expect(message).toMatch(/^podo add widget stopped: /);
+    expect(message).toMatch(/\nNothing was changed\.$/);
+    expect(contents(dir)).toEqual(before);
+    expect(add(project).module).toBe("widget");
+  });
+
+  it("does not take back the changes of a command that is still running", () => {
+    const project = fixture();
+    const { dir } = project;
+    const entry = { path: APP, before: Buffer.from("before").toString("base64"), after: Buffer.from(read(dir, APP)).toString("base64") };
+    // The parent of the test process is alive as long as the test is.
+    write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: process.ppid })}\n${JSON.stringify(entry)}\n`);
+    const now = Date.now();
+    let looks = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 11_000 * looks++);
+    expect(() => add(project)).toThrow(`podo add core (process ${process.ppid}) is writing to this project. Nothing was changed.`);
+    clock.mockRestore();
+    expect(unfinishedCommand(dir)).toBeNull();
+    expect(read(dir, APP)).not.toBe("before");
+
+    // After a restart of the machine, another process can have the number.
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(join(dir, LOG), old, old);
+    expect(unfinishedCommand(dir)).toBe("podo add core");
+    eject(dir, []);
+    expect(read(dir, APP)).toBe("before");
+  });
+
+  it("waits for another command that is writing", () => {
+    const project = fixture();
+    const { dir } = project;
+    const script = `setTimeout(() => require("node:fs").rmSync(${JSON.stringify(join(dir, LOG))}), 300)`;
+    const other = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+    write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: other.pid })}\n`);
+    expect(add(project).module).toBe("widget");
+    expect(stderr).not.toHaveBeenCalled();
+    expect(existsSync(join(dir, LOG))).toBe(false);
+  });
+
+  it("starts over when another command changed the project after it was read", () => {
+    const { dir } = fixture();
+    let reads = 0;
+    asOneChange(dir, "podo add widget", () => {
+      reads += 1;
+      const manifest = read(dir, ".podokit/manifest.json");
+      if (reads === 1) writeFileSync(join(dir, ".podokit/manifest.json"), `${manifest}\n`);
+      writeProjectFile(dir, "read.txt", manifest);
+    });
+    expect(reads).toBe(2);
+    expect(read(dir, "read.txt")).toBe(read(dir, ".podokit/manifest.json"));
+    expect(existsSync(join(dir, LOG))).toBe(false);
+  });
+
+  it("says what to do about a log that cannot be read", () => {
+    const { dir } = fixture();
+    write(dir, LOG, "{ broken\n");
+    expect(() => eject(dir, [TYPES])).toThrow(`Cannot read ${LOG}: `);
+    expect(() => eject(dir, [TYPES])).toThrow("Delete it to go on with the files as they are.");
+  });
+});

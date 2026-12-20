@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, normalize, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, normalize, sep } from "node:path";
 import { hashContent, type VfsFile } from "@podosoft/podokit-template-engine";
 import {
   classifyTier,
@@ -8,6 +8,7 @@ import {
   writeManifest,
   type Tier,
 } from "./lockfile";
+import { asOneChange, writeProjectFile } from "./project-files";
 import { declaredOwnedGlobs, targetProject, type TargetProject } from "./update";
 import { unifiedDiff } from "./text-diff";
 
@@ -141,6 +142,10 @@ export interface RestoreResult {
  * every path can be restored.
  */
 export function restore(projectRoot: string, templatesDir: string, paths: string[]): RestoreResult {
+  return asOneChange(projectRoot, `podo restore ${paths.join(" ")}`, () => restorePaths(projectRoot, templatesDir, paths));
+}
+
+function restorePaths(projectRoot: string, templatesDir: string, paths: string[]): RestoreResult {
   const target = targetProject(projectRoot, templatesDir);
   const cliVersion = podokitVersion();
   if (target.manifest.podokitVersion !== cliVersion) {
@@ -170,9 +175,7 @@ export function restore(projectRoot: string, templatesDir: string, paths: string
   }
 
   for (const { path, file, tier } of writes) {
-    const abs = join(projectRoot, path);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, file.content);
+    writeProjectFile(projectRoot, path, file.content);
     target.lock.files[path] = { tier, outHash: hashContent(fileBuffer(file)) };
   }
   writeFilesLock(projectRoot, target.lock);

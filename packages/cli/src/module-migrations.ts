@@ -1,13 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, posix } from "node:path";
 import type { VfsTree } from "@podosoft/podokit-template-engine";
@@ -17,6 +8,7 @@ import {
   type ModuleMigration,
 } from "./add";
 import type { FilesLock, ManifestModule, Tier } from "./lockfile";
+import { removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
 
 export interface PendingModuleMigration {
   module: string;
@@ -237,18 +229,6 @@ function hashBuffer(content: Buffer): string {
   return `sha256:${createHash("sha256").update(content).digest("hex")}`;
 }
 
-function pruneEmptyDirectories(projectRoot: string, relative: string): void {
-  let current = relative;
-  while (current && current !== "." && current !== "/") {
-    try {
-      rmdirSync(join(projectRoot, current));
-    } catch {
-      return;
-    }
-    current = dirname(current);
-  }
-}
-
 export function applyModuleMigrations(
   projectRoot: string,
   plan: ModuleMigrationPlan,
@@ -276,16 +256,15 @@ export function applyModuleMigrations(
   }
 
   for (const move of plan.moves) {
-    mkdirSync(dirname(join(projectRoot, move.to)), { recursive: true });
-    writeFileSync(join(projectRoot, move.to), replacementByPath.get(move.to) ?? move.content);
-    rmSync(join(projectRoot, move.from));
-    pruneEmptyDirectories(projectRoot, dirname(move.from));
+    writeProjectFile(projectRoot, move.to, replacementByPath.get(move.to) ?? move.content);
+    removeProjectFile(projectRoot, move.from);
+    removeEmptyFolders(projectRoot, dirname(move.from));
     moved.push({ from: move.from, to: move.to });
   }
 
   for (const [path, content] of replacementByPath) {
     if (plan.moves.some((move) => move.to === path)) continue;
-    writeFileSync(join(projectRoot, path), content);
+    writeProjectFile(projectRoot, path, content);
   }
   return moved;
 }

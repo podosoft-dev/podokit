@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { hashContent } from "@podosoft/podokit-template-engine";
 import type { TemplateVars } from "@podosoft/podokit-template-engine";
@@ -14,6 +7,7 @@ import {
   SERVER_PROVIDER_SELECTIONS,
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
+import { readProjectFile, readProjectJson, writeProjectFile } from "./project-files";
 import {
   resolveToolchain,
   toolchainTemplateVars,
@@ -242,7 +236,7 @@ export function filesLockPath(projectRoot: string): string {
 export function readManifest(projectRoot: string): PodokitManifest | null {
   const file = manifestPath(projectRoot);
   if (!existsSync(file)) return null;
-  const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<PodokitManifest>;
+  const raw = readProjectJson<Partial<PodokitManifest>>(projectRoot, `${PODOKIT_DIR}/${MANIFEST_FILE}`);
   if (
     (raw.schemaVersion !== 3 && raw.schemaVersion !== LOCK_SCHEMA_VERSION)
     || raw.toolchain?.runtime !== "bun"
@@ -259,9 +253,9 @@ export function readManifest(projectRoot: string): PodokitManifest | null {
 }
 
 export function writeManifest(projectRoot: string, manifest: PodokitManifest): void {
-  mkdirSync(podokitDir(projectRoot), { recursive: true });
-  writeFileSync(
-    manifestPath(projectRoot),
+  writeProjectFile(
+    projectRoot,
+    `${PODOKIT_DIR}/${MANIFEST_FILE}`,
     `${JSON.stringify({ ...manifest, schemaVersion: LOCK_SCHEMA_VERSION }, null, 2)}\n`,
   );
 }
@@ -286,11 +280,7 @@ export function providerTemplateVars(providers: ProviderSelections): TemplateVar
 }
 
 export function writeFilesLock(projectRoot: string, lock: FilesLock): void {
-  mkdirSync(podokitDir(projectRoot), { recursive: true });
-  writeFileSync(
-    filesLockPath(projectRoot),
-    `${JSON.stringify(lock, null, 2)}\n`,
-  );
+  writeProjectFile(projectRoot, `${PODOKIT_DIR}/${FILES_LOCK_FILE}`, `${JSON.stringify(lock, null, 2)}\n`);
 }
 
 /** Read the PodoKit CLI's own version to stamp into the manifest. */
@@ -393,7 +383,7 @@ export function snapshotLock(projectRoot: string): LockSnapshot {
   const clean = Object.entries(previous.files)
     .filter(([path, entry]) => {
       const file = join(projectRoot, path);
-      return existsSync(file) && hashContent(readFileSync(file)) === recordedTemplateHash(entry);
+      return existsSync(file) && hashContent(readProjectFile(projectRoot, path)) === recordedTemplateHash(entry);
     })
     .map(([path]) => path);
   return { previous, clean: new Set(clean), existing: new Set(walkFiles(projectRoot)) };
@@ -480,7 +470,7 @@ export function keepTemplateHashes(
 export function readFilesLock(projectRoot: string): FilesLock | null {
   const file = filesLockPath(projectRoot);
   if (!existsSync(file)) return null;
-  const lock = JSON.parse(readFileSync(file, "utf8")) as FilesLock;
+  const lock = readProjectJson<FilesLock>(projectRoot, `${PODOKIT_DIR}/${FILES_LOCK_FILE}`);
   // Earlier versions recorded local env files. Leaving them out here keeps
   // update from treating them as PodoKit files, and the next write drops them.
   const files = Object.entries(lock.files).filter(([path]) => !isLocalEnvFile(path));

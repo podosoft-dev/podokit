@@ -30,6 +30,7 @@ import {
 import { parseApiPaths } from "./api-paths";
 import { addApiPaths, type ApiPathResult } from "./module-api-paths";
 import { ownersEntries } from "./module-entries";
+import { asOneChange, isChangedSinceKill, parseProjectJson, readProjectJson } from "./project-files";
 import {
   editsDoNotMerge,
   generatedFiles,
@@ -553,7 +554,7 @@ function readJson(path: string): JsonObject {
 }
 
 function projectName(projectRoot: string): string {
-  const pkg = readJson(join(projectRoot, "package.json"));
+  const pkg = readProjectJson<JsonObject>(projectRoot, "package.json");
   return typeof pkg.name === "string" ? pkg.name : "app";
 }
 
@@ -723,6 +724,12 @@ function injectAt(content: string, injection: Injection, anchors: string[] = [])
  * Nothing is written when that or anything else fails.
  */
 export function addModule(options: AddOptions): AddResult {
+  if (options.dryRun) return planOrAdd(options);
+  const command = `podo add ${options.module}${options.adopt ? " --adopt" : ""}`;
+  return asOneChange(options.projectRoot, command, () => planOrAdd(options));
+}
+
+function planOrAdd(options: AddOptions): AddResult {
   assertModuleGraphPrerequisites(
     options.projectRoot,
     options.module,
@@ -894,7 +901,7 @@ function applyModule(
   // 2) merge dependencies and scripts into every declared app package
   for (const [app, declaration] of modulePackageOverlays(manifest)) {
     const appPkgPath = `apps/${app}/package.json`;
-    const current = JSON.parse(project.read(appPkgPath).toString("utf8")) as JsonObject;
+    const current = parseProjectJson<JsonObject>(appPkgPath, project.read(appPkgPath));
     const merged = mergePackageJson(current, withoutOwnersValues(projectRoot, appPkgPath, declaration, met));
     project.write(appPkgPath, `${JSON.stringify(merged, null, 2)}\n`);
     touched.push(appPkgPath);
@@ -981,7 +988,7 @@ function withoutOwnersValues(
   declaration: PackageOverlay,
   met: Encounters,
 ): JsonObject {
-  const before = readJson(join(projectRoot, path)) as PackageOverlay;
+  const before = readProjectJson<PackageOverlay>(projectRoot, path);
   const generated = (): PackageOverlay => JSON.parse(met.generated.content(path) ?? "{}") as PackageOverlay;
   const overlay: JsonObject = {};
   for (const section of ["dependencies", "devDependencies", "scripts"] as const) {
@@ -1030,30 +1037,33 @@ function copyModuleFiles(
     touched.push(rel);
     const existed = project.exists(rel);
     const entry = lock?.files[rel];
-    const canAdopt = options.managedGlobs.some((glob) => matchGlob(rel, glob));
-    if (existed && entry?.tier === "owned" && !(options.adopt && canAdopt)) {
+    const adopts = options.adopt && options.managedGlobs.some((glob) => matchGlob(rel, glob));
+    if (existed && entry?.tier === "owned" && !adopts) {
       preserved.push(rel);
       continue;
     }
-    if (existed && !(options.adopt && canAdopt)) {
-      if (!entry && hashContent(project.read(rel)) !== hashContent(file.content)) {
-        met.foreign.push(rel);
+    if (!entry && isChangedSinceKill(rel)) {
+      // This command wrote the file before it was killed, and the owner edited it.
+      met.merged.set(rel, file.content);
+      continue;
+    }
+    if (existed && !entry && !adopts && hashContent(project.read(rel)) !== hashContent(file.content)) {
+      met.foreign.push(rel);
+      continue;
+    }
+    if (!adopts && entry && entry.tier !== "owned" && existsSync(join(project.root, rel)) && met.generated.isEdited(rel)) {
+      const merged = met.generated.merge(rel, file);
+      if (merged === null) {
+        met.unmerged.push(rel);
         continue;
       }
-      if (entry && existsSync(join(project.root, rel)) && met.generated.isEdited(rel)) {
-        const merged = met.generated.merge(rel, file);
-        if (merged === null) {
-          met.unmerged.push(rel);
-          continue;
-        }
-        project.write(rel, merged);
-        met.merged.set(rel, file.content);
-        continue;
-      }
+      project.write(rel, merged);
+      met.merged.set(rel, file.content);
+      continue;
     }
     project.write(rel, file.content);
     replaced.push(rel);
-    if (existed && options.adopt && canAdopt) adopted.push(rel);
+    if (existed && adopts) adopted.push(rel);
   }
   return { preserved, adopted, touched, replaced };
 }

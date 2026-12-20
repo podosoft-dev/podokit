@@ -64,6 +64,7 @@ import {
 } from "./deploy-compose";
 import { revertComposeSync, syncComposeDeployment } from "./deploy-compose-sync";
 import { applyProviderChange, listProviders, planProviderChange } from "./provider";
+import { unfinishedCommand } from "./project-files";
 import { describeApiPaths, type ApiPathResult } from "./module-api-paths";
 import { podokitVersion } from "./lockfile";
 import { ignoreClosedPipe } from "./quiet-pipe";
@@ -346,6 +347,16 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   const modulesDir = join(__dirname, "templates", "modules");
+
+  if (!args.apply && !["add", "remove", "eject", "restore"].includes(args.command)) {
+    const unfinished = unfinishedCommand(process.cwd());
+    if (unfinished) {
+      process.stderr.write(
+        `${unfinished} did not finish, and this project holds a part of its changes. Run it again; ` +
+          "the next podo command that changes the project takes them back first.\n",
+      );
+    }
+  }
 
   if (args.command === "provider") {
     const action = args.positionals[1] ?? "list";

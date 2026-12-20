@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   hashContent,
   threeWayMerge,
@@ -55,6 +55,7 @@ import {
   type ApiPathResult,
   type ModuleApiPath,
 } from "./module-api-paths";
+import { asOneChange, removeProjectFile, writeProjectFile } from "./project-files";
 
 /**
  * `podo update` planner. For now it produces a dry-run plan only: it assembles
@@ -1171,12 +1172,6 @@ export function firstLine(error: unknown): string {
   return message.split("\n")[0] ?? message;
 }
 
-function writeFile(projectRoot: string, path: string, content: string): void {
-  const abs = join(projectRoot, path);
-  mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, content);
-}
-
 /**
  * Refresh update metadata without teaching the lock that a clean 3-way merge is
  * PodoKit's new baseline. Managed files keep the newly assembled template hash,
@@ -1263,6 +1258,10 @@ export function applyUpdate(
   templatesDir: string,
   options: ApplyOptions = {},
 ): ApplyResult {
+  return asOneChange(projectRoot, "podo update --apply", () => update(projectRoot, templatesDir, options));
+}
+
+function update(projectRoot: string, templatesDir: string, options: ApplyOptions): ApplyResult {
   const manifest = readManifest(projectRoot);
   if (!manifest || !readFilesLock(projectRoot)) throw new NotAProjectError();
   const unchecked = planUpdate(projectRoot, templatesDir, {
@@ -1369,10 +1368,10 @@ export function applyUpdate(
   for (const change of plan.changes) {
     const newText = treeText(newTree, change.path);
     if (change.action === "update" || change.action === "add") {
-      writeFile(projectRoot, change.path, newText ?? "");
+      writeProjectFile(projectRoot, change.path, newText ?? "");
       result.written.push(change.path);
     } else if (change.action === "remove") {
-      rmSync(join(projectRoot, change.path), { force: true });
+      removeProjectFile(projectRoot, change.path);
       result.removed.push(change.path);
     } else if (change.action === "keep") {
       result.kept.push({ path: change.path, reason: change.note });
@@ -1384,7 +1383,7 @@ export function applyUpdate(
         if (merge.pending) pending.push(change.path);
         continue;
       }
-      writeFile(projectRoot, change.path, merge.merged);
+      writeProjectFile(projectRoot, change.path, merge.merged);
       if (merge.conflicts > 0) result.conflicts.push(change.path);
       else result.merged.push(change.path);
     }

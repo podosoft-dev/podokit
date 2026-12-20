@@ -1,10 +1,4 @@
-import {
-  existsSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   isProviderCapability,
@@ -23,8 +17,6 @@ import {
   unsupportedProvider,
 } from "./add";
 import {
-  filesLockPath,
-  manifestPath,
   nextFilesLock,
   providerTemplateVars,
   readFilesLock,
@@ -33,8 +25,8 @@ import {
   writeFilesLock,
   writeManifest,
 } from "./lockfile";
-
 import { generatedFiles, type EditOptions } from "./owner-edits";
+import { asOneChange, writeProjectFile } from "./project-files";
 
 export const PROVIDERS_SOURCE = "apps/api/src/config/providers.ts";
 
@@ -222,9 +214,20 @@ function providerImplementationModule(
 
 export function applyProviderChange(
   projectRoot: string,
-  capabilityInput: string,
+  capability: string,
   provider: string,
   options: ApplyProviderChangeOptions = {},
+): ProviderChangePlan {
+  return asOneChange(projectRoot, `podo provider set ${capability} ${provider} --apply`, () =>
+    changeProvider(projectRoot, capability, provider, options)
+  );
+}
+
+function changeProvider(
+  projectRoot: string,
+  capabilityInput: string,
+  provider: string,
+  options: ApplyProviderChangeOptions,
 ): ProviderChangePlan {
   const plan = planProviderChange(projectRoot, capabilityInput, provider, options.modulesDir, options);
   if (!plan.changed && plan.files.length === 0 && plan.modulesToAdd.length === 0) return plan;
@@ -241,34 +244,14 @@ export function applyProviderChange(
   }
 
   const manifest = requireManifest(projectRoot);
-  const sourcePath = join(projectRoot, PROVIDERS_SOURCE);
-  const manifestFile = manifestPath(projectRoot);
-  const lockFile = filesLockPath(projectRoot);
-  const snapshots = new Map<string, string | null>([
-    [sourcePath, existsSync(sourcePath) ? readFileSync(sourcePath, "utf8") : null],
-    [manifestFile, readFileSync(manifestFile, "utf8")],
-    [lockFile, existsSync(lockFile) ? readFileSync(lockFile, "utf8") : null],
-  ]);
   const lockSnapshot = snapshotLock(projectRoot);
-  const temporary = `${sourcePath}.podokit-provider-${process.pid}`;
-
-  try {
-    manifest.providers[plan.capability] = plan.to as never;
-    manifest.answers = { ...manifest.answers, ...providerTemplateVars(manifest.providers) };
-    writeFileSync(temporary, providerSource(manifest.providers), { mode: 0o600 });
-    renameSync(temporary, sourcePath);
-    writeManifest(projectRoot, manifest);
-    writeFilesLock(
-      projectRoot,
-      nextFilesLock(projectRoot, manifest, lockSnapshot, { replaced: [PROVIDERS_SOURCE] }),
-    );
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    for (const [path, content] of snapshots) {
-      if (content === null) rmSync(path, { force: true });
-      else writeFileSync(path, content);
-    }
-    throw error;
-  }
+  manifest.providers[plan.capability] = plan.to as never;
+  manifest.answers = { ...manifest.answers, ...providerTemplateVars(manifest.providers) };
+  writeProjectFile(projectRoot, PROVIDERS_SOURCE, providerSource(manifest.providers));
+  writeManifest(projectRoot, manifest);
+  writeFilesLock(
+    projectRoot,
+    nextFilesLock(projectRoot, manifest, lockSnapshot, { replaced: [PROVIDERS_SOURCE] }),
+  );
   return plan;
 }

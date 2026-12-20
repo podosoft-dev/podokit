@@ -1,10 +1,11 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeApiPaths, parseApiPaths } from "./api-paths";
 import { parseComposeProfile } from "./deploy-compose-profile";
 import { parseDeploymentProfile } from "./deploy-profile";
 import { isRecord } from "./deploy-schema";
 import type { ManifestModule } from "./lockfile";
+import { writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
 
 /**
@@ -128,8 +129,9 @@ function currentPaths(file: string, holder: Record<string, unknown>): string[] {
 }
 
 function writeDocument(projectRoot: string, file: string, document: ConfigDocument): void {
-  writeFileSync(
-    join(projectRoot, file),
+  writeProjectFile(
+    projectRoot,
+    file,
     `${JSON.stringify(document.root, null, document.indent)}${document.newline}`,
   );
 }
