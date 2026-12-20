@@ -21,9 +21,19 @@ function readCount(rows: readonly MigrationRow[]): number {
   throw new Error("Cannot read account identity collision count");
 }
 
+/** Finds the accounts that share a pair which has to be unique. */
+const COLLISIONS = `SELECT "id", "userId", "providerId", "accountId", "createdAt" FROM "account"
+  WHERE ("providerId", "accountId") IN (
+    SELECT "providerId", "accountId" FROM "account" GROUP BY "providerId", "accountId" HAVING COUNT(*) > 1
+  ) ORDER BY "providerId", "accountId"`;
+
 function assertNoCollisions(count: number): void {
   if (count > 0) {
-    throw new Error("Cannot upgrade Better Auth: duplicate providerId and accountId identities require manual resolution");
+    throw new Error(
+      `Cannot upgrade Better Auth: the table "account" has ${count} pair(s) of "providerId" and "accountId" in more than one row, ` +
+        `and each may be there once. Nothing was changed. This query shows the rows:\n\n  ${COLLISIONS};\n\n` +
+        "Delete all but one of each pair, and keep the one whose userId is the right user. Then run the migration again.",
+    );
   }
 }
 

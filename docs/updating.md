@@ -499,9 +499,19 @@ managed copy so the next update is clean.
 
 Better Auth 1.7.3 restored account identity to `(providerId, accountId)` and
 removed the required `issuer` introduced in 1.7.0–1.7.2. Back up populated
-databases before upgrading. The generated `migrate:all` command checks for
-duplicate identities before changing constraints and stops for manual resolution
-if it finds collisions. It preserves account rows, user links, and passwords.
+databases before upgrading. The generated `migrate:all` command preserves account
+rows, user links, and passwords. When two rows have the same identity, it stops before
+it changes anything and prints the query that finds them:
+
+```sql
+SELECT "id", "userId", "providerId", "accountId", "createdAt" FROM "account"
+  WHERE ("providerId", "accountId") IN (
+    SELECT "providerId", "accountId" FROM "account" GROUP BY "providerId", "accountId" HAVING COUNT(*) > 1
+  ) ORDER BY "providerId", "accountId";
+```
+
+Find out which `userId` is the person's own, delete the other rows of that identity, and run
+`migrate:all` again.
 
 For PostgreSQL, it makes a legacy `issuer` column nullable, preserves its values,
 and removes the obsolete issuer index and PodoKit compatibility trigger. For

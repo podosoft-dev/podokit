@@ -56,7 +56,7 @@ describe("Better Auth account identity cleanup", () => {
   });
   it("rolls back PostgreSQL identity collisions before changing constraints", async (): Promise<void> => {
     const client = new AccountClient(true, true, 1);
-    await expect(migrate(client)).rejects.toThrow("duplicate providerId and accountId");
+    await expect(migrate(client)).rejects.toThrow('the table "account" has 1 pair(s) of "providerId" and "accountId"');
     expect(client.statements.at(-1)).toBe("ROLLBACK");
     expect(client.statements.some((sql) => sql.startsWith("ALTER") || sql.startsWith("DROP"))).toBe(false);
     expect(client.released).toBe(true);
@@ -105,7 +105,10 @@ describe("Better Auth account identity cleanup", () => {
     const database = legacyDatabase();
     try {
       database.run('INSERT INTO account VALUES (\'collision\', \'credential\', \'user\', \'other\', \'other-hash\', \'other-issuer\')');
-      expect(() => migrateSqliteLegacyAccountIssuers(database)).toThrow("duplicate providerId and accountId");
+      let message = "";
+      try { migrateSqliteLegacyAccountIssuers(database); } catch (error: unknown) { message = String(error); }
+      const query = message.match(/SELECT[^;]*;/)?.[0] ?? "";
+      expect(database.query<{ id: string }, []>(query).all().map((row) => row.id).sort()).toEqual(["account", "collision"]);
       expect(database.query('SELECT count(*) AS count FROM account').get()).toEqual({ count: 2 });
       expect(database.query('SELECT issuer FROM account WHERE id = \'account\'').get()).toEqual({ issuer: "local:credential" });
       expect(database.query('SELECT name FROM sqlite_master WHERE name = \'account_issuer_accountId_uidx\'').get()).toBeTruthy();
