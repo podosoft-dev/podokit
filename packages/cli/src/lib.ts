@@ -30,6 +30,7 @@ export type {
   ModuleApiPath,
 } from "./module-api-paths";
 export { describeApiPaths } from "./module-api-paths";
+export { describeUnfinished } from "./project-files";
 export { status, diff, doctor, SUPPORTED_FRAMEWORKS } from "./inspect";
 export type { StatusReport, DoctorFinding } from "./inspect";
 export { addedModuleReason, planUpdate, previewUpdate, summarize } from "./update";

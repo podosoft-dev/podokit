@@ -15,6 +15,7 @@ import {
   create,
   describeApiPaths,
   describeDeploymentTarget,
+  describeUnfinished,
   describeUpdatePreview,
   diff,
   doctor,
@@ -51,6 +52,13 @@ function inProject<T>(projectDir: string | undefined, body: (dir: string) => T):
   } catch (err) {
     return fail(`Failed: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+/** The result of reading a project, with the notice of the CLI when a command that was killed left a part of its changes. */
+function read(projectDir: string | undefined, result: string): ToolResult {
+  const notice = describeUnfinished(projectDir || process.cwd());
+  const { content } = text(result);
+  return { content: notice ? [...content, ...text(notice).content] : content };
 }
 
 async function inProjectAsync<T>(
@@ -134,7 +142,7 @@ server.registerTool(
   },
   async ({ projectDir }) => {
     const r = inProject(projectDir, (dir) => status(dir));
-    return "content" in r ? r : text(JSON.stringify(r, null, 2));
+    return "content" in r ? r : read(projectDir, JSON.stringify(r, null, 2));
   },
 );
 
@@ -148,7 +156,7 @@ server.registerTool(
     const r = inProject(projectDir, (dir) => diff(dir));
     return "content" in r
       ? r
-      : text(`edited: ${r.drifted.join(", ") || "(none)"}\nmissing: ${r.missing.join(", ") || "(none)"}`);
+      : read(projectDir, `edited: ${r.drifted.join(", ") || "(none)"}\nmissing: ${r.missing.join(", ") || "(none)"}`);
   },
 );
 
@@ -180,7 +188,7 @@ server.registerTool(
     const r = inProject(projectDir, (dir) =>
       describeUpdatePreview(dir, previewUpdate(dir, builtinTemplatesDir())),
     );
-    return typeof r === "string" ? text(r) : r;
+    return typeof r === "string" ? read(projectDir, r) : r;
   },
 );
 

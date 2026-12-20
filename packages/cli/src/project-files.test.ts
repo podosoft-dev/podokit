@@ -23,7 +23,7 @@ import { hashContent } from "@podosoft/podokit-template-engine";
 import { addModule, type AddOptions } from "./add";
 import { create } from "./create";
 import { eject } from "./eject";
-import { readFilesLock, writeFilesLock } from "./lockfile";
+import { readFilesLock, walkFiles, writeFilesLock } from "./lockfile";
 import { asOneChange, insideProject, removeProjectFile, unfinishedCommand, writeProjectFile } from "./project-files";
 import { applyProviderChange, PROVIDERS_SOURCE, providerSource } from "./provider";
 import { removeModule } from "./remove";
@@ -206,8 +206,32 @@ function newerTemplates({ root, templatesDir }: Fixture): string {
   return next;
 }
 
-const commands: [name: string, prepare: (project: Fixture) => () => unknown][] = [
+/**
+ * The project as PodoKit 1.16.1 recorded it after an edit, in a working copy that Git
+ * checked out with CRLF: the lock names the edited file as generated.
+ */
+function asOfOldLock({ dir }: Fixture): void {
+  const lock = readFilesLock(dir)!;
+  lock.schemaVersion = 4;
+  lock.files[TYPES]!.outHash = hashContent(read(dir, TYPES));
+  writeFilesLock(dir, lock);
+  for (const path of walkFiles(dir).filter((path) => !path.endsWith(".png"))) {
+    write(dir, path, read(dir, path).replaceAll("\n", "\r\n"));
+  }
+}
+
+const commands: [name: string, prepare: (project: Fixture) => () => unknown, where?: string][] = [
   ["podo add widget", (project) => () => add(project)],
+  ["podo add widget", (project) => {
+    asOfOldLock(project);
+    const fetchTemplates = () => ({ dir: project.templatesDir, cleanup: () => {} });
+    return () => add(project, "widget", { fetchTemplates });
+  }, "a project of 1.16.1 with CRLF"],
+  ["podo update --apply", (project) => {
+    asOfOldLock(project);
+    const next = newerTemplates(project);
+    return () => applyUpdate(project.dir, next, { oldTemplatesDir: project.templatesDir });
+  }, "a project of 1.16.1 with CRLF"],
   ["podo remove widget", (project) => {
     add(project);
     write(project.dir, "apps/web/src/widget.css", ".widget { color: red }\n");
@@ -229,7 +253,8 @@ const commands: [name: string, prepare: (project: Fixture) => () => unknown][] =
 ];
 
 describe("a command that is cut off", () => {
-  it.each(commands)("%s, killed at any change, can be run again as if nothing had happened", (name, prepare) => {
+  it.each(commands.map(([name, prepare, where = "a new project"]) => ({ name, prepare, where })))(
+    "$name in $where, killed at any change, can be run again as if nothing had happened", ({ name, prepare }) => {
     const project = fixture();
     const { dir, root } = project;
     const run = prepare(project);
@@ -275,6 +300,18 @@ describe("a command that is cut off", () => {
         expect(contents(dir), `taking back, killed at change ${nth}`).toEqual(before);
         if (!killed) break;
       }
+    }
+  });
+
+  it("takes other line endings for no change of the owner", () => {
+    const { dir } = fixture();
+    const base64 = (text: string): string => Buffer.from(text).toString("base64");
+    const entry = { path: "mine.txt", before: base64("a\nb\n"), after: base64("a\nc\n") };
+    for (const [disk, after] of [["a\r\nc\r\n", "a\nb\n"], ["a\r\nd\r\n", "a\r\nd\r\n"]] as const) {
+      write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: 0 })}\n${JSON.stringify(entry)}\n`);
+      write(dir, "mine.txt", disk);
+      eject(dir, []);
+      expect(read(dir, "mine.txt")).toBe(after);
     }
   });
 

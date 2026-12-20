@@ -63,6 +63,29 @@ describe("podokit-mcp server", () => {
     ).toBe(false);
   });
 
+  it("tells about a podo command that was killed while it wrote", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "mcp-unfinished-")), "app");
+    tmpDirs.push(dir);
+    execFileSync(process.execPath, [cli, "create", "app", "--template", "base", "--dir", dir, "--yes"]);
+    const tools = ["project_status", "list_local_edits", "preview_update"];
+    const call = async (name: string): Promise<string[]> => {
+      const result = (await client.callTool({ name, arguments: { projectDir: dir } })) as TextResult;
+      expect(result.isError ?? false).toBe(false);
+      return result.content.map((part) => part.text);
+    };
+    for (const name of tools) expect(await call(name)).toHaveLength(1);
+
+    const change = { path: "a.txt", before: null, after: "" };
+    writeFileSync(
+      join(dir, ".podokit/unfinished.log"),
+      `${JSON.stringify({ command: "podo add core", pid: 0 })}\n${JSON.stringify(change)}\n`,
+    );
+    for (const name of tools) {
+      const [, notice] = await call(name);
+      expect(notice).toContain("podo add core did not finish, and this project holds a part of its changes.");
+    }
+  });
+
   it("create_project scaffolds a project from scratch", async () => {
     const target = mkdtempSync(join(tmpdir(), "mcp-create-")) + "/blog";
     tmpDirs.push(target);

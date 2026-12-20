@@ -203,6 +203,15 @@ export function unfinishedCommand(projectRoot: string): string | null {
   return unfinished?.entries.length && !isRunning(projectRoot, unfinished.header) ? unfinished.header.command : null;
 }
 
+/** What a command that only reads says about `unfinishedCommand`, or an empty string when there is none. */
+export function describeUnfinished(projectRoot: string): string {
+  const command = unfinishedCommand(projectRoot);
+  return command === null
+    ? ""
+    : `${command} did not finish, and this project holds a part of its changes. Run it again; ` +
+        "the next podo command that changes the project takes them back first.\n";
+}
+
 /** The two files that every command that changes a project writes. */
 function records(projectRoot: string): string {
   return ["manifest.json", "files.lock"]
