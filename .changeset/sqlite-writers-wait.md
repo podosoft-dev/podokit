@@ -8,6 +8,6 @@ A text with several statements is not tried again, because the first of them may
 
 On SQLite `database.sql.begin()` now runs `BEGIN IMMEDIATE`: it waits for the write lock before its callback starts, so nothing inside the callback is refused. A transaction that only reads can ask for `sql.begin("deferred", ...)`.
 
-An application with a SQLite connection of its own, such as TypeORM's, gets the same with `whileSqliteBusy()` and `beginSqliteTransaction()` from `apps/api/src/database/sqlite-wait.ts`; see "SQLite writes one at a time" in `docs/providers.md`. Leave that connection's busy timeout at 0.
+An application with a SQLite connection of its own, such as TypeORM's, gets the same with `whileSqliteBusy()` and `beginSqliteTransaction()` from `apps/api/src/database/sqlite-wait.ts`; see "A SQLite connection of your own" in `docs/providers.md`. That connection needs a busy timeout of 0, which TypeORM does not have by default: `timeout: 0` in its options.
 
 Apps on PostgreSQL are unchanged. The files are managed: `podo update` brings this to an existing app.

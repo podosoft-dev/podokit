@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -592,5 +592,31 @@ describe("a statement on SQLite while a transaction of the same `sql` is open", 
       await statement;
     }
     expect([...await sql`SELECT count(*) FROM note`.values()]).toEqual([[gaps]]);
+  });
+});
+
+describe("a busy timeout on a connection of the application", () => {
+  it("is named once in the log when it stops the API during a transaction", async () => {
+    const { sql, other } = await connections();
+    const lines: string[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((line: string) => void lines.push(line));
+    cleanups.push(() => warn.mockRestore());
+    const meet = (timeout: number, takes: number): Promise<unknown> => sql.begin(async (tx) => {
+      other.run(`PRAGMA busy_timeout = ${timeout}`);
+      await tx`INSERT INTO note VALUES ('settings')`;
+      expect(() => other.run("INSERT INTO note VALUES ('own')")).toThrow("database is locked");
+      await Bun.sleep(takes);
+    });
+
+    // Long enough for a look at the thread, which runs.
+    await meet(0, 600);
+    expect(lines).toEqual([]);
+    // The transaction ends before a timer has a turn.
+    await meet(1_600, 0);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("[database] The API stood still for more than 1 s while a transaction was open.");
+    expect(lines[0]).toContain("PRAGMA busy_timeout");
+    await meet(1_600, 0);
+    expect(lines).toHaveLength(1);
   });
 });

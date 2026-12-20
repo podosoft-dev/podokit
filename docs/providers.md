@@ -527,9 +527,10 @@ during such a wait.
 - Keep transactions short: do not wait for a request, a file, or a timer inside one.
   Every other write waits for it.
 - Do not await a write on `database.sql` or `jobs.enqueue()` inside a transaction of
-  another connection, such as TypeORM's. It waits for that transaction, which waits for
-  it, and fails after five seconds with `SqliteBusyError` (`code` `SQLITE_BUSY`). Make
-  the write after the transaction has ended, or through the transaction itself.
+  another connection, such as [TypeORM's](#a-sqlite-connection-of-your-own). It waits
+  for that transaction, which waits for it, and fails after five seconds with
+  `SqliteBusyError` (`code` `SQLITE_BUSY`). Make the write after the transaction has
+  ended, or through the transaction itself.
 - A text with several statements (`sql.unsafe("...; ...")`) and `sql.file()` wait
   for a transaction of `database.sql`, but fail at once when they meet another
   connection's: they are not repeated, because the earlier statements may be stored
@@ -537,25 +538,110 @@ during such a wait.
   comment does not count, nor does one at the end; the ones inside a `CREATE TRIGGER`
   do.
 
-A connection the application opens itself waits the same way with the functions of
-`apps/api/src/database/sqlite-wait.ts`. Leave its busy timeout at 0, put
-`beginSqliteTransaction` around its `BEGIN IMMEDIATE`, and `whileSqliteBusy` around
-each statement outside a transaction:
+#### A SQLite connection of your own
+
+A connection the application opens itself needs three things, or its writes are lost
+whenever they meet a transaction of PodoKit's, such as one that saves the settings:
+
+1. **A busy timeout of 0.** SQLite waits by stopping the thread, so the transaction it
+   waits for cannot end: the whole API stands still, and the write is refused after
+   that all the same. `bun:sqlite` starts with 0. **TypeORM sets 5,000 ms** unless the
+   options of the data source say `timeout: 0`.
+   `await dataSource.query("PRAGMA busy_timeout")` shows what a connection has. When a
+   connection stops the API during a transaction of `database.sql`, the API logs one
+   line that begins with `[database] The API stood still`.
+2. **A wait on a timer instead**, from `apps/api/src/database/sqlite-wait.ts`:
+   `beginSqliteTransaction` around its `BEGIN IMMEDIATE`, and `whileSqliteBusy` around
+   each statement outside a transaction. `beginSqliteTransaction` also lets writes that
+   already wait go first. Without it, a loop of transactions on that connection can
+   keep them waiting until it ends.
+3. **Transactions that keep other requests out.** Whatever runs on a connection while
+   it has a transaction open is part of that transaction, and is gone when it is rolled
+   back. TypeORM's SQLite drivers give every caller the same connection and the same
+   query runner.
+
+With TypeORM's `better-sqlite3` driver over `bun:sqlite`:
+
+<!-- scripts/typeorm-sample.mjs runs this block against scripts/typeorm-sample.spec.ts. -->
 
 ```ts
+import { DataSource, type DataSourceOptions } from "typeorm";
+import { BetterSqlite3Driver } from "typeorm/driver/better-sqlite3/BetterSqlite3Driver.js";
+import { BetterSqlite3QueryRunner } from "typeorm/driver/better-sqlite3/BetterSqlite3QueryRunner.js";
 import { beginSqliteTransaction, whileSqliteBusy } from "./database/sqlite-wait";
 
-// TypeORM's `better-sqlite3` query runner over `bun:sqlite`.
-class QueryRunner extends BetterSqlite3QueryRunner {
-  override query(text: string, parameters?: unknown[], structured?: boolean) {
-    if (text === "BEGIN TRANSACTION") {
-      return beginSqliteTransaction(() => super.query("BEGIN IMMEDIATE"));
-    }
-    const run = () => super.query(text, parameters, structured);
-    return this.isTransactionActive ? run() : whileSqliteBusy(run);
+/** Refuses a statement as SQLite does, so that it waits on the timer and is tried again. */
+function locked(): Error {
+  return Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+}
+
+class Driver extends BetterSqlite3Driver {
+  /** The runner whose transaction is open on the connection. */
+  transaction?: QueryRunner;
+  /** Statements of other runners that have started and not ended. */
+  statements = 0;
+
+  /** A runner for each caller, so that a statement says whose it is. */
+  override createQueryRunner(): QueryRunner {
+    return new QueryRunner(this);
   }
+}
+
+class QueryRunner extends BetterSqlite3QueryRunner {
+  constructor(private readonly shared: Driver) {
+    super(shared);
+  }
+
+  override async query(
+    text: string,
+    parameters?: unknown[],
+    structured?: boolean,
+  ): ReturnType<BetterSqlite3QueryRunner["query"]> {
+    const { shared } = this;
+    if (shared.transaction === this) {
+      const ends = text === "COMMIT" || text === "ROLLBACK";
+      try {
+        const result: unknown = await super.query(text, parameters, structured);
+        if (ends) shared.transaction = undefined;
+        return result;
+      } catch (error) {
+        // A refused COMMIT leaves the transaction open for the ROLLBACK that follows,
+        // which fails when SQLite has ended the transaction by itself.
+        if (text === "ROLLBACK") shared.transaction = undefined;
+        throw error;
+      }
+    }
+    if (text === "BEGIN TRANSACTION") {
+      return beginSqliteTransaction(async () => {
+        if (shared.transaction || shared.statements > 0) throw locked();
+        shared.transaction = this;
+        try {
+          return await super.query("BEGIN IMMEDIATE");
+        } catch (error) {
+          shared.transaction = undefined;
+          throw error;
+        }
+      });
+    }
+    return whileSqliteBusy(async () => {
+      if (shared.transaction) throw locked();
+      shared.statements += 1;
+      try {
+        return await super.query(text, parameters, structured);
+      } finally {
+        shared.statements -= 1;
+      }
+    });
+  }
+}
+
+export function sqliteDataSource(options: Extract<DataSourceOptions, { type: "better-sqlite3" }>): DataSource {
+  const source = new DataSource({ ...options, timeout: 0 });
+  source.driver = new Driver(source);
+  return source;
 }
 ```
 
-`beginSqliteTransaction` also lets writes that already wait go first. Without it, a
-loop of transactions on that connection can keep them waiting until it ends.
+Inside `dataSource.transaction(async (manager) => ...)`, use only `manager`: a call on
+another repository there waits for the transaction it is in, and fails after five
+seconds with `SqliteBusyError`.

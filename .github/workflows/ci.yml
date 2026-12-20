@@ -70,6 +70,8 @@ jobs:
               > apps/web/src/lib/admin/app-nav.ts
             echo '{ "reports": { "nav": "Reports" } }' > apps/web/src/lib/i18n/catalogs/app/en.json
             echo '{ "reports": { "nav": "보고서" } }' > apps/web/src/lib/i18n/catalogs/app/ko.json
+            # The TypeORM sample of docs/providers.md must type-check and pass its test.
+            node "$GITHUB_WORKSPACE/scripts/typeorm-sample.mjs" .
             bun run lint
             bun run test
             bun run build

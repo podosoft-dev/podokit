@@ -11,7 +11,8 @@ import type { SQL, TransactionSQL } from "bun";
 //
 // `Database` already waits this way. A connection that an application opens
 // itself, such as TypeORM's, calls `beginSqliteTransaction` for BEGIN IMMEDIATE
-// and `whileSqliteBusy` for a statement outside a transaction.
+// and `whileSqliteBusy` for a statement outside a transaction. TypeORM sets a busy
+// timeout of five seconds unless its options say `timeout: 0`.
 
 /** How long a write waits for SQLite's write lock before it is refused. */
 export const SQLITE_BUSY_LIMIT_MS = 5_000;
@@ -240,6 +241,44 @@ function waitingQuery(build: (sql: SQL) => unknown, { main, transaction, outside
   return query;
 }
 
+/** When to look whether the thread runs, after a transaction has begun. */
+const STALL_LOOK_MS = 500;
+/** How late that look is when something has stopped the thread. */
+const STALL_MS = 1_000;
+let stallReported = false;
+
+/**
+ * Says once when the whole API stood still while a transaction was open. That is what
+ * a busy timeout on another connection of this process does, and nothing else tells:
+ * its write is refused with the same SQLITE_BUSY that it would get without one.
+ * Returns what ends the look.
+ */
+function lookForStall(): () => void {
+  if (stallReported) return () => undefined;
+  const due = performance.now() + STALL_LOOK_MS;
+  let looked = false;
+  const look = (): void => {
+    if (looked) return;
+    looked = true;
+    const late = performance.now() - due;
+    if (late < STALL_MS || stallReported) return;
+    stallReported = true;
+    console.warn(
+      `[database] The API stood still for more than ${Math.floor(late / 1_000)} s while a transaction was open. ` +
+        "The usual cause is a SQLite connection of the application that waits with PRAGMA busy_timeout, which stops the thread: " +
+        "set it to 0 (with TypeORM, the option timeout: 0). " +
+        "See https://github.com/podosoft-dev/podokit/blob/main/docs/providers.md#a-sqlite-connection-of-your-own",
+    );
+  };
+  const timer = setTimeout(look, STALL_LOOK_MS);
+  timer.unref();
+  return () => {
+    clearTimeout(timer);
+    // A transaction can end before the timer gets its turn after the pause.
+    if (performance.now() > due) look();
+  };
+}
+
 type TransactionCallback = (tx: TransactionSQL) => unknown;
 
 /** A transaction whose callback runs, or a savepoint of one for a `begin` inside it. */
@@ -342,6 +381,7 @@ class SqliteConnections {
     const outer = this.transaction();
     if (outer) return this.beginInside(outer, callback);
     const blocks = this.shared || !/^deferred$/i.test(mode);
+    let endLook = (): void => undefined;
     const { connection, done } = await beginSqliteTransaction(async () => {
       if (this.shared && (this.blocking > 0 || this.statements > 0)) throw locked();
       // Before anything is awaited, so that no statement starts in between.
@@ -349,7 +389,13 @@ class SqliteConnections {
       let taken: SQL | undefined;
       try {
         taken = await this.take();
-        return { connection: taken, ...await beginOn(taken, mode, (tx) => this.within(tx, callback)) };
+        return {
+          connection: taken,
+          ...await beginOn(taken, mode, (tx) => {
+            if (!this.shared) endLook = lookForStall();
+            return this.within(tx, callback);
+          }),
+        };
       } catch (error) {
         if (blocks) this.blocking -= 1;
         if (taken) this.giveBack(taken, isSqliteBusy(error));
@@ -362,6 +408,7 @@ class SqliteConnections {
       intact = true;
       return result;
     } finally {
+      endLook();
       if (blocks) this.blocking -= 1;
       this.giveBack(connection, intact);
     }
