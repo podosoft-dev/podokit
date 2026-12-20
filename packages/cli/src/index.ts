@@ -761,6 +761,14 @@ async function main(argv: string[]): Promise<void> {
         process.stdout.write(describeUnavailableModules(result.unavailableModules));
         const retiredKeys = describeRetiredDeploymentKeys(retiredDeploymentKeys(process.cwd()));
         if (retiredKeys) process.stdout.write(`\n${retiredKeys}`);
+        if (result.writtenAgain.length) {
+          process.stdout.write(
+            "\nThese files are back. You had deleted or moved them, and PodoKit manages them. " +
+              "To keep one away, run podo eject <path> and delete it after that:\n" +
+              result.writtenAgain.map((path) => `  ${path}`).join("\n") +
+              "\n",
+          );
+        }
         if (result.conflicts.length) {
           process.stdout.write(
             "\nResolve the following, then commit:\n" +

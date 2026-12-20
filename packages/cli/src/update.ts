@@ -94,6 +94,8 @@ export type Action =
 
 const EDITED_TEMPLATE_UNCHANGED = "edited locally; the template did not change, so your version stays";
 const REMOVED_BUT_EDITED = "removed upstream but edited locally; kept, delete it when you no longer need it";
+const DELETED_LOCALLY =
+  "you deleted or moved it, and PodoKit manages it, so it is written again; to keep it away, run podo eject on it and delete it after that";
 const MERGES_CLEANLY = "edited locally and the template changed; merges cleanly";
 const MERGE_CONFLICTS = "edited locally and the template changed; the merge leaves conflict markers to resolve";
 const VALUES_DIFFER = "edited locally and the template changed the same entries; yours stay";
@@ -565,9 +567,9 @@ export function planUpdate(
 
     const newHash = hashFile(next);
 
-    // New file added upstream.
     if (disk === null) {
-      changes.push({ path, tier, action: "add", note: ADDED_NOTES[path] ?? "new in this version" });
+      const note = locked ? DELETED_LOCALLY : ADDED_NOTES[path] ?? "new in this version";
+      changes.push({ path, tier, action: "add", note });
       continue;
     }
 
@@ -638,6 +640,8 @@ export interface ApplyResult {
   /** Modules added because the target version requires them. */
   addedModules: string[];
   written: string[];
+  /** The managed ones among them that the owner had deleted or moved. */
+  writtenAgain: string[];
   /** Files relocated by module update migrations. */
   moved: { from: string; to: string }[];
   removed: string[];
@@ -1219,6 +1223,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
   const result: ApplyResult = {
     addedModules: plan.addedModules.map((module) => module.name),
     written: [],
+    writtenAgain: plan.changes.filter((change) => change.note === DELETED_LOCALLY).map((change) => change.path),
     moved: applyModuleMigrations(projectRoot, migrationPlan),
     removed: [],
     merged: [],

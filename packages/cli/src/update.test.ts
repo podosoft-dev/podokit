@@ -108,6 +108,25 @@ describe("applyUpdate toolchain", () => {
   });
 });
 
+describe("a managed file that the owner deleted", () => {
+  it("is written again and named, until the owner ejects it first", () => {
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: REPO_TEMPLATES, targetDir: dir });
+    const path = "apps/api/Dockerfile";
+    rmSync(join(dir, path));
+    const change = previewUpdate(dir, REPO_TEMPLATES).plan.changes.find((entry) => entry.path === path)!;
+    expect(change.action).toBe("add");
+    expect(change.note).toMatch(/^you deleted or moved it, /);
+
+    expect(applyUpdate(dir, REPO_TEMPLATES).writtenAgain).toEqual([path]);
+    expect(applyUpdate(dir, REPO_TEMPLATES).writtenAgain).toEqual([]);
+    eject(dir, [path]);
+    rmSync(join(dir, path));
+    expect(applyUpdate(dir, REPO_TEMPLATES)).toMatchObject({ written: [], writtenAgain: [] });
+    expect(existsSync(join(dir, path))).toBe(false);
+  });
+});
+
 describe("planUpdate (dry-run)", () => {
   it("reports everything up to date for a same-version project", () => {
     const dir = join(tmp(), "app");

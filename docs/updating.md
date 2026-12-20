@@ -85,7 +85,7 @@ Each file in the plan has one of these labels:
 | Label | Meaning | What `--apply` does |
 |---|---|---|
 | `update` | You did not edit the file, and the template changed. | Writes the new version. |
-| `add`, `move`, `remove` | The new version adds, relocates, or drops the file. | Writes, moves, or deletes it. |
+| `add`, `move`, `remove` | The new version adds, relocates, or drops the file. `add` is also a managed file that you deleted or moved. | Writes, moves, or deletes it. |
 | `keep` | You edited the file and its template did not change, or the new version no longer generates it. | Leaves your file as it is and lists it as kept. |
 | `merge` | You edited the file and its template changed too. | 3-way merges the two. |
 | `conflict` | A module path migration cannot apply, or you and the template changed the same lines, or the same entries of a `package.json`. | Writes conflict markers for you to resolve, or keeps your entries of the `package.json` and names them; a migration conflict stops the update. |
@@ -126,6 +126,8 @@ During apply:
 - edited files without a merge base, such as a file the previous version did not
   generate or one this version removes, are kept as they are and listed with the
   reason at the end;
+- a managed file that you deleted or moved is written again at its place, and named. To keep it
+  away, run `podo eject <path>` and delete it after that;
 - owned files are never modified; and
 - the manifest and lockfile advance only with the applied tree.
 
