@@ -324,7 +324,7 @@ and `podo update --apply` make all of their changes or none. When one cannot wri
 file, for example in a folder that is read-only, it names the file and gives every other
 file its earlier content back. Solve the cause and run the command again.
 
-A command that is killed, with Ctrl+C or because the machine stops, has no time for that.
+A command that is killed, for example with Ctrl+C, has no time for that.
 Run it again: it first takes back what it had changed, then starts from the beginning, and
 ends as if it had never been cut off. Any other of these commands takes the changes back
 as well, and then does its own work. Commands that change nothing, such as `podo status`,
@@ -355,6 +355,10 @@ a part of it in another branch. Only you can tell:
   by going back to that branch. Rename `.podokit/unfinished-1.log` to
   `.podokit/unfinished.log`, and run the command that was cut off. It takes its changes back
   first.
+
+This is not for a machine that stops, for example without power. What a command wrote
+last may not be on the disk then, and neither may the log. Compare the project with your
+version control before you go on.
 
 Only one of these commands writes to a project at a time. A second one waits up to ten
 seconds for the first, and reads the project again before it writes.

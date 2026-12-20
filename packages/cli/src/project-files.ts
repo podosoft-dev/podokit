@@ -16,9 +16,12 @@ import { dirname, join, sep, win32 } from "node:path";
 import { editableText, hashFile, keepLineEndings } from "./file-content";
 
 /**
- * Every command that changes a project writes and deletes through this file. No
- * path leads it out of the project, and a command that fails or is killed half
- * way leaves no half: what it had changed is taken back.
+ * Every command that changes a project writes and deletes through this file, and no
+ * path leads it out of the project. One that runs in `asOneChange` leaves no half when
+ * it fails or is killed half way: what it had changed is taken back. Those are add,
+ * remove, provider set, update, eject, and restore; the others write files of their
+ * own, one by one. A machine that stops is another matter: nothing here waits until the
+ * disk has the log.
  *
  * Running a command over its own half would not do. Nothing tells the packages it
  * wrote into package.json from the owner's, or a merge it wrote from an edit. So
