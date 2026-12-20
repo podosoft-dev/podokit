@@ -492,7 +492,10 @@ during such a wait.
 
 - `database.sql.begin(...)` runs `BEGIN IMMEDIATE`, so it waits before its callback
   starts and nothing inside it is refused. Pass a mode to choose another one, such
-  as `sql.begin("deferred", ...)` for a transaction that only reads.
+  as `sql.begin("deferred", ...)` for a transaction that only reads. Use the default
+  or `"immediate"` for one that writes: after a deferred transaction has read, its
+  first write is refused at once, without waiting, when another connection has
+  written since that read or is writing.
 - `query.cancel()` also ends a statement that is still waiting: it is not stored, and
   the query is refused with `ERR_SQLITE_QUERY_CANCELLED`.
 - The API puts the file in WAL mode. On a file system without WAL, such as a network
