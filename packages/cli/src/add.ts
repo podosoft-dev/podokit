@@ -30,7 +30,7 @@ import { parseApiPaths } from "./api-paths";
 import { hashFile, withLineFeeds } from "./file-content";
 import { addApiPaths, type ApiPathResult } from "./module-api-paths";
 import { ownersEntries } from "./module-entries";
-import { asOneChange, isChangedSinceKill, parseProjectJson, readProjectJson } from "./project-files";
+import { asOneChange, isChangedSinceKill, parseProjectJson, readProjectJson, type Notify } from "./project-files";
 import {
   editsDoNotMerge,
   generatedFiles,
@@ -183,6 +183,8 @@ export interface AddOptions extends EditOptions {
   adopt?: boolean;
   /** Check everything and return the result without writing. */
   dryRun?: boolean;
+  /** Receives what there is to say about a command that was killed before. Goes to stderr without it. */
+  notify?: Notify;
 }
 
 export interface AddResult {
@@ -726,7 +728,7 @@ function injectAt(content: string, injection: Injection, anchors: string[] = [])
 export function addModule(options: AddOptions): AddResult {
   if (options.dryRun) return planOrAdd(options);
   const command = `podo add ${options.module}${options.adopt ? " --adopt" : ""}`;
-  return asOneChange(options.projectRoot, command, () => planOrAdd(options));
+  return asOneChange(options.projectRoot, command, () => planOrAdd(options), options.notify);
 }
 
 function planOrAdd(options: AddOptions): AddResult {

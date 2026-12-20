@@ -83,6 +83,12 @@ interface Change {
   logging: boolean;
 }
 
+/** Receives a message for the owner, with a line feed at its end. */
+export type Notify = (notice: string) => void;
+const toStderr: Notify = (notice) => {
+  process.stderr.write(notice);
+};
+
 /** The change being made. Commands are synchronous, so there is one at a time. */
 let current: Change | undefined;
 
@@ -196,13 +202,14 @@ export function readProjectJson<T>(projectRoot: string, path: string): T {
  * Runs a command that changes a project, so that it makes all of its changes or
  * none. A command run inside another one is a part of that one. When another process
  * writes to the project at the same time, the command waits for it and starts over.
+ * `notify` receives what there is to say about a command that was killed before.
  */
-export function asOneChange<T>(projectRoot: string, command: string, run: () => T): T {
+export function asOneChange<T>(projectRoot: string, command: string, run: () => T, notify: Notify = toStderr): T {
   if (current) return run();
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
     try {
-      return changeOnce(projectRoot, command, run);
+      return changeOnce(projectRoot, command, run, notify);
     } catch (error) {
       if (!(error instanceof Overtaken) || Date.now() > deadline) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
@@ -210,8 +217,8 @@ export function asOneChange<T>(projectRoot: string, command: string, run: () => 
   }
 }
 
-function changeOnce<T>(projectRoot: string, command: string, run: () => T): T {
-  const changedSince = takeBackUnfinished(projectRoot);
+function changeOnce<T>(projectRoot: string, command: string, run: () => T, notify: Notify): T {
+  const changedSince = takeBackUnfinished(projectRoot, notify);
   const change: Change = {
     projectRoot,
     command,
@@ -406,14 +413,14 @@ const movedOn = (command: string, others: string[]): string =>
   `${command} did not finish the last time, and the project is in another state now: ` +
   `${others.join(" and ")} changed since, for example through git.\n`;
 
-function takeBackUnfinished(projectRoot: string): ReadonlySet<string> {
+function takeBackUnfinished(projectRoot: string, notify: Notify): ReadonlySet<string> {
   const unfinished = readLog(projectRoot);
   if (!unfinished) return new Set();
   const { header, entries } = unfinished;
   if (isRunning(projectRoot, header)) throw new Overtaken(isWriting(`${header.command} (process ${header.pid})`));
   const { others, complete } = entries.length ? standingOf(projectRoot, unfinished) : { others: [], complete: false };
   if (others.length) {
-    setAside(projectRoot, unfinished, others);
+    setAside(projectRoot, unfinished, others, notify);
     return new Set();
   }
   let changedSince = new Set<string>();
@@ -427,9 +434,9 @@ function takeBackUnfinished(projectRoot: string): ReadonlySet<string> {
     );
   }
   if (complete) {
-    tell(`${header.command} was cut off the last time, but it had made all of its changes. They stay.\n`);
+    notify(`${header.command} was cut off the last time, but it had made all of its changes. They stay.\n`);
   } else if (entries.length) {
-    tell(
+    notify(
       `${header.command} did not finish the last time. What it had changed was taken back.\n` +
         (changedSince.size
           ? `These files hold something else since, so they stay as they are:\n${list([...changedSince])}`
@@ -439,7 +446,6 @@ function takeBackUnfinished(projectRoot: string): ReadonlySet<string> {
   return changedSince;
 }
 
-const tell = (notice: string): unknown => process.stderr.write(notice);
 const list = (paths: string[]): string => paths.map((path) => `  - ${path}\n`).join("");
 
 /**
@@ -447,7 +453,12 @@ const list = (paths: string[]): string => paths.map((path) => `  - ${path}\n`).j
  * another name. When files hold what that command wrote, the command at hand stops
  * this once: over a half it would leave a mixture that nobody can take back.
  */
-function setAside(projectRoot: string, { header: { command }, entries }: Log, others: string[]): void {
+function setAside(
+  projectRoot: string,
+  { header: { command }, entries }: Log,
+  others: string[],
+  notify: Notify,
+): void {
   const left = leftBehind(projectRoot, entries);
   let number = 1;
   while (existsSync(join(projectRoot, asideLog(number)))) number += 1;
@@ -457,7 +468,7 @@ function setAside(projectRoot: string, { header: { command }, entries }: Log, ot
     `bring ${others.join(" and ")} back as it was then, for example by going back to that branch, ` +
     `rename ${aside} to ${LOG}, and run ${command} again. It takes its changes back first.`;
   if (!left.length) {
-    tell(
+    notify(
       `${movedOn(command, others)}None of the changes of that command are in it. Delete ${aside}, which has the earlier content ` +
         `of the files. Or, to go on with those changes, ${goBack}\n`,
     );

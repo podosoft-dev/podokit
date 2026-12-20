@@ -375,15 +375,20 @@ server.registerTool(
     },
   },
   async ({ module, projectDir }) => {
-    const r = inProject(projectDir, (dir) => addModule({ projectRoot: dir, module, modulesDir: builtinModulesDir() }));
-    if ("content" in r) return r;
+    const notices: string[] = [];
+    const notify = (notice: string): void => void notices.push(notice);
+    const withNotices = (result: ToolResult): ToolResult =>
+      ({ ...result, content: [...result.content, ...notices.flatMap((notice) => text(notice).content)] });
+    const r = inProject(projectDir, (dir) =>
+      addModule({ projectRoot: dir, module, modulesDir: builtinModulesDir(), notify }));
+    if ("content" in r) return withNotices(r);
     const apiPaths = describeApiPaths(r.apiPaths, "add");
-    return text(
+    return withNotices(text(
       `Added ${r.module}. Also added: ${r.added.join(", ") || "(none)"}. Run bun install.` +
         (r.merged.length ? `\nEdited files merged with the module's version, to be checked: ${r.merged.join(", ")}` : "") +
         (r.keptValues.length ? `\nKept as the application sets it: ${r.keptValues.join("; ")}` : "") +
         (apiPaths.length ? `\nDirect API paths:\n${apiPaths.join("\n")}` : ""),
-    );
+    ));
   },
 );
 

@@ -92,6 +92,20 @@ describe("podokit-mcp server", () => {
     }
   });
 
+  it("tells what add_module took back, also when it then fails", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "mcp-taken-back-")), "app");
+    tmpDirs.push(dir);
+    execFileSync(process.execPath, [cli, "create", "app", "--template", "fullstack", "--dir", dir, "--yes"]);
+    for (const [module, first] of [["nope", 'Failed: Unknown module "nope".'], ["logging", "Added logging."]] as const) {
+      killedIn(dir);
+      const result = (await client.callTool({ name: "add_module", arguments: { projectDir: dir, module } })) as TextResult;
+      expect(result.isError ?? false).toBe(module === "nope");
+      expect(result.content[0]!.text).toContain(first);
+      expect(result.content[1]!.text).toBe("podo add core did not finish the last time. What it had changed was taken back.\n");
+      expect(existsSync(join(dir, "a.txt"))).toBe(false);
+    }
+  });
+
   it("create_project scaffolds a project from scratch", async () => {
     const target = mkdtempSync(join(tmpdir(), "mcp-create-")) + "/blog";
     tmpDirs.push(target);
