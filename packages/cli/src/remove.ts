@@ -25,6 +25,7 @@ import {
   writeFilesLock,
   writeManifest,
 } from "./lockfile";
+import { renderProjectTemplate } from "./assemble";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
 
 export interface RemoveOptions {
@@ -74,10 +75,10 @@ function moduleFilePaths(moduleDir: string, vars: TemplateVars): string[] {
  * Remove a previously-added module from a generated project: the inverse of
  * `podo add`. Un-wires the module's marker injections, deletes its overlay files
  * (keeping any the user edited or another installed module also ships), prunes
- * the package.json deps/scripts and .env.example lines it introduced that no
- * other installed module still needs, then drops it from the manifest and
- * recomputes the lock. Does not cascade: a module still required by another
- * installed module is refused rather than force-removed.
+ * the package.json deps/scripts and .env.example lines it introduced that neither
+ * the project's template nor another installed module still needs, then drops it
+ * from the manifest and recomputes the lock. Does not cascade: a module still
+ * required by another installed module is refused rather than force-removed.
  */
 export function removeModule(options: RemoveOptions): RemoveResult {
   const { projectRoot, module, modulesDir } = options;
@@ -166,8 +167,8 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     removed.push(rel);
   }
 
-  // 3) prune package.json deps/scripts this module added that no other needs.
-  pruneAppPackage(projectRoot, targetManifest, others);
+  // 3) prune package.json deps/scripts this module added that nothing else needs.
+  pruneAppPackage(projectRoot, targetManifest, others, templatePackages(dirname(modulesDir), manifest.template, vars));
 
   // 4) prune .env.example lines this module added that no other needs.
   pruneEnvExample(projectRoot, targetManifest, others);
@@ -234,20 +235,40 @@ function pruneEmptyDirs(projectRoot: string, relDir: string): void {
   }
 }
 
+type PackageSection = "dependencies" | "devDependencies" | "scripts";
+
+/** Reads what the project's template puts into the package.json of an app, such as a dependency a module declares too. */
+function templatePackages(
+  templatesDir: string,
+  template: string,
+  vars: TemplateVars,
+): (app: string, section: PackageSection) => string[] {
+  if (!existsSync(join(templatesDir, template))) return () => [];
+  const tree = renderProjectTemplate(templatesDir, template, vars);
+  return (app, section) => {
+    const file = tree.get(join("apps", app, "package.json"));
+    if (!file) return [];
+    const pkg = JSON.parse(file.content.toString()) as Partial<Record<PackageSection, Record<string, string>>>;
+    return Object.keys(pkg[section] ?? {});
+  };
+}
+
 function pruneAppPackage(
   projectRoot: string,
   target: ModuleManifest,
   others: { manifest: ModuleManifest }[],
+  ofTemplate: (app: string, section: PackageSection) => string[],
 ): void {
   for (const [app, declaration] of modulePackageOverlays(target)) {
     const appPkgPath = join(projectRoot, "apps", app, "package.json");
     if (!existsSync(appPkgPath)) continue;
-    const keep = (section: "dependencies" | "devDependencies" | "scripts"): Set<string> =>
-      new Set(
-        others.flatMap((other) =>
+    const keep = (section: PackageSection): Set<string> =>
+      new Set([
+        ...ofTemplate(app, section),
+        ...others.flatMap((other) =>
           Object.keys(modulePackageOverlays(other.manifest).get(app)?.[section] ?? {}),
         ),
-      );
+      ]);
     const pkg = readJson(appPkgPath);
     let changed = false;
     for (const section of ["dependencies", "devDependencies", "scripts"] as const) {
