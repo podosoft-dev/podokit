@@ -673,11 +673,11 @@ function restsOnRecord({ action, tier, path }: FileChange, newTree: VfsTree): bo
 }
 
 /**
- * A lock before version 5 with its false records corrected, given what the
- * recorded versions generated. A file counts as edited when the lock takes what is
- * on disk for generated and they generate something else. When they do not
- * generate it at all, it is the application's, and its record goes. An owned seed
- * that is neither recorded nor on disk is one the owner deleted.
+ * A lock before version 5 with its records corrected, given what the recorded
+ * versions generated. Every record is replaced by that, whatever is on disk now:
+ * one that is false shows only while the file is as it was when it was recorded.
+ * A file that PodoKit did not generate is the application's, and its record goes.
+ * An owned seed that is neither recorded nor on disk is one the owner deleted.
  */
 function checkRecords(
   projectRoot: string,
@@ -689,17 +689,24 @@ function checkRecords(
   const files: Record<string, FileEntry> = {};
   const falseRecords: FalseRecords = { edited: [], own: [] };
   for (const [path, entry] of Object.entries(lock.files)) {
-    files[path] = entry;
-    if (entry.tier === "owned") continue;
-    const disk = diskContent(projectRoot, path);
-    if (disk === null || hashFile(disk) !== entry.outHash) continue;
     const generated = recorded.tree.get(path);
-    if (!generated) {
-      delete files[path];
-      falseRecords.own.push(path);
-    } else if (hashFile(generated.content) !== entry.outHash) {
-      files[path] = { ...entry, outHash: hashFile(generated.content) };
-      if (!doubts.has(path)) falseRecords.edited.push(path);
+    const hash = generated && hashFile(generated.content);
+    if (entry.tier === "owned") {
+      files[path] = {
+        tier: "owned",
+        outHash: entry.outHash,
+        ...(hash && !doubts.has(path) ? { templateHash: hash } : {}),
+      };
+      continue;
+    }
+    const disk = diskContent(projectRoot, path);
+    if (!hash) {
+      if (disk !== null) falseRecords.own.push(path);
+      continue;
+    }
+    files[path] = { ...entry, outHash: hash };
+    if (disk !== null && hash !== entry.outHash && hash !== hashFile(disk) && !doubts.has(path)) {
+      falseRecords.edited.push(path);
     }
   }
   for (const [path, { content }] of recorded.tree) {

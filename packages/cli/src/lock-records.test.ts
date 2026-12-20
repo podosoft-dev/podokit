@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { addModule } from "./add";
 import { create } from "./create";
+import { eject } from "./eject";
 import { computeFilesLock, readFilesLock, readManifest, writeFilesLock, writeManifest } from "./lockfile";
 import { applyProviderChange } from "./provider";
 import { hashContent } from "@podosoft/podokit-template-engine";
@@ -222,6 +223,51 @@ describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
     expect(read(dir, workflow)).toBe(current);
   });
 
+  // The lock names the file as it was after the first edit, which is not what is on disk at the update.
+  it("keeps no false record of a file that was edited again after it", () => {
+    const dir = editedProject(["logging"]);
+    const file = "apps/api/src/logging/logging.module.ts";
+    append(dir, file, EDIT);
+    recordAsIs(dir);
+    const paths = [STAYING, file, OWN];
+    const recorded = paths.map((path) => read(dir, path));
+    for (const path of paths) append(dir, path, "// a second edit\n");
+
+    const result = applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
+    expect(result.falseRecords).toEqual({ edited: [STAYING, file, CHANGING].sort(), own: [OWN] });
+    const { files } = readFilesLock(dir)!;
+    expect(files[OWN]).toBeUndefined();
+    expect(files[STAYING]!.outHash).toBe(hashContent(read(join(TEMPLATES, "fullstack"), STAYING)));
+
+    paths.forEach((path, index) => writeFileSync(join(dir, path), recorded[index]!));
+    const next = nextTemplates();
+    append(join(next, "fullstack"), STAYING, "// new in the next version\n");
+    const second = applyUpdate(dir, next, { oldTemplatesDir: TEMPLATES });
+    expect([second.written.includes(STAYING), second.removed]).toEqual([false, [REMOVED]]);
+    expect(read(dir, STAYING)).toContain("the owner's edit");
+    expect(read(dir, OWN)).toBe("export const orders = [];\n");
+
+    const removed = removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
+    expect(removed.keptEdited).toEqual([file]);
+    expect(read(dir, file)).toContain(EDIT);
+  });
+
+  it("says nothing about a record that cannot be checked any more", () => {
+    const dir = editedProject();
+    const page = "apps/web/src/routes/+layout.svelte";
+    append(dir, page, "<!-- the owner's edit -->\n");
+    recordAsIs(dir);
+    const lock = readFilesLock(dir)!;
+    // As podo eject copies the record of a file that it makes owned, and an owned file that no version has.
+    lock.files[page]!.templateHash = lock.files[page]!.outHash;
+    lock.files[OWN] = { tier: "owned", outHash: "sha256:1", templateHash: "sha256:1" };
+    writeFilesLock(dir, lock);
+    applyUpdate(dir, nextTemplates(), { fetchTemplates: fetched() });
+    const { files } = readFilesLock(dir)!;
+    expect(files[page]!.templateHash).toBe(hashContent(read(join(TEMPLATES, "fullstack"), page)));
+    expect(files[OWN]?.templateHash).toBeUndefined();
+  });
+
   it("does not bring back an owned file that the owner deleted, also when the lock forgot it", () => {
     // No other file differs, so the page alone has to ask for the check.
     const dir = join(tmp(), "app");
@@ -310,6 +356,21 @@ describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
     applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
     const result = removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
     expect(result.keptEdited).toEqual([file]);
+    expect(read(dir, file)).toContain(EDIT);
+  });
+
+  it("stops podo remove from deleting an edited file that was ejected since", () => {
+    const dir = editedProject(["logging"]);
+    const file = "apps/api/src/logging/logging.module.ts";
+    append(dir, file, EDIT);
+    recordAsIs(dir);
+    expect(eject(dir, [file]).ejected).toEqual([file]);
+    const remove = () => removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
+    expect(remove).toThrow(new RegExp(`Cannot tell whether you edited[\\s\\S]*${file}[\\s\\S]*Nothing was removed`));
+    expect(read(dir, file)).toContain(EDIT);
+
+    applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
+    expect(remove().keptEdited).toEqual([file]);
     expect(read(dir, file)).toContain(EDIT);
   });
 

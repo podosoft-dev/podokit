@@ -76,13 +76,12 @@ function isOnDisk(projectRoot: string, path: string, file: VfsFile): boolean {
  * A lock of PodoKit 1.16.1 or earlier can name an edited file as generated, and
  * this command would delete it. Such a file differs from the module's own, but
  * so does an unedited one of another version, so stop and let `podo update` tell.
+ * The same goes for a file that `podo eject` made owned after such a record.
  */
 function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot, projectRoot: string): void {
   if (snapshot.previous.schemaVersion >= FILES_LOCK_SCHEMA_VERSION) return;
   const doubtful = [...files].filter(([path, file]) =>
-    snapshot.clean.has(path)
-    && snapshot.previous.files[path]?.tier !== "owned"
-    && !isOnDisk(projectRoot, path, file)
+    snapshot.clean.has(path) && !isOnDisk(projectRoot, path, file)
   );
   if (!doubtful.length) return;
   throw new Error(

@@ -1124,6 +1124,25 @@ describe("applyUpdate", () => {
     expect(readFileSync(join(dir, skill), "utf8")).not.toContain("An earlier title");
   });
 
+  it("does not overwrite an ejected edit that an older lock names as the template's", () => {
+    const oldTemplates = oldTemplatesCopy();
+    const skill = ".agents/skills/podokit-deploy/SKILL.md";
+    const oldSkill = join(oldTemplates, "fullstack/dot-agents/skills/podokit-deploy/SKILL.md");
+    writeFileSync(oldSkill, readFileSync(oldSkill, "utf8").replace(/^# .*$/m, "# An earlier title"));
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: oldTemplates, targetDir: dir });
+    withoutDefaultManagedOverrides(dir);
+    const edited = `${readFileSync(join(dir, skill), "utf8")}\nLocal note.\n`;
+    writeFileSync(join(dir, skill), edited);
+    const lock = readFilesLock(dir)!;
+    lock.files[skill] = { tier: "owned", outHash: hashContent(edited), templateHash: hashContent(edited) };
+    writeFilesLock(dir, { ...lock, schemaVersion: 4 });
+
+    const result = applyUpdate(dir, REPO_TEMPLATES, { oldTemplatesDir: oldTemplates });
+    expect([result.merged, result.written]).toEqual([[skill], []]);
+    expect(readFileSync(join(dir, skill), "utf8")).toContain("Local note.");
+  });
+
   it("promotes pristine module route loaders from owned to managed", () => {
     const oldTemplates = oldTemplatesCopy();
     const oldManifestPath = join(oldTemplates, "modules/admin-dashboard/module.manifest.json");
