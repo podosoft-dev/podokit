@@ -13,6 +13,7 @@ import {
 import {
   isProviderCapability,
   isProviderName,
+  PROVIDER_CAPABILITIES,
   type ProviderCapability,
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
@@ -84,6 +85,11 @@ export interface ModuleManifest {
   requiresCapabilities?: ProviderCapability[];
   /** Provider implementations supplied by this module. */
   provides?: Partial<Record<ProviderCapability, string>>;
+  /**
+   * The only providers this module works with, per capability, such as
+   * `{ "database": ["postgres"] }`. A capability left out takes any provider.
+   */
+  supportedProviders?: Partial<Record<ProviderCapability, string[]>>;
   /** Deployment restrictions introduced by this implementation. */
   runtimeConstraints?: ModuleRuntimeConstraints;
   targetApp: string;
@@ -279,6 +285,16 @@ function assertManifestVersion(name: string, manifest: ModuleManifest): void {
       throw new Error(`Module "${name}" declares invalid provider ${capability}=${String(provider)}.`);
     }
   }
+  for (const [capability, names] of Object.entries(manifest.supportedProviders ?? {})) {
+    if (
+      !isProviderCapability(capability)
+      || !Array.isArray(names)
+      || names.length === 0
+      || names.some((provider) => typeof provider !== "string" || !isProviderName(capability, provider))
+    ) {
+      throw new Error(`Module "${name}" declares invalid supportedProviders for ${capability}.`);
+    }
+  }
   try {
     parseApiPaths(manifest.apiPaths ?? [], "apiPaths", []);
   } catch (error) {
@@ -332,6 +348,30 @@ function requiredModules(
     providerModuleName(projectRoot, modulesDir, capability)
   );
   return [...new Set([...(manifest.requires ?? []), ...capabilities])];
+}
+
+/** The providers a module works with when the selected one is not among them. */
+export function unsupportedProvider(
+  manifest: ModuleManifest,
+  capability: ProviderCapability,
+  selected: string,
+): string[] | undefined {
+  const supported = manifest.supportedProviders?.[capability];
+  return supported && !supported.includes(selected) ? supported : undefined;
+}
+
+function assertSupportedProviders(projectRoot: string, name: string, manifest: ModuleManifest): void {
+  const selected = readProjectManifest(projectRoot)?.providers;
+  if (!selected) return;
+  for (const capability of PROVIDER_CAPABILITIES) {
+    const supported = unsupportedProvider(manifest, capability, selected[capability]);
+    if (!supported) continue;
+    throw new Error(
+      `Module "${name}" does not work with this project's ${capability} provider "${selected[capability]}"; ` +
+        `it supports ${supported.join(" or ")} only. Nothing was added. ` +
+        `podo provider set ${capability} ${supported[0]} --apply switches the project without moving its data.`,
+    );
+  }
 }
 
 function assertRequiredProjectFiles(
@@ -410,6 +450,7 @@ function assertModuleGraphPrerequisites(
   }
   const manifest = readModuleManifest(resolved.dir);
   assertManifestVersion(module, manifest);
+  assertSupportedProviders(projectRoot, module, manifest);
   assertRequiredProjectFiles(projectRoot, module, manifest);
   for (const required of requiredModules(projectRoot, modulesDir, manifest)) {
     assertModuleGraphPrerequisites(

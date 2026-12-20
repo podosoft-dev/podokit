@@ -14,6 +14,9 @@ bun install
 bun run --cwd apps/api migrate:all
 ```
 
+The module needs PostgreSQL: its migration and queries do not run on SQLite, so
+`podo add blog` refuses a project whose database provider is `sqlite`.
+
 The module uses the shadcn-svelte `textarea` from the application's
 `apps/web/src/lib/components/ui/` set. Projects generated before PodoKit shipped
 that component get it from `podo update --apply`; `podo add blog` stops with a

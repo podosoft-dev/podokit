@@ -14,7 +14,14 @@ import {
   type ProviderCapability,
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
-import { addModule, listModules, readModuleManifest, resolveModule } from "./add";
+import {
+  addModule,
+  listModules,
+  readModuleManifest,
+  resolveModule,
+  unresolvedModuleMessage,
+  unsupportedProvider,
+} from "./add";
 import {
   computeDrift,
   computeFilesLock,
@@ -110,6 +117,9 @@ export function planProviderChange(
   const manifest = requireManifest(projectRoot);
   const from = manifest.providers[capability];
   const changed = from !== provider;
+  if (changed && modulesDir) {
+    assertModulesSupport(projectRoot, modulesDir, manifest.modules, capability, provider);
+  }
   const sourcePath = join(projectRoot, PROVIDERS_SOURCE);
   const files = changed || !existsSync(sourcePath)
     ? [PROVIDERS_SOURCE, ".podokit/manifest.json", ".podokit/files.lock"]
@@ -138,6 +148,27 @@ export function planProviderChange(
         : []),
     ],
   };
+}
+
+/** Refuse a provider that an installed module does not work with. */
+function assertModulesSupport(
+  projectRoot: string,
+  modulesDir: string,
+  modules: { name: string; packageName?: string }[],
+  capability: ProviderCapability,
+  provider: string,
+): void {
+  for (const module of modules) {
+    const resolved = resolveModule(module.packageName ?? module.name, modulesDir, projectRoot);
+    if (!resolved) throw new Error(unresolvedModuleMessage(module, projectRoot));
+    const supported = unsupportedProvider(readModuleManifest(resolved.dir), capability, provider);
+    if (!supported) continue;
+    throw new Error(
+      `The installed module "${module.name}" does not work with the ${capability} provider "${provider}"; ` +
+        `it supports ${supported.join(" or ")} only. Nothing was changed. ` +
+        `To switch, remove the module first: podo remove ${module.name}.`,
+    );
+  }
 }
 
 function providerImplementationModule(

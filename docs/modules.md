@@ -29,6 +29,11 @@ and run API scripts as `bun run --cwd apps/api <script>`.
   overlay depends on newer generated baseline paths or source contracts; the CLI
   checks them before mutation and asks you to run
   `podo update --apply` when the project is stale,
+- may declare `supportedProviders` when it works with some
+  [providers](#provider-capabilities) only, such as `{ "database": ["postgres"] }`;
+  `podo add` refuses it in a project that selected another one, and
+  `podo provider set` refuses to switch away while it is installed, both before
+  writing anything,
 - may declare `apiPaths`, prefixes under `/api/` that its routes need sent
   straight to the API (see [Module direct API paths](#module-direct-api-paths)),
   and
@@ -94,7 +99,8 @@ flat comments, author ownership, and admin management. Posts start as private
 drafts. Authors manage drafts and published posts at `/blog/mine`, use **Show post**
 to control public visibility, and can edit or delete only their own posts and
 comments; admins can manage all content. Hiding and showing an existing post keeps
-its first publication time and public list position.
+its first publication time and public list position. It needs the `postgres`
+database provider; `podo add blog` refuses a project on SQLite.
 
 ```bash
 bun add --dev @podosoft/podokit-module-blog
@@ -126,7 +132,8 @@ Provider-neutral, privacy-aware web analytics with Google Analytics 4 as the
 first provider. The module adds anonymous page and application event collection,
 advanced Consent Mode v2, encrypted administrator configuration, aggregate
 traffic and key-event reports, and a realtime 30-minute visitor view. It never
-stores raw visitor events in the application database.
+stores raw visitor events in the application database. It needs the `postgres`
+database provider; `podo add analytics` refuses a project on SQLite.
 
 ```bash
 bun add --dev @podosoft/podokit-module-analytics
