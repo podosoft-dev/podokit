@@ -241,6 +241,7 @@ function changeProvider(
       modulesDir: options.modulesDir,
       podokitVersion: options.podokitVersion,
       fetchTemplates: options.fetchTemplates,
+      fetchModule: options.fetchModule,
     });
   }
 

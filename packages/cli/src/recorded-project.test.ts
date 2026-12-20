@@ -8,6 +8,7 @@ import { podokitVersion, readFilesLock, readManifest, walkFiles, writeFilesLock,
 import { hashFile } from "./file-content";
 import { generatedFiles } from "./owner-edits";
 import type { PreviousTemplates } from "./recorded-project";
+import { removeModule } from "./remove";
 import { applyUpdate, describeUnavailableModules, previewUpdate } from "./update";
 
 /**
@@ -249,13 +250,13 @@ describe("an external module whose release cannot be had", () => {
   const NAME = "@podosoft/podokit-module-blog";
   const BLOG = "apps/api/src/blog/blog.ts";
 
-  function publish(root: string, version: string): void {
+  function publish(root: string, version: string, declared: object = {}): void {
     const dir = join(root, "node_modules", NAME);
     mkdirSync(dirname(join(dir, "files", BLOG)), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: NAME, version }));
     writeFileSync(
       join(dir, "module.manifest.json"),
-      JSON.stringify({ manifestVersion: 1, name: "blog", description: "test", targetApp: "api" }),
+      JSON.stringify({ manifestVersion: 1, name: "blog", description: "test", targetApp: "api", ...declared }),
     );
     writeFileSync(join(dir, "files", BLOG), `// as of ${version}\nexport const blog = true;\n`);
   }
@@ -288,6 +289,35 @@ describe("an external module whose release cannot be had", () => {
     expect(result.kept.map(({ path }) => path)).toEqual([BLOG]);
     expect(result.unavailableModules).toEqual([`blog: no 0.1.0 of ${NAME}`]);
   });
+
+  it.each([["cannot", true], ["can", false]])(
+    "leaves the owner a package that its new release declares too, when the recorded one %s be had",
+    (_name, isMissing) => {
+      const API = "apps/api/package.json";
+      const declares = (names: string[]) => ({ dependencies: Object.fromEntries(names.map((name) => [name, "^1.0.0"])) });
+      const dir = project("1.1.0", []);
+      publish(dir, "0.1.0", declares(["blog-lib"]));
+      addModule({ projectRoot: dir, module: "blog", modulesDir: join(templates["1.1.0"]!, "modules"), fetchTemplates });
+      const pkg = JSON.parse(read(dir, API)) as Record<"dependencies" | "scripts", Record<string, string>>;
+      pkg.dependencies["owners-lib"] = "^1.0.0";
+      pkg.scripts.mine = "true";
+      writeFileSync(join(dir, API), `${JSON.stringify(pkg, null, 2)}\n`);
+      publish(dir, "0.2.0", declares(["blog-lib", "owners-lib"]));
+      const root = tmp();
+      publish(root, "0.1.0", declares(["blog-lib"]));
+
+      applyUpdate(dir, templates[INSTALLED]!, {
+        fetchTemplates,
+        fetchModule: () => {
+          if (isMissing) throw new Error("not in the registry");
+          return { root, cleanup: () => {} };
+        },
+      });
+      expect(readManifest(dir)!.modules[0]!.ownersBefore).toContain(`${API}: dependencies.owners-lib`);
+      removeModule({ projectRoot: dir, module: "blog", modulesDir: join(templates[INSTALLED]!, "modules"), fetchTemplates });
+      expect((JSON.parse(read(dir, API)) as typeof pkg).dependencies["owners-lib"]).toBe("^1.0.0");
+    },
+  );
 
   it("is merged over its recorded release when that can be had", () => {
     const dir = projectWithBlog();

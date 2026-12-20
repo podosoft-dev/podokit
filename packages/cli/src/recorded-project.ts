@@ -60,7 +60,7 @@ export interface RecordedProject {
    */
   doubt(path: string, recordedHash: string | undefined): string | null;
   /** The modules that the installed version stands in for, each with the reason. */
-  unavailable: string[];
+  unavailable: ReadonlyMap<string, string>;
 }
 
 /** The first line of an error, without the advice that follows it. */
@@ -192,7 +192,7 @@ function recordedTemplateVars(manifest: PodokitManifest): TemplateVars {
 interface RecordedModules {
   /** The directory of a module at the version the project has its files of. */
   dir(module: ManifestModule): string;
-  unavailable: string[];
+  unavailable: Map<string, string>;
   /** The paths of those modules, each with the reason. */
   uncertain: Map<string, string>;
   cleanup(): void;
@@ -217,7 +217,7 @@ function recordedModules(
 ): RecordedModules {
   const fetched = new Map<string, PreviousTemplates | Error>();
   const open: { cleanup(): void }[] = [];
-  const unavailable: string[] = [];
+  const unavailable = new Map<string, string>();
   const uncertain = new Map<string, string>();
 
   const templatesOf = (version: string): string => {
@@ -271,7 +271,7 @@ function recordedModules(
       } catch (error) {
         if (!installed) throw new Error(unresolvedModuleMessage(module, projectRoot));
         const reason = firstLine(error);
-        unavailable.push(`${module.name}: ${reason}`);
+        unavailable.set(module.name, reason);
         for (const path of modulePaths(installed.dir, manifestTemplateVars(manifest))) uncertain.set(path, reason);
         return installed.dir;
       }

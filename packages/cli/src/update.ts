@@ -725,7 +725,11 @@ interface CheckedPlan {
   falseRecords: FalseRecords;
   /** Why nobody can tell what was generated for a path; see `RecordedProject`. */
   doubts: Map<string, string>;
-  unavailableModules: string[];
+  unavailableModules: ReadonlyMap<string, string>;
+}
+
+function withReasons(modules: ReadonlyMap<string, string>): string[] {
+  return [...modules].map(([name, reason]) => `${name}: ${reason}`);
 }
 
 function doubtful(lock: FilesLock, recorded: RecordedProject): Map<string, string> {
@@ -765,7 +769,7 @@ function planChecked(projectRoot: string, templatesDir: string, options: ApplyOp
       oldTree: null,
       falseRecords: { edited: [], own: [] },
       doubts: new Map(),
-      unavailableModules: [],
+      unavailableModules: new Map(),
     };
   }
   const recorded = recordedProject(projectRoot, templatesDir, target, options);
@@ -784,7 +788,7 @@ function planChecked(projectRoot: string, templatesDir: string, options: ApplyOp
     plan: keepDoubtful(next, doubts, ["update", "merge", "remove", "keep"]),
     oldTree: recorded.tree,
     doubts,
-    unavailableModules: doubts.size || checked.falseRecords.own.length ? recorded.unavailable : [],
+    unavailableModules: doubts.size || checked.falseRecords.own.length ? recorded.unavailable : new Map(),
   };
 }
 
@@ -806,7 +810,7 @@ function withMergeBase(
     plan: keepDoubtful(checked.plan, doubts, ["merge"]),
     oldTree: recorded.tree,
     doubts,
-    unavailableModules: paths.some((path) => doubts.has(path)) ? recorded.unavailable : [],
+    unavailableModules: paths.some((path) => doubts.has(path)) ? recorded.unavailable : new Map(),
   };
 }
 
@@ -960,17 +964,22 @@ export function previewUpdate(
     checked = withMergeBase(projectRoot, templatesDir, options, checked);
   } catch (error) {
     if (options.oldTemplatesDir) throw error;
-    const { plan, falseRecords, unavailableModules } = checked;
-    return { plan, falseRecords, unavailableModules, mergesUnchecked: firstLine(error) };
+    const { plan, falseRecords } = checked;
+    return {
+      plan,
+      falseRecords,
+      unavailableModules: withReasons(checked.unavailableModules),
+      mergesUnchecked: firstLine(error),
+    };
   }
-  const { oldTree, falseRecords, unavailableModules } = checked;
+  const { oldTree, falseRecords } = checked;
   const { tree } = targetProject(projectRoot, templatesDir);
   const plan = oldTree ? resolveMerges(projectRoot, checked.plan, tree, oldTree) : checked.plan;
   const { oldTemplatesDir } = options;
   return {
     plan,
     falseRecords,
-    unavailableModules,
+    unavailableModules: withReasons(checked.unavailableModules),
     ...(oldTemplatesDir
       ? {
           upstream: oldTree
@@ -1060,14 +1069,15 @@ function updatedFilesLock(
  * Adds to each module what its new version declares for the first time and the owner
  * has already, as `podo add` records it. Only an edited package.json can hold such a
  * package, and merging that one needs the old tree. A module without a record stays
- * without: for it nobody knows what the owner had.
+ * without: for it nobody knows what the owner had. Where the installed version of a
+ * module stands in for its own, the old tree does not tell what the new one adds.
  */
 function withOwnersEntries(
   projectRoot: string,
   templatesDir: string,
   manifest: PodokitManifest,
   modules: ManifestModule[],
-  oldTree: VfsTree | null,
+  { oldTree, doubts, unavailableModules }: CheckedPlan,
 ): ManifestModule[] {
   if (!oldTree) return modules;
   return modules.map((module) => {
@@ -1075,7 +1085,9 @@ function withOwnersEntries(
     const resolved = resolveModule(module.packageName ?? module.name, join(templatesDir, "modules"), projectRoot);
     if (!resolved) return module;
     const declared = readModuleManifest(resolved.dir, manifestTemplateVars(manifest));
-    const entries = ownersEntries(projectRoot, oldTree, declared);
+    const entries = ownersEntries(projectRoot, oldTree, declared, (file) =>
+      unavailableModules.has(module.name) && doubts.has(file)
+    );
     return { ...module, ownersBefore: [...new Set([...module.ownersBefore, ...entries])] };
   });
 }
@@ -1111,12 +1123,13 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
         "Install at least the recorded version (for example bun install), then run podo update again.",
     );
   }
-  const { plan, lock: previousLock, oldTree, falseRecords, doubts, unavailableModules } = withMergeBase(
+  const checked = withMergeBase(
     projectRoot,
     templatesDir,
     options,
     planChecked(projectRoot, templatesDir, options, unchecked),
   );
+  const { plan, lock: previousLock, oldTree, falseRecords, doubts, unavailableModules } = checked;
   const { modules } = targetModules(
     projectRoot,
     templatesDir,
@@ -1176,7 +1189,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     }
   }
 
-  const recordedModules = withOwnersEntries(projectRoot, templatesDir, manifest, modules, oldTree);
+  const recordedModules = withOwnersEntries(projectRoot, templatesDir, manifest, modules, checked);
 
   const result: ApplyResult = {
     addedModules: plan.addedModules.map((module) => module.name),
@@ -1189,7 +1202,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     kept: [],
     apiPaths: { changed: [], skipped: [] },
     falseRecords,
-    unavailableModules,
+    unavailableModules: withReasons(unavailableModules),
   };
 
   const pending: string[] = [];

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@podosoft/podokit-template-engine";
 import { modulePackageOverlays, type ModuleManifest } from "./add";
@@ -6,7 +6,7 @@ import { renderProjectTemplate } from "./assemble";
 import { editableText } from "./file-content";
 import { FILES_LOCK_SCHEMA_VERSION, type LockSnapshot } from "./lockfile";
 import type { StagedProject } from "./owner-edits";
-import { parseProjectJson } from "./project-files";
+import { parseProjectJson, readProjectFile } from "./project-files";
 
 /**
  * The entries of the files that the template, the modules, and the owner share:
@@ -71,20 +71,25 @@ function treeEntries(tree: VfsTree): string[] {
 /**
  * What a module declares and the owner has already, when PodoKit generated the
  * project as given until now. `podo add` and `podo update` record it before they
- * write, because nothing tells the two apart afterwards.
+ * write, because nothing tells the two apart afterwards. In a file that is in
+ * doubt nobody knows what PodoKit generated, so all of it counts as the owner's.
  */
 export function ownersEntries(
   projectRoot: string,
   project: GeneratedProject | VfsTree,
   module: ModuleManifest,
+  isInDoubt: (file: string) => boolean = () => false,
 ): string[] {
   const generated = project instanceof Map ? new Set(treeEntries(project)) : generatedEntries(project);
-  const present = new Set(
+  const owners = new Set(
     [ENV_EXAMPLE, ...[...modulePackageOverlays(module).keys()].map(appPackage)]
       .filter((file) => existsSync(join(projectRoot, file)))
-      .flatMap((file) => entriesOf(file, editableText(file, readFileSync(join(projectRoot, file))))),
+      .flatMap((file) =>
+        entriesOf(file, editableText(file, readProjectFile(projectRoot, file)))
+          .filter((entry) => isInDoubt(file) || !generated.has(entry))
+      ),
   );
-  return declaredEntries(module).filter((entry) => present.has(entry) && !generated.has(entry));
+  return declaredEntries(module).filter((entry) => owners.has(entry));
 }
 
 /** A package or script that stays although the module that declares it goes. */
