@@ -1,15 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
+  migrateAccounts,
   migrateLegacyAccountIssuers,
   migrateSqliteLegacyAccountIssuers,
   type AccountIssuerMigrationClient,
+  type AccountIssuerMigrationResult,
 } from "./account-issuer-migration";
 
 class AccountClient implements AccountIssuerMigrationClient {
   readonly statements: string[] = [];
   released = false;
-  constructor(private readonly table = true, private readonly issuer = true, private readonly collisions = 0) {}
+  constructor(public table = true, private readonly issuer = true, private readonly collisions = 0) {}
   async query<Row extends Record<string, unknown>>(sql: string): Promise<readonly Row[]> {
     this.statements.push(sql.trim());
     if (sql.includes("to_regclass")) return [{ exists: this.table }] as unknown as Row[];
@@ -20,7 +22,7 @@ class AccountClient implements AccountIssuerMigrationClient {
   release(): void { this.released = true; }
 }
 
-async function migrate(client: AccountClient): Promise<string> {
+async function migrate(client: AccountClient): Promise<AccountIssuerMigrationResult> {
   return migrateLegacyAccountIssuers({ connect: async (): Promise<AccountIssuerMigrationClient> => client });
 }
 
@@ -63,6 +65,30 @@ describe("Better Auth account identity cleanup", () => {
     const database = new Database(":memory:");
     try { expect(migrateSqliteLegacyAccountIssuers(database)).toBe("absent"); }
     finally { database.close(); }
+  });
+  const UNIQUE_INDEX = 'CREATE UNIQUE INDEX IF NOT EXISTS "account_providerId_accountId_uidx"';
+  it("adds the unique index to a new PostgreSQL database in one go", async (): Promise<void> => {
+    const client = new AccountClient(false);
+    await migrateAccounts(() => migrate(client), async () => { client.table = true; });
+    expect(client.statements.filter((sql) => sql.startsWith(UNIQUE_INDEX))).toHaveLength(1);
+  });
+  it("migrates the accounts of an existing PostgreSQL database once, before Better Auth", async (): Promise<void> => {
+    const client = new AccountClient();
+    let before: string[] = [];
+    await migrateAccounts(() => migrate(client), async () => { before = [...client.statements]; });
+    expect(client.statements).toEqual(before);
+    expect(before.filter((sql) => sql.startsWith(UNIQUE_INDEX))).toHaveLength(1);
+  });
+  it("adds the unique index to a new SQLite database in one go", async (): Promise<void> => {
+    const database = new Database(":memory:");
+    const insert = (id: string): void => { database.run("INSERT INTO account VALUES (?, 'github', 'user')", [id]); };
+    try {
+      await migrateAccounts(async () => migrateSqliteLegacyAccountIssuers(database), async () => {
+        database.run('CREATE TABLE account (id text PRIMARY KEY, "providerId" text NOT NULL, "accountId" text NOT NULL)');
+      });
+      insert("first");
+      expect(() => insert("second")).toThrow("UNIQUE constraint failed");
+    } finally { database.close(); }
   });
   it("preserves SQLite accounts, accepts new rows without issuer, and can rerun", (): void => {
     const database = legacyDatabase();

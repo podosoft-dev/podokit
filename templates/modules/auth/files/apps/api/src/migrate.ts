@@ -9,6 +9,7 @@ import type { Pool } from "pg";
 import { auth } from "./auth/auth";
 import { closeAuthDatabase, postgresPool, sqliteDatabase } from "./auth/db";
 import {
+  migrateAccounts,
   migrateLegacyAccountIssuers,
   migrateSqliteLegacyAccountIssuers,
   postgresAccountIssuerMigrationDatabase,
@@ -20,10 +21,12 @@ import { type MigrationLock, withMigrationLock } from "./database/migration-lock
 import { inSqliteMigrationTransaction, runSqliteMigrations, whenSqliteIsFree } from "./database/sqlite-migrator";
 
 async function migratePostgres(pool: Pool, lock: MigrationLock): Promise<void> {
-  await migrateLegacyAccountIssuers(postgresAccountIssuerMigrationDatabase(pool));
-  await lock.keep();
-  await migrateAuthSchema();
-  await lock.keep();
+  const accounts = postgresAccountIssuerMigrationDatabase(pool);
+  await migrateAccounts(() => migrateLegacyAccountIssuers(accounts), async () => {
+    await lock.keep();
+    await migrateAuthSchema();
+    await lock.keep();
+  });
   const { appDataSource: dataSource, appMigrations } = await import("./database/data-source.js");
   await dataSource.initialize();
   try {
@@ -35,9 +38,11 @@ async function migratePostgres(pool: Pool, lock: MigrationLock): Promise<void> {
 }
 
 async function migrateSqlite(database: SqliteDatabase): Promise<void> {
-  await whenSqliteIsFree(() => migrateSqliteLegacyAccountIssuers(database));
-  // Better Auth queries through the same handle, so its steps are in the transaction.
-  await inSqliteMigrationTransaction(database, migrateAuthSchema);
+  await migrateAccounts(
+    () => whenSqliteIsFree(() => migrateSqliteLegacyAccountIssuers(database)),
+    // Better Auth queries through the same handle, so its steps are in the transaction.
+    () => inSqliteMigrationTransaction(database, migrateAuthSchema),
+  );
   reportApplied(await runSqliteMigrations(database));
 }
 

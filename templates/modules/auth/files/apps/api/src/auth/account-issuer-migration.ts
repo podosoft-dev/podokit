@@ -42,6 +42,19 @@ export function postgresAccountIssuerMigrationDatabase(pool: Pool): AccountIssue
   };
 }
 
+/**
+ * Runs the account migration and then Better Auth's own. In a new database the latter creates the
+ * table, so the account migration, which adds the unique index, runs once more after it.
+ */
+export async function migrateAccounts(
+  migrateIdentities: () => Promise<AccountIssuerMigrationResult>,
+  migrateAuthSchema: () => Promise<void>,
+): Promise<void> {
+  const result = await migrateIdentities();
+  await migrateAuthSchema();
+  if (result === "absent") await migrateIdentities();
+}
+
 /** Relax the obsolete 1.7.0-1.7.2 issuer schema for Better Auth 1.7.3 and later. */
 export async function migrateLegacyAccountIssuers(
   database: AccountIssuerMigrationDatabase,

@@ -87,26 +87,40 @@ describe("src/migrate.ts without a reachable database", () => {
   });
 });
 
-describe("two migrate:all commands at the same time", () => {
-  // This applies the migrations of every installed module, and some modules have migrations for PostgreSQL only.
-  it.skipIf(PROVIDERS.database !== "sqlite")("both succeed on a new SQLite database and create each auth table once", async () => {
-    const root = mkdtempSync(join(tmpdir(), "migrate-together-"));
-    const run = async (): Promise<{ code: number; output: string }> => {
-      const child = Bun.spawn([process.execPath, "scripts/run-migrations.mjs"], {
-        cwd: API,
-        env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(root, "app.sqlite")}` },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      return { code, output: stdout + stderr };
-    };
+// These apply the migrations of every installed module, and some modules have migrations for PostgreSQL only.
+describe("migrate:all on a new SQLite database", () => {
+  async function run(root: string): Promise<{ code: number; output: string }> {
+    const child = Bun.spawn([process.execPath, "scripts/run-migrations.mjs"], {
+      cwd: API,
+      env: { ...process.env, DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(root, "app.sqlite")}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { code, output: stdout + stderr };
+  }
+
+  it.skipIf(PROVIDERS.database !== "sqlite")("makes a second account of the same identity impossible the first time it runs", async () => {
+    const root = mkdtempSync(join(tmpdir(), "migrate-once-"));
     try {
-      const both = await Promise.all([run(), run()]);
+      expect(await run(root)).toMatchObject({ code: 0 });
+      const database = new Database(join(root, "app.sqlite"), { readonly: true });
+      const indexes = database.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE tbl_name = 'account'").all();
+      database.close();
+      expect(indexes.map(({ name }) => name)).toContain("account_providerId_accountId_uidx");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(PROVIDERS.database !== "sqlite")("lets two commands at the same time both succeed and creates each auth table once", async () => {
+    const root = mkdtempSync(join(tmpdir(), "migrate-together-"));
+    try {
+      const both = await Promise.all([run(root), run(root)]);
       const failures = both.flatMap(({ code, output }) => code === 0 ? [] : [output]);
       expect(failures).toEqual([]);
       expect(both.filter(({ output }) => output.includes("Created auth tables: "))).toHaveLength(1);
