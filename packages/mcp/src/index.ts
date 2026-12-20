@@ -15,6 +15,7 @@ import {
   create,
   describeApiPaths,
   describeDeploymentTarget,
+  describeUpdatePreview,
   diff,
   doctor,
   doctorAnyDeployment,
@@ -26,9 +27,8 @@ import {
   listAnyDeploymentProfiles,
   listModules,
   planAnyDeployment,
-  planUpdate,
+  previewUpdate,
   status,
-  summarize,
   TEMPLATES,
   verifyAnyDeployment,
 } from "@podosoft/podokit";
@@ -173,23 +173,14 @@ server.registerTool(
   "preview_update",
   {
     description:
-      "Preview what updating the project to this PodoKit version would change, without applying it (= `podo update` dry-run).",
+      "Preview what updating the project to this PodoKit version would change, without applying it (= `podo update` dry-run). Installs the project's earlier PodoKit version from npm into a temporary directory when it needs it to find the user's edits.",
     inputSchema: projectDirSchema,
   },
   async ({ projectDir }) => {
-    const r = inProject(projectDir, (dir) => {
-      const plan = planUpdate(dir, builtinTemplatesDir());
-      return { plan, counts: summarize(plan) };
-    });
-    if ("content" in r) return r;
-    const { plan, counts } = r;
-    const apiPaths = describeApiPaths(plan.apiPaths, "add");
-    return text(
-      `${plan.fromVersion} -> ${plan.toVersion} (template: ${plan.template})\n` +
-        `changes: ${JSON.stringify(counts)}\n` +
-        plan.changes.map((c) => `  ${c.action}\t${c.path}`).join("\n") +
-        (apiPaths.length ? `\nDirect API paths to add:\n${apiPaths.join("\n")}` : ""),
+    const r = inProject(projectDir, (dir) =>
+      describeUpdatePreview(dir, previewUpdate(dir, builtinTemplatesDir())),
     );
+    return typeof r === "string" ? text(r) : r;
   },
 );
 

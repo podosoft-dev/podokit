@@ -1,13 +1,16 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const server = join(here, "..", "dist", "index.js");
+const cli = join(here, "..", "..", "cli", "dist", "index.js");
 
 type TextResult = { content: { text: string }[]; isError?: boolean };
 
@@ -155,6 +158,41 @@ describe("podokit-mcp server", () => {
     expect(preview.isError ?? false).toBe(false);
     expect(preview.content[0].text).toContain("Direct API paths to add:");
     expect(preview.content[0].text).toContain("/api/files/uploads/");
+  });
+
+  it("preview_update finds the edits that an older lock names as generated, as podo update does", async () => {
+    const target = mkdtempSync(join(tmpdir(), "mcp-old-lock-")) + "/app";
+    tmpDirs.push(target);
+    await client.callTool({ name: "create_project", arguments: { name: "app", template: "fullstack", targetDir: target } });
+    const main = "apps/api/src/main.ts";
+    const own = "apps/api/src/orders/orders.ts";
+    writeFileSync(join(target, main), `${readFileSync(join(target, main), "utf8")}// the owner's edit\n`);
+    mkdirSync(dirname(join(target, own)), { recursive: true });
+    writeFileSync(join(target, own), "export const orders = [];\n");
+    const lockPath = join(target, ".podokit", "files.lock");
+    const lock = JSON.parse(readFileSync(lockPath, "utf8")) as { files: Record<string, { tier: string; outHash: string }> };
+    for (const path of [main, own]) {
+      const outHash = `sha256:${createHash("sha256").update(readFileSync(join(target, path))).digest("hex")}`;
+      lock.files[path] = { tier: "managed", outHash };
+    }
+    writeFileSync(lockPath, `${JSON.stringify({ ...lock, schemaVersion: 4 }, null, 2)}\n`);
+
+    // Without npm and Bun the templates that came with this version serve, so nothing is downloaded.
+    const env = { PATH: join(target, "..", "no-commands") };
+    const offline = new Client({ name: "test", version: "0" });
+    await offline.connect(new StdioClientTransport({ command: process.execPath, args: [server], env }));
+    const preview = (await offline.callTool({
+      name: "preview_update",
+      arguments: { projectDir: target },
+    })) as TextResult;
+    await offline.close();
+
+    expect(preview.isError ?? false).toBe(false);
+    const report = preview.content[0].text;
+    expect(report).toContain(`  keep      ${main}  (edited locally`);
+    expect(report).toContain(`  edited    ${main}\n  your own  ${own}\n`);
+    expect(report).not.toMatch(/^ {2}(update|remove) /m);
+    expect(report).toBe(execFileSync(process.execPath, [cli, "update"], { cwd: target, env, encoding: "utf8" }));
   });
 
   it("list_modules returns the available modules", async () => {
