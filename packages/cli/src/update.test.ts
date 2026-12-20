@@ -729,7 +729,7 @@ describe("applyUpdate", () => {
       managedOverrides: string[];
     };
     expect(manifest.schemaVersion).toBe(4);
-    expect(readFilesLock(project)?.schemaVersion).toBe(4);
+    expect(readFilesLock(project)?.schemaVersion).toBe(5);
     expect(
       manifest.modules.find((module) => module.name === "admin-dashboard")
         ?.appliedMigrations,

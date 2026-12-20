@@ -24,13 +24,12 @@ import {
 } from "./add";
 import {
   computeDrift,
-  computeFilesLock,
   filesLockPath,
-  keepTemplateHashes,
   manifestPath,
+  nextFilesLock,
   providerTemplateVars,
-  readFilesLock,
   readManifest,
+  snapshotLock,
   writeFilesLock,
   writeManifest,
 } from "./lockfile";
@@ -223,7 +222,7 @@ export function applyProviderChange(
     [manifestFile, readFileSync(manifestFile, "utf8")],
     [lockFile, existsSync(lockFile) ? readFileSync(lockFile, "utf8") : null],
   ]);
-  const previousLock = readFilesLock(projectRoot);
+  const lockSnapshot = snapshotLock(projectRoot);
   const temporary = `${sourcePath}.podokit-provider-${process.pid}`;
 
   try {
@@ -234,10 +233,7 @@ export function applyProviderChange(
     writeManifest(projectRoot, manifest);
     writeFilesLock(
       projectRoot,
-      keepTemplateHashes(
-        computeFilesLock(projectRoot, manifest.ownedGlobs, manifest.managedOverrides ?? []),
-        previousLock,
-      ),
+      nextFilesLock(projectRoot, manifest, lockSnapshot, { replaced: [PROVIDERS_SOURCE] }),
     );
   } catch (error) {
     rmSync(temporary, { force: true });

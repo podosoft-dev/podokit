@@ -2751,7 +2751,7 @@ after its own and before the danger zone; `notifier` adds *Notifications* there.
 `podo remove <module>` is the inverse of `podo add`: it un-wires the module's
 marker injections, deletes the files it added, prunes the `package.json`
 dependencies/scripts and `.env.example` lines it introduced, and drops it from
-`.podokit/manifest.json` (recomputing the lock).
+`.podokit/manifest.json` and the lock.
 
 It is deliberately conservative:
 

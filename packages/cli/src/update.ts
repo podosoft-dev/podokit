@@ -16,6 +16,7 @@ import {
   computeFilesLock,
   DEFAULT_MANAGED_OVERRIDES,
   DEFAULT_OWNED_GLOBS,
+  FILES_LOCK_SCHEMA_VERSION,
   matchGlob,
   manifestTemplateVars,
   podokitVersion,
@@ -25,6 +26,7 @@ import {
   writeFilesLock,
   writeManifest,
   type Tier,
+  type FileEntry,
   type FilesLock,
   type ManifestModule,
   type PodokitManifest,
@@ -34,6 +36,8 @@ import { BUN_VERSION, type Toolchain } from "./toolchain";
 import { NotAProjectError } from "./inspect";
 import { retiredClientAddressKeys } from "./deploy-schema";
 import {
+  listModules,
+  modulePackageOverlays,
   readModuleManifest,
   resolveModule,
   selectedProviderModule,
@@ -367,6 +371,8 @@ export interface PlanOptions {
   forceManagedPaths?: string[];
   /** Restrict planning to selected paths, used by focused conversions. */
   onlyPaths?: string[];
+  /** Plan with this lock instead of the project's; see `checkRecords`. */
+  lock?: FilesLock;
 }
 
 /** The project as the installed CLI's templates would generate it. */
@@ -428,7 +434,7 @@ export function planUpdate(
 ): UpdatePlan {
   const {
     manifest,
-    lock,
+    lock: recordedLock,
     modules,
     addedModules: added,
     moduleDowngrades,
@@ -436,6 +442,7 @@ export function planUpdate(
     ownedGlobs,
     managedOverrides,
   } = targetProject(projectRoot, templatesDir, options.targetAnswers);
+  const lock = options.lock ?? recordedLock;
   const pendingMigrations = collectPendingMigrations(
     projectRoot,
     templatesDir,
@@ -659,6 +666,16 @@ export interface ApplyResult {
   kept: KeptFile[];
   /** Direct API paths added to `.podokit/dev.json` and deployment profiles. */
   apiPaths: ApiPathResult;
+  /** Files that the lock of an earlier version took for generated. */
+  falseRecords: FalseRecords;
+}
+
+/** Files that a lock before version 5 names as generated although the owner wrote them. */
+export interface FalseRecords {
+  /** Generated files with the owner's edits. */
+  edited: string[];
+  /** Files of the application, which PodoKit never generated. */
+  own: string[];
 }
 
 export interface KeptFile {
@@ -741,6 +758,27 @@ function mergeBaseTemplates(
         `the version this project was last generated or updated with:\n${paths
           .map((path) => `  - ${path}`)
           .join("\n")}\n` +
+        "Nothing was written. Check npm registry access, or pass that version's templates with --from <dir>.",
+    );
+  }
+}
+
+/**
+ * The templates to check a lock of an earlier version against. The installed
+ * ones are no proof between equal version numbers, because another build may have
+ * generated the project; they serve when that version cannot be fetched.
+ */
+function recordedTemplates(recordedVersion: string, templatesDir: string, options: ApplyOptions): PreviousTemplates {
+  if (options.oldTemplatesDir) return { dir: options.oldTemplatesDir, cleanup: () => {} };
+  try {
+    return (options.fetchTemplates ?? publishedTemplates)(recordedVersion);
+  } catch (error) {
+    if (recordedVersion === podokitVersion()) return { dir: templatesDir, cleanup: () => {} };
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)}\n` +
+        `PodoKit 1.16.1 or earlier wrote this project's lock. Its podo provider set and podo remove recorded files ` +
+        `you edited, and files of your own, as generated, so this update needs the templates of ${recordedVersion} ` +
+        "to tell which ones it may write.\n" +
         "Nothing was written. Check npm registry access, or pass that version's templates with --from <dir>.",
     );
   }
@@ -844,6 +882,136 @@ function previousTree(
   }
 }
 
+/**
+ * Up to 1.16.1 `podo remove` also took out packages that the template declares
+ * itself, such as pino with the logging module, and recorded the result. Takes
+ * those out of the old tree too, so that the update puts them back instead of
+ * taking their absence for an edit.
+ */
+function forgetRemovedPackages(
+  projectRoot: string,
+  { files }: FilesLock,
+  installed: ManifestModule[],
+  oldTemplatesDir: string,
+  oldTree: VfsTree,
+): void {
+  const removed = new Map<string, Set<string>>();
+  const modulesDir = join(oldTemplatesDir, "modules");
+  for (const { name } of listModules(modulesDir)) {
+    if (installed.some((module) => module.name === name)) continue;
+    for (const [app, overlay] of modulePackageOverlays(readModuleManifest(join(modulesDir, name)))) {
+      const path = `apps/${app}/package.json`;
+      const packages = Object.keys({ ...overlay.dependencies, ...overlay.devDependencies });
+      removed.set(path, new Set([...(removed.get(path) ?? []), ...packages]));
+    }
+  }
+  for (const [path, packages] of removed) {
+    const generated = treeText(oldTree, path);
+    const current = packageDependencies(diskContent(projectRoot, path));
+    if (generated === null || !current || files[path]?.outHash === hashContent(generated)) continue;
+    const base = JSON.parse(generated) as PackageDependencies;
+    for (const declared of [base.dependencies, base.devDependencies]) {
+      for (const name of Object.keys(declared ?? {})) {
+        if (packages.has(name) && !current.has(name)) delete declared?.[name];
+      }
+    }
+    oldTree.set(path, { content: `${JSON.stringify(base, null, 2)}\n`, text: true });
+  }
+}
+
+interface PackageDependencies {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+}
+
+/** The packages a package.json names, or null when there is none that can be read. */
+function packageDependencies(content: string | Buffer | null): Set<string> | null {
+  if (content === null) return null;
+  try {
+    const { dependencies, devDependencies } = JSON.parse(content.toString()) as PackageDependencies;
+    return new Set(Object.keys({ ...dependencies, ...devDependencies }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A lock before version 5 with its false records corrected, given the templates
+ * it came from. A file counts as edited when the lock takes what is on disk for
+ * generated and those templates generate something else. When they do not
+ * generate it at all, it is the application's, and its record goes. An owned seed
+ * that is neither recorded nor on disk is one the owner deleted.
+ */
+function checkRecords(
+  projectRoot: string,
+  lock: FilesLock,
+  oldTree: VfsTree,
+  isOwned: (path: string, content: string | Buffer) => boolean,
+): { lock: FilesLock; falseRecords: FalseRecords } {
+  const files: Record<string, FileEntry> = {};
+  const falseRecords: FalseRecords = { edited: [], own: [] };
+  for (const [path, entry] of Object.entries(lock.files)) {
+    files[path] = entry;
+    if (entry.tier === "owned") continue;
+    const disk = diskContent(projectRoot, path);
+    if (disk === null || hashContent(disk) !== entry.outHash) continue;
+    const generated = oldTree.get(path);
+    if (!generated) {
+      delete files[path];
+      falseRecords.own.push(path);
+    } else if (hashContent(generated.content) !== entry.outHash) {
+      files[path] = { ...entry, outHash: hashContent(generated.content) };
+      falseRecords.edited.push(path);
+    }
+  }
+  for (const [path, { content }] of oldTree) {
+    if (files[path] || existsSync(join(projectRoot, path)) || !isOwned(path, content)) continue;
+    files[path] = { tier: "owned", outHash: hashContent(content), templateHash: hashContent(content) };
+  }
+  return { lock: { schemaVersion: FILES_LOCK_SCHEMA_VERSION, files }, falseRecords };
+}
+
+interface CheckedPlan {
+  plan: UpdatePlan;
+  lock: FilesLock;
+  /** What the recorded version generated, when the lock had to be checked. */
+  oldTree: VfsTree | null;
+  falseRecords: FalseRecords;
+}
+
+/** The plan, made with a lock whose records are true. */
+function planChecked(projectRoot: string, templatesDir: string, options: ApplyOptions, plan: UpdatePlan): CheckedPlan {
+  const { manifest, lock, ownedGlobs, managedOverrides } = targetProject(projectRoot, templatesDir, options.targetAnswers);
+  // Only these rest on the record that a file is as PodoKit generated it.
+  const trusting = plan.changes.some((change) =>
+    change.action === "update" || change.action === "remove" || change.action === "move"
+    || (change.action === "add" && change.tier === "owned")
+  );
+  if (lock.schemaVersion >= FILES_LOCK_SCHEMA_VERSION || !trusting) {
+    return { plan, lock, oldTree: null, falseRecords: { edited: [], own: [] } };
+  }
+  const base = recordedTemplates(manifest.podokitVersion, templatesDir, options);
+  try {
+    const oldTree = previousTree(projectRoot, manifest, base.dir, options.oldExternalModulesRoot);
+    forgetRemovedPackages(projectRoot, lock, manifest.modules, base.dir, oldTree);
+    const checked = checkRecords(projectRoot, lock, oldTree, (path, content) =>
+      classifyTier(path, content, ownedGlobs, managedOverrides) === "owned"
+    );
+    return {
+      ...checked,
+      oldTree,
+      plan: planUpdate(projectRoot, templatesDir, {
+        targetAnswers: options.targetAnswers,
+        forceManagedPaths: options.forceManagedPaths,
+        onlyPaths: options.onlyPaths,
+        lock: checked.lock,
+      }),
+    };
+  } finally {
+    base.cleanup();
+  }
+}
+
 export interface UpstreamChange {
   path: string;
   /** Unified diff from the previous template to the new one; empty when the
@@ -909,12 +1077,15 @@ export function predictMerges(
   oldExternalModulesRoot?: string,
 ): UpdatePlan {
   if (!plan.changes.some((change) => change.action === "merge")) return plan;
-  const target = targetProject(projectRoot, templatesDir);
-  const oldTree = previousTree(projectRoot, target.manifest, oldTemplatesDir, oldExternalModulesRoot);
+  const { manifest, tree } = targetProject(projectRoot, templatesDir);
+  return resolveMerges(projectRoot, plan, tree, previousTree(projectRoot, manifest, oldTemplatesDir, oldExternalModulesRoot));
+}
+
+function resolveMerges(projectRoot: string, plan: UpdatePlan, newTree: VfsTree, oldTree: VfsTree): UpdatePlan {
   return {
     ...plan,
     changes: plan.changes.map((change): FileChange => {
-      const next = change.action === "merge" ? treeText(target.tree, change.path) : null;
+      const next = change.action === "merge" ? treeText(newTree, change.path) : null;
       if (next === null) return change;
       const merge = mergeEdited(projectRoot, change.path, next, oldTree);
       if ("keep" in merge) return { ...change, action: "keep", note: merge.keep };
@@ -929,6 +1100,9 @@ export interface UpdatePreview {
   plan: UpdatePlan;
   /** Why the merges in the plan were not checked; unset when they were, or when there are none. */
   mergesUnchecked?: string;
+  /** Why the lock of an earlier version was not checked for false records; see `checkRecords`. */
+  recordsUnchecked?: string;
+  falseRecords: FalseRecords;
 }
 
 /**
@@ -943,20 +1117,41 @@ export function previewUpdate(
   templatesDir: string,
   options: Pick<ApplyOptions, "oldTemplatesDir" | "fetchTemplates" | "oldExternalModulesRoot"> = {},
 ): UpdatePreview {
-  const plan = planUpdate(projectRoot, templatesDir);
+  const unchecked = planUpdate(projectRoot, templatesDir);
+  let checked: CheckedPlan;
+  try {
+    checked = planChecked(projectRoot, templatesDir, options, unchecked);
+  } catch (error) {
+    if (options.oldTemplatesDir) throw error;
+    const reason = firstLine(error);
+    return {
+      plan: unchecked,
+      recordsUnchecked: reason,
+      falseRecords: { edited: [], own: [] },
+      ...(unchecked.changes.some((change) => change.action === "merge") ? { mergesUnchecked: reason } : {}),
+    };
+  }
+  const { plan, oldTree, falseRecords } = checked;
+  if (oldTree) {
+    const { tree } = targetProject(projectRoot, templatesDir);
+    return { plan: resolveMerges(projectRoot, plan, tree, oldTree), falseRecords };
+  }
   const mergePaths = plan.changes.filter((change) => change.action === "merge").map((change) => change.path);
-  if (!mergePaths.length) return { plan };
+  if (!mergePaths.length) return { plan, falseRecords };
   let base: PreviousTemplates;
   try {
     base = mergeBaseTemplates(plan.fromVersion, templatesDir, options, mergePaths);
   } catch (error) {
-    return { plan, mergesUnchecked: firstLine(error) };
+    return { plan, falseRecords, mergesUnchecked: firstLine(error) };
   }
   try {
-    return { plan: predictMerges(projectRoot, templatesDir, plan, base.dir, options.oldExternalModulesRoot) };
+    return {
+      plan: predictMerges(projectRoot, templatesDir, plan, base.dir, options.oldExternalModulesRoot),
+      falseRecords,
+    };
   } catch (error) {
     if (options.oldTemplatesDir) throw error;
-    return { plan, mergesUnchecked: firstLine(error) };
+    return { plan, falseRecords, mergesUnchecked: firstLine(error) };
   } finally {
     base.cleanup();
   }
@@ -989,6 +1184,8 @@ function updatedFilesLock(
   onlyPaths?: string[],
 ): FilesLock {
   const next = computeFilesLock(projectRoot, ownedGlobs, managedOverrides);
+  // The paths left out stay as an earlier version may have recorded them.
+  if (onlyPaths) next.schemaVersion = previous.schemaVersion;
 
   for (const [path, entry] of Object.entries(next.files)) {
     if (onlyPaths && !onlyPaths.some((glob) => matchGlob(path, glob))) {
@@ -1058,19 +1255,20 @@ export function applyUpdate(
   options: ApplyOptions = {},
 ): ApplyResult {
   const manifest = readManifest(projectRoot);
-  const previousLock = readFilesLock(projectRoot);
-  if (!manifest || !previousLock) throw new NotAProjectError();
-  const plan = planUpdate(projectRoot, templatesDir, {
+  if (!manifest || !readFilesLock(projectRoot)) throw new NotAProjectError();
+  const unchecked = planUpdate(projectRoot, templatesDir, {
     targetAnswers: options.targetAnswers,
     forceManagedPaths: options.forceManagedPaths,
     onlyPaths: options.onlyPaths,
   });
-  if (plan.moduleDowngrades.length) {
+  if (unchecked.moduleDowngrades.length) {
     throw new Error(
-      `Refusing to downgrade external modules:\n${describeDowngrades(plan.moduleDowngrades)}\n` +
+      `Refusing to downgrade external modules:\n${describeDowngrades(unchecked.moduleDowngrades)}\n` +
         "Install at least the recorded version (for example bun install), then run podo update again.",
     );
   }
+  const checked = planChecked(projectRoot, templatesDir, options, unchecked);
+  const { plan, lock: previousLock, falseRecords } = checked;
   const { modules } = targetModules(
     projectRoot,
     templatesDir,
@@ -1118,8 +1316,8 @@ export function applyUpdate(
   const mergePaths = plan.changes
     .filter((change) => change.action === "merge" && treeText(newTree, change.path) !== null)
     .map((change) => change.path);
-  let oldTree: VfsTree | null = null;
-  if (mergePaths.length) {
+  let { oldTree } = checked;
+  if (mergePaths.length && !oldTree) {
     const base = mergeBaseTemplates(manifest.podokitVersion, templatesDir, options, mergePaths);
     try {
       oldTree = previousTree(projectRoot, manifest, base.dir, options.oldExternalModulesRoot);
@@ -1155,6 +1353,7 @@ export function applyUpdate(
     review: plan.changes.filter((change) => change.action === "review").map((change) => change.path),
     kept: [],
     apiPaths: { changed: [], skipped: [] },
+    falseRecords,
   };
 
   const pending: string[] = [];
@@ -1249,6 +1448,21 @@ export function applyUpdate(
     podokitVersion: podokitVersion(),
   });
   return result;
+}
+
+/** The report for falseRecords, or an empty string when there are none. */
+export function describeFalseRecords({ edited, own }: FalseRecords): string {
+  if (!edited.length && !own.length) return "";
+  return (
+    "\nThe lock named these files as generated by PodoKit, which podo provider set and podo remove of 1.16.1 and earlier " +
+    "did with every file of a project. They are yours, so the update treats them as such:\n" +
+    [
+      ...edited.map((path) => `  edited    ${path}`),
+      ...own.slice(0, 10).map((path) => `  your own  ${path}`),
+      ...(own.length > 10 ? [`  your own  ${own.length - 10} more`] : []),
+    ].join("\n") +
+    "\n"
+  );
 }
 
 /** One line per external module installed at an older version than recorded. */

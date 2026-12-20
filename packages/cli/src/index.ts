@@ -11,6 +11,7 @@ import { status, diff, doctor } from "./inspect";
 import {
   addedModuleReason,
   describeDowngrades,
+  describeFalseRecords,
   describeRetiredDeploymentKeys,
   applyUpdate,
   previewUpdate,
@@ -746,6 +747,7 @@ async function main(argv: string[]): Promise<void> {
             `${result.kept.length} kept.\n`,
         );
         writeApiPaths("Direct API paths:", result.apiPaths, "add");
+        process.stdout.write(describeFalseRecords(result.falseRecords));
         const retiredKeys = describeRetiredDeploymentKeys(retiredDeploymentKeys(process.cwd()));
         if (retiredKeys) process.stdout.write(`\n${retiredKeys}`);
         if (result.conflicts.length) {
@@ -772,7 +774,9 @@ async function main(argv: string[]): Promise<void> {
         }
         return;
       }
-      const { plan, mergesUnchecked } = previewUpdate(process.cwd(), templatesDir, { oldTemplatesDir: args.from });
+      const { plan, mergesUnchecked, recordsUnchecked, falseRecords } = previewUpdate(process.cwd(), templatesDir, {
+        oldTemplatesDir: args.from,
+      });
       const counts = summarize(plan);
       const shown = plan.changes.filter((c) => c.action !== "up-to-date" && c.action !== "skip");
       process.stdout.write(
@@ -812,6 +816,14 @@ async function main(argv: string[]): Promise<void> {
               ? `WARN the ${counts.merge} merge(s) were not checked, so --apply may still leave conflict markers in them: ` +
                 `${mergesUnchecked}\nPass the ${plan.fromVersion} templates with --from <dir> to check them.\n`
               : ""),
+        );
+      }
+      process.stdout.write(describeFalseRecords(falseRecords));
+      if (recordsUnchecked) {
+        process.stdout.write(
+          "\nWARN PodoKit 1.16.1 or earlier wrote this project's lock, and it was not checked: a file you edited, or one of " +
+            `your own, can show as update or remove above. ${recordsUnchecked}\n--apply checks it first and stops when it ` +
+            `cannot. Pass the ${plan.fromVersion} templates with --from <dir> to check it without the npm registry.\n`,
         );
       }
       writeOwnedTemplateNotes(plan, templatesDir, args.from);

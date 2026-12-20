@@ -28,6 +28,16 @@ import {
 
 export const LOCK_SCHEMA_VERSION = 4;
 
+/**
+ * Version of files.lock. Up to version 4 (PodoKit 1.16.1), `podo provider set`
+ * and `podo remove` recorded the whole project as it was on disk: a file the
+ * owner had edited, and every file of the application itself, as generated. An
+ * update then overwrote the one and deleted the other. `podo update` checks such
+ * a lock against the templates it came from and writes version 5. Every other
+ * command leaves the version as it is.
+ */
+export const FILES_LOCK_SCHEMA_VERSION = 5;
+
 /** File ownership tier. See ADR-0010. */
 export type Tier = "managed" | "assembled" | "owned";
 
@@ -89,15 +99,23 @@ export interface FilesLock {
   files: Record<string, FileEntry>;
 }
 
-export interface RecordModulesLockSnapshot {
-  /** Lock state captured before module files are written. */
+/** What the lock said about the project before a command writes to it. */
+export interface LockSnapshot {
   previous: FilesLock;
-  /** Previously locked paths whose working bytes still matched their baseline. */
-  cleanPaths: string[];
-  /** Files shipped, merged, or injected by the module application. */
-  modulePaths: string[];
-  /** Owned paths explicitly handed back with `podo add --adopt`. */
-  adoptedPaths: string[];
+  /** Recorded paths whose content on disk is what PodoKit generated. */
+  clean: Set<string>;
+  /** Every file of the project. */
+  existing: Set<string>;
+}
+
+/** What a command wrote since its snapshot. */
+export interface WrittenPaths {
+  /** Files it created, or changed a part of, such as a wired module file. */
+  touched?: Iterable<string>;
+  /** Files it wrote as a whole, whatever they held before. */
+  replaced?: Iterable<string>;
+  /** Files that PodoKit no longer generates. */
+  dropped?: Iterable<string>;
 }
 
 const PODOKIT_DIR = ".podokit";
@@ -260,7 +278,7 @@ export function writeFilesLock(projectRoot: string, lock: FilesLock): void {
   mkdirSync(podokitDir(projectRoot), { recursive: true });
   writeFileSync(
     filesLockPath(projectRoot),
-    `${JSON.stringify({ ...lock, schemaVersion: LOCK_SCHEMA_VERSION }, null, 2)}\n`,
+    `${JSON.stringify(lock, null, 2)}\n`,
   );
 }
 
@@ -336,7 +354,11 @@ export function walkFiles(projectRoot: string, prefix = ""): string[] {
   return out;
 }
 
-/** Recompute the files.lock by hashing and classifying every project file. */
+/**
+ * A lock that hashes and classifies every project file as it is on disk. It
+ * knows nothing about edits: only `podo create`, which wrote every file, may
+ * record it as it is. Use `nextFilesLock` after any other command.
+ */
 export function computeFilesLock(
   projectRoot: string,
   ownedGlobs: string[],
@@ -350,7 +372,63 @@ export function computeFilesLock(
       outHash: hashContent(content),
     };
   }
-  return { schemaVersion: LOCK_SCHEMA_VERSION, files };
+  return { schemaVersion: FILES_LOCK_SCHEMA_VERSION, files };
+}
+
+/** Take this before a command writes its first file, for `nextFilesLock`. */
+export function snapshotLock(projectRoot: string): LockSnapshot {
+  // Without a lock nothing is known about the files, so nothing counts as generated.
+  const previous = readFilesLock(projectRoot) ?? { schemaVersion: LOCK_SCHEMA_VERSION, files: {} };
+  const clean = Object.entries(previous.files)
+    .filter(([path, entry]) => {
+      const file = join(projectRoot, path);
+      return existsSync(file) && hashContent(readFileSync(file)) === recordedTemplateHash(entry);
+    })
+    .map(([path]) => path);
+  return { previous, clean: new Set(clean), existing: new Set(walkFiles(projectRoot)) };
+}
+
+/**
+ * The lock after a command wrote `written`. `outHash` of a managed file stays what
+ * PodoKit generated: a file the owner edited before keeps its earlier record, also
+ * when the command changed a part of it, and a file of the application is not
+ * recorded at all. Otherwise the next update would take the edit, or the
+ * application's file, for generated output and overwrite or delete it.
+ */
+export function nextFilesLock(
+  projectRoot: string,
+  manifest: PodokitManifest,
+  snapshot: LockSnapshot,
+  written: WrittenPaths,
+): FilesLock {
+  const { previous, clean, existing } = snapshot;
+  const computed = computeFilesLock(projectRoot, manifest.ownedGlobs, manifest.managedOverrides ?? []).files;
+  const touched = new Set(written.touched ?? []);
+  const replaced = new Set(written.replaced ?? []);
+  const files: Record<string, FileEntry> = {};
+
+  for (const [path, entry] of Object.entries(previous.files)) {
+    const current = computed[path];
+    // Missing before the command already: keep the entry, so that an owned file
+    // the owner deleted does not come back as new.
+    if (!current) files[path] = entry;
+    else if (current.tier === "owned" || clean.has(path) || replaced.has(path)) files[path] = current;
+    else if (entry.tier !== "owned") files[path] = entry;
+    // Owned until now. Only its template's content can be PodoKit's.
+    else if (entry.templateHash) files[path] = { tier: current.tier, outHash: entry.templateHash };
+  }
+  for (const path of [...touched, ...replaced]) {
+    const current = computed[path];
+    if (!current || files[path]) continue;
+    if (current.tier === "owned" || replaced.has(path) || !existing.has(path)) files[path] = current;
+  }
+  for (const path of written.dropped ?? []) delete files[path];
+
+  for (const path of replaced) {
+    const entry = files[path];
+    if (entry?.tier === "owned") entry.templateHash = entry.outHash;
+  }
+  return keepTemplateHashes({ schemaVersion: previous.schemaVersion, files }, previous, [...touched, ...replaced]);
 }
 
 /**
@@ -471,8 +549,8 @@ export function mergeOwnedGlobs(existing: string[], add: string[]): string[] {
 }
 
 /**
- * Record applied modules in the manifest and recompute the files.lock. Modules
- * already present are left in place (idempotent); the lock always reflects disk.
+ * Record applied modules in the manifest and bring the files.lock up to date with
+ * what they wrote. Modules already present are left in place (idempotent).
  * `ownedGlobs` a module declares are merged into the manifest so its owned paths
  * survive every future recompute. No-op on projects without a manifest.
  */
@@ -481,7 +559,8 @@ export function recordModules(
   moduleInputs: (string | ManifestModuleInput)[],
   version?: string,
   ownedGlobs?: string[],
-  lockSnapshot?: RecordModulesLockSnapshot,
+  lockSnapshot: LockSnapshot = snapshotLock(projectRoot),
+  written: WrittenPaths = {},
   managedOverrides?: string[],
   /** Installed module that newly recorded modules must configure before. */
   insertBefore?: string,
@@ -526,49 +605,5 @@ export function recordModules(
     manifest.managedOverrides = mergeOwnedGlobs(manifest.managedOverrides ?? [], managedOverrides);
   }
   writeManifest(projectRoot, manifest);
-  const computed = computeFilesLock(
-    projectRoot,
-    manifest.ownedGlobs,
-    manifest.managedOverrides ?? [],
-  );
-  if (!lockSnapshot) {
-    writeFilesLock(projectRoot, computed);
-    return;
-  }
-
-  const clean = new Set(lockSnapshot.cleanPaths);
-  const modulePaths = new Set(lockSnapshot.modulePaths);
-  const adopted = new Set(lockSnapshot.adoptedPaths);
-  const files: Record<string, FileEntry> = {};
-
-  for (const [path, previous] of Object.entries(lockSnapshot.previous.files)) {
-    const current = computed.files[path];
-    if (!current) {
-      // Preserve missing-file drift that existed before the add operation.
-      files[path] = previous;
-      continue;
-    }
-    if (current.tier === "owned" || adopted.has(path) || clean.has(path)) {
-      files[path] = current;
-    } else {
-      // Adding a module must not teach the lock that pre-existing local edits
-      // are generated output. Keep the old baseline so update stays safe.
-      files[path] = previous;
-    }
-  }
-
-  for (const path of modulePaths) {
-    const current = computed.files[path];
-    if (!current || files[path]) continue;
-    files[path] = current;
-  }
-
-  writeFilesLock(
-    projectRoot,
-    keepTemplateHashes(
-      { schemaVersion: LOCK_SCHEMA_VERSION, files },
-      lockSnapshot.previous,
-      modulePaths,
-    ),
-  );
+  writeFilesLock(projectRoot, nextFilesLock(projectRoot, manifest, lockSnapshot, written));
 }

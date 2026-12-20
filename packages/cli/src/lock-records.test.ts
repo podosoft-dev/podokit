@@ -1,0 +1,261 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { addModule } from "./add";
+import { create } from "./create";
+import { computeFilesLock, readFilesLock, readManifest, writeFilesLock, writeManifest } from "./lockfile";
+import { applyProviderChange } from "./provider";
+import { removeModule } from "./remove";
+import { applyUpdate, describeFalseRecords, previewUpdate, type PreviousTemplates } from "./update";
+
+const TEMPLATES = resolve(process.cwd(), "..", "..", "templates");
+const MODULES = join(TEMPLATES, "modules");
+
+// Edited by the owner: one whose template the next version changes, and one whose template stays.
+const CHANGING = "apps/api/src/main.ts";
+const STAYING = "apps/api/src/core/serve.ts";
+// Managed files that the next version changes and removes, which nobody touched.
+const UNTOUCHED = "apps/api/src/core/shutdown.ts";
+const REMOVED = "apps/api/src/core/shutdown.spec.ts";
+// Written by the application, and an owned page that it deleted.
+const OWN = "apps/api/src/orders/orders.ts";
+const DELETED_PAGE = "apps/web/src/routes/+page.svelte";
+const EDIT = "\n// the owner's edit\n";
+
+const created: string[] = [];
+function tmp(): string {
+  const dir = mkdtempSync(join(tmpdir(), "podokit-lock-records-"));
+  created.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const read = (dir: string, path: string): string => readFileSync(join(dir, path), "utf8");
+const append = (dir: string, path: string, text: string): void => writeFileSync(join(dir, path), read(dir, path) + text);
+
+/** A project with files of the application and with the owner's edits. */
+function editedProject(modules: string[] = []): string {
+  const dir = join(tmp(), "app");
+  create({ name: "app", template: "fullstack", templatesDir: TEMPLATES, targetDir: dir });
+  for (const module of modules) addModule({ projectRoot: dir, module, modulesDir: MODULES });
+  append(dir, CHANGING, EDIT);
+  append(dir, STAYING, EDIT);
+  mkdirSync(dirname(join(dir, OWN)), { recursive: true });
+  writeFileSync(join(dir, OWN), "export const orders = [];\n");
+  rmSync(join(dir, DELETED_PAGE));
+  return dir;
+}
+
+/** The templates of a next version. */
+function nextTemplates(): string {
+  const dir = join(tmp(), "next");
+  cpSync(TEMPLATES, dir, { recursive: true });
+  const template = join(dir, "fullstack");
+  writeFileSync(join(template, CHANGING), `// new in the next version\n${read(template, CHANGING)}`);
+  append(template, UNTOUCHED, "// new in the next version\n");
+  rmSync(join(template, REMOVED));
+  return dir;
+}
+
+function expectOwnersWorkKept(dir: string): void {
+  expect(read(dir, CHANGING)).toMatch(/^\/\/ new in the next version\n/);
+  expect(read(dir, CHANGING)).toContain(EDIT);
+  expect(read(dir, STAYING)).toContain(EDIT);
+  expect(read(dir, OWN)).toBe("export const orders = [];\n");
+  expect(existsSync(join(dir, DELETED_PAGE))).toBe(false);
+  expect(read(dir, UNTOUCHED)).toContain("// new in the next version\n");
+  expect(existsSync(join(dir, REMOVED))).toBe(false);
+}
+
+describe("the lock after a command that changes a part of the project", () => {
+  it.each([
+    ["podo provider set", (dir: string) => applyProviderChange(dir, "database", "sqlite", { modulesDir: MODULES })],
+    ["podo provider set with a module", (dir: string) => applyProviderChange(dir, "cache", "memory", { modulesDir: MODULES })],
+    ["podo add", (dir: string) => addModule({ projectRoot: dir, module: "rate-limit", modulesDir: MODULES })],
+    ["podo remove", (dir: string) => removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES })],
+  ])("%s records neither an edit nor a file of the application as generated", (_name, run) => {
+    const dir = editedProject(["logging"]);
+    const before = readFilesLock(dir)!;
+    run(dir);
+
+    const lock = readFilesLock(dir)!;
+    for (const path of [CHANGING, STAYING, UNTOUCHED, DELETED_PAGE]) expect(lock.files[path]).toEqual(before.files[path]);
+    expect(lock.files[OWN]).toBeUndefined();
+
+    const result = applyUpdate(dir, nextTemplates(), { oldTemplatesDir: TEMPLATES });
+    expectOwnersWorkKept(dir);
+    expect(result.removed).toEqual([REMOVED]);
+    expect(result.falseRecords).toEqual({ edited: [], own: [] });
+  });
+
+  it("keeps an edit in a file that podo remove changes a part of", () => {
+    const dir = editedProject(["logging"]);
+    const app = "apps/api/src/app.ts";
+    append(dir, app, EDIT);
+    const generated = readFilesLock(dir)!.files[app];
+    removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
+    expect(read(dir, app)).not.toContain("logging.module");
+    expect(readFilesLock(dir)!.files[app]).toEqual(generated);
+
+    const next = nextTemplates();
+    append(join(next, "fullstack"), app, "// new in the next version\n");
+    applyUpdate(dir, next, { oldTemplatesDir: TEMPLATES });
+    expect(read(dir, app)).toContain("the owner's edit");
+    expect(read(dir, app)).not.toContain("logging.module");
+  });
+
+  it("does not delete an owned page that the owner edited when its module is removed", () => {
+    const dir = editedProject(["admin-dashboard"]);
+    const page = "apps/web/src/routes/(admin)/admin/settings/+page.svelte";
+    const loader = "apps/web/src/routes/(admin)/admin/settings/+page.server.ts";
+    append(dir, page, "<!-- the owner's edit -->\n");
+    // Either of these writes the lock once more, with the page as it is now.
+    addModule({ projectRoot: dir, module: "rate-limit", modulesDir: MODULES });
+    applyUpdate(dir, TEMPLATES);
+
+    const result = removeModule({ projectRoot: dir, module: "admin-dashboard", modulesDir: MODULES });
+    expect(result.keptEdited).toEqual([page]);
+    expect(read(dir, page)).toContain("the owner's edit");
+    expect(existsSync(join(dir, loader))).toBe(false);
+  });
+
+  it("records nothing it does not know when the project has no lock", () => {
+    const dir = editedProject();
+    rmSync(join(dir, ".podokit/files.lock"));
+    applyProviderChange(dir, "database", "sqlite", { modulesDir: MODULES });
+    expect(Object.keys(readFilesLock(dir)!.files)).toEqual(["apps/api/src/config/providers.ts"]);
+  });
+});
+
+describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
+  /** What its `podo provider set` and `podo remove` did: they recorded every file as it was on disk. */
+  function recordAsIs(dir: string, version = "1.16.1"): void {
+    const manifest = readManifest(dir)!;
+    const lock = computeFilesLock(dir, manifest.ownedGlobs, manifest.managedOverrides ?? []);
+    writeFilesLock(dir, { ...lock, schemaVersion: 4 });
+    writeManifest(dir, { ...manifest, podokitVersion: version });
+  }
+  function fetched(versions: string[] = []): (version: string) => PreviousTemplates {
+    return (version) => {
+      versions.push(version);
+      return { dir: TEMPLATES, cleanup: () => {} };
+    };
+  }
+  const unreachable = (): PreviousTemplates => {
+    throw new Error("registry unreachable");
+  };
+
+  it("is checked against the templates of its version before the update writes", () => {
+    const dir = editedProject();
+    recordAsIs(dir, "1.0.0");
+    const next = nextTemplates();
+    const versions: string[] = [];
+
+    const preview = previewUpdate(dir, next, { fetchTemplates: fetched(versions) });
+    const actions = Object.fromEntries(preview.plan.changes.map((change) => [change.path, change.action]));
+    expect(actions).toMatchObject({ [CHANGING]: "merge", [STAYING]: "keep", [UNTOUCHED]: "update", [REMOVED]: "remove" });
+    expect(actions[OWN]).toBeUndefined();
+    expect(preview.falseRecords).toEqual({ edited: [STAYING, CHANGING], own: [OWN] });
+
+    const result = applyUpdate(dir, next, { fetchTemplates: fetched(versions) });
+    expectOwnersWorkKept(dir);
+    expect(versions).toEqual(["1.0.0", "1.0.0"]);
+    expect(result.falseRecords).toEqual(preview.falseRecords);
+    expect(result.removed).toEqual([REMOVED]);
+
+    // The records are true now, so later updates need no templates for this.
+    expect(readFilesLock(dir)!.schemaVersion).toBe(5);
+    expect(readFilesLock(dir)!.files[OWN]).toBeUndefined();
+    const again = applyUpdate(dir, next, { fetchTemplates: unreachable });
+    expect(again.written).toEqual([]);
+    expectOwnersWorkKept(dir);
+  });
+
+  it("stops the update when it cannot be checked", () => {
+    const dir = editedProject();
+    recordAsIs(dir, "1.0.0");
+    const next = nextTemplates();
+    expect(() => applyUpdate(dir, next, { fetchTemplates: unreachable })).toThrow(
+      /registry unreachable\n.*needs the templates of 1\.0\.0[\s\S]*Nothing was written\.[\s\S]*--from <dir>/,
+    );
+    expect(read(dir, CHANGING)).not.toContain("next version");
+    expect(existsSync(join(dir, OWN))).toBe(true);
+    expect(previewUpdate(dir, next, { fetchTemplates: unreachable }).recordsUnchecked).toBe("registry unreachable");
+  });
+
+  it("is checked between equal version numbers too, and without the registry", () => {
+    const versions: string[] = [];
+    for (const fetchTemplates of [fetched(versions), unreachable]) {
+      const dir = editedProject();
+      recordAsIs(dir, readManifest(dir)!.podokitVersion);
+      const result = applyUpdate(dir, TEMPLATES, { fetchTemplates });
+      expect(result.falseRecords).toEqual({ edited: [STAYING, CHANGING], own: [OWN] });
+      expect([result.written, result.removed]).toEqual([[], []]);
+      expect(read(dir, CHANGING)).toContain(EDIT);
+      expect(existsSync(join(dir, OWN))).toBe(true);
+    }
+    // Another build with this number may have made the project, so the published templates come first.
+    expect(versions).toHaveLength(1);
+  });
+
+  // Up to 1.16.1 podo remove took pino away with the logging module, although the API itself uses it.
+  it.each([["as podo remove left it", false], ["with a package of the application", true]])(
+    "puts back the template's packages that podo remove took out of package.json, %s",
+    (_name, edited) => {
+      const dir = editedProject();
+      const file = "apps/api/package.json";
+      const pkg = JSON.parse(read(dir, file)) as { dependencies: Record<string, string> };
+      const pino = pkg.dependencies.pino;
+      expect(pino).toBeDefined();
+      delete pkg.dependencies.pino;
+      if (edited) pkg.dependencies["a-package-of-the-application"] = "1.0.0";
+      writeFileSync(join(dir, file), `${JSON.stringify(pkg, null, 2)}\n`);
+      recordAsIs(dir);
+
+      const result = applyUpdate(dir, nextTemplates(), { fetchTemplates: fetched() });
+      expect(result.falseRecords.edited.includes(file)).toBe(edited);
+      const { dependencies } = JSON.parse(read(dir, file)) as typeof pkg;
+      expect(dependencies.pino).toBe(pino);
+      expect(dependencies["a-package-of-the-application"]).toBe(edited ? "1.0.0" : undefined);
+    },
+  );
+
+  it("stays marked until an update has checked it", () => {
+    const dir = editedProject(["logging"]);
+    recordAsIs(dir);
+    addModule({ projectRoot: dir, module: "rate-limit", modulesDir: MODULES });
+    applyProviderChange(dir, "database", "sqlite", { modulesDir: MODULES });
+    removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
+    expect(readFilesLock(dir)!.schemaVersion).toBe(4);
+    const result = applyUpdate(dir, nextTemplates(), { fetchTemplates: fetched() });
+    expectOwnersWorkKept(dir);
+    expect(result.falseRecords.own).toEqual([OWN]);
+  });
+
+  it("stops podo remove from deleting a file that may be edited", () => {
+    const dir = editedProject(["logging"]);
+    const file = "apps/api/src/logging/logging.module.ts";
+    append(dir, file, EDIT);
+    recordAsIs(dir);
+    expect(() => removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES })).toThrow(
+      new RegExp(`Cannot tell whether you edited[\\s\\S]*${file}[\\s\\S]*Nothing was removed[\\s\\S]*podo update --apply`),
+    );
+    expect(read(dir, "apps/api/src/app.ts")).toContain("logging.module");
+
+    applyUpdate(dir, TEMPLATES, { fetchTemplates: fetched() });
+    const result = removeModule({ projectRoot: dir, module: "logging", modulesDir: MODULES });
+    expect(result.keptEdited).toEqual([file]);
+    expect(read(dir, file)).toContain(EDIT);
+  });
+
+  it("names the files in the report, and not every file of a large application", () => {
+    const own = Array.from({ length: 12 }, (_, index) => `apps/api/src/own-${index}.ts`);
+    const report = describeFalseRecords({ edited: [CHANGING], own });
+    expect(report).toContain(`  edited    ${CHANGING}\n`);
+    expect(report).toContain("  your own  apps/api/src/own-9.ts\n  your own  2 more\n");
+    expect(describeFalseRecords({ edited: [], own: [] })).toBe("");
+  });
+});

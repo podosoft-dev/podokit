@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import {
-  hashContent,
   insertAtMarker,
   mergePackageJson,
   renderTemplate,
@@ -23,6 +22,7 @@ import {
   readFilesLock,
   readManifest as readProjectManifest,
   recordModules,
+  snapshotLock,
   writeManifest,
   type ManifestModuleInput,
 } from "./lockfile";
@@ -187,6 +187,8 @@ export interface AddResult {
   adopted: string[];
   /** Files shipped, merged, or injected while applying the module. */
   touched: string[];
+  /** The touched files whose whole content is the module's. */
+  replaced: string[];
   /** Direct API paths merged into `.podokit/dev.json` and deployment profiles. */
   apiPaths: ApiPathResult;
 }
@@ -673,15 +675,7 @@ export function addModule(options: AddOptions): AddResult {
     options.module,
     options.modulesDir,
   );
-  const previousLock = readFilesLock(options.projectRoot);
-  const cleanPaths = previousLock
-    ? Object.entries(previousLock.files)
-        .filter(([path, entry]) => {
-          const target = join(options.projectRoot, path);
-          return existsSync(target) && hashContent(readFileSync(target)) === entry.outHash;
-        })
-        .map(([path]) => path)
-    : [];
+  const lockSnapshot = snapshotLock(options.projectRoot);
   const placement = modulePlacement(options.projectRoot, options.module, options.modulesDir);
   const applied = applyModule(
     options.projectRoot,
@@ -714,14 +708,8 @@ export function addModule(options: AddOptions): AddResult {
     records,
     options.podokitVersion,
     result.ownedGlobs,
-    previousLock
-      ? {
-          previous: previousLock,
-          cleanPaths,
-          modulePaths: [...new Set(result.touched)],
-          adoptedPaths: result.adopted,
-        }
-      : undefined,
+    lockSnapshot,
+    { touched: result.touched, replaced: result.replaced },
     result.managedOverrides,
     placement?.before,
   );
@@ -778,6 +766,7 @@ function applyModule(
   const preserved: string[] = [];
   const adopted: string[] = [];
   const touched: string[] = [];
+  const replaced: string[] = [];
   for (const required of requiredModules(projectRoot, modulesDir, manifest)) {
     if (applied.has(required) || isApplied(projectRoot, modulesDir, required)) continue;
     const result = applyModule(projectRoot, required, modulesDir, applied, adopt, placement);
@@ -787,6 +776,7 @@ function applyModule(
     preserved.push(...result.preserved);
     adopted.push(...result.adopted);
     touched.push(...result.touched);
+    replaced.push(...result.replaced);
   }
 
   // 1) overlay files
@@ -802,6 +792,7 @@ function applyModule(
     preserved.push(...copied.preserved);
     adopted.push(...copied.adopted);
     touched.push(...copied.touched);
+    replaced.push(...copied.replaced);
   }
 
   // 2) merge dependencies and scripts into every declared app package
@@ -846,6 +837,7 @@ function applyModule(
     preserved,
     adopted,
     touched,
+    replaced,
   };
 }
 
@@ -869,12 +861,15 @@ interface CopyModuleFilesOptions {
 }
 
 /** Copy a module overlay without clobbering app-owned presentation files. */
-function copyModuleFiles(options: CopyModuleFilesOptions): { preserved: string[]; adopted: string[]; touched: string[] } {
+function copyModuleFiles(
+  options: CopyModuleFilesOptions,
+): Pick<AppliedModule, "preserved" | "adopted" | "touched" | "replaced"> {
   const tree = renderTemplate(options.filesDir, options.vars);
   const lock = readFilesLock(options.projectRoot);
   const preserved: string[] = [];
   const adopted: string[] = [];
   const touched: string[] = [];
+  const replaced: string[] = [];
 
   for (const [rel, file] of tree) {
     touched.push(rel);
@@ -898,9 +893,10 @@ function copyModuleFiles(options: CopyModuleFilesOptions): { preserved: string[]
     }
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, file.content);
+    replaced.push(rel);
     if (existed && options.adopt && canAdopt) adopted.push(rel);
   }
-  return { preserved, adopted, touched };
+  return { preserved, adopted, touched, replaced };
 }
 
 /** Remove only exact owned paths that an explicit adoption handed back. Broad

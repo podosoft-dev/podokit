@@ -2,28 +2,31 @@ import { existsSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import {
   renderTemplate,
-  renderTokens,
   removeAtMarker,
   hashContent,
   type JsonObject,
   type TemplateVars,
+  type VfsFile,
+  type VfsTree,
 } from "@podosoft/podokit-template-engine";
 import {
   modulePackageOverlays,
+  readModuleManifest,
   resolveModuleDir,
   unresolvedModuleMessage,
   type ModuleManifest,
 } from "./add";
 import {
-  computeFilesLock,
-  keepTemplateHashes,
   DEFAULT_OWNED_GLOBS,
+  FILES_LOCK_SCHEMA_VERSION,
   manifestTemplateVars,
   matchGlob,
-  readFilesLock,
+  nextFilesLock,
   readManifest,
+  snapshotLock,
   writeFilesLock,
   writeManifest,
+  type LockSnapshot,
 } from "./lockfile";
 import { renderProjectTemplate } from "./assemble";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
@@ -50,11 +53,6 @@ export interface RemoveResult {
   apiPaths: ApiPathResult;
 }
 
-function readModuleManifest(moduleDir: string, vars?: TemplateVars): ModuleManifest {
-  const source = readFileSync(join(moduleDir, "module.manifest.json"), "utf8");
-  return JSON.parse(vars ? renderTokens(source, vars) : source) as ModuleManifest;
-}
-
 function readJson(path: string): JsonObject {
   return JSON.parse(readFileSync(path, "utf8")) as JsonObject;
 }
@@ -64,11 +62,35 @@ function projectName(projectRoot: string): string {
   return typeof pkg.name === "string" ? pkg.name : "app";
 }
 
-/** Output paths a module writes into a project (dot- convention applied). */
-function moduleFilePaths(moduleDir: string, vars: TemplateVars): string[] {
+/** The files a module writes into a project (dot- convention applied). */
+function moduleFiles(moduleDir: string, vars: TemplateVars): VfsTree {
   const filesDir = join(moduleDir, "files");
-  if (!existsSync(filesDir)) return [];
-  return [...renderTemplate(filesDir, vars).keys()];
+  return existsSync(filesDir) ? renderTemplate(filesDir, vars) : new Map();
+}
+
+/** Whether a file of the project holds what the module ships. */
+function isOnDisk(projectRoot: string, path: string, file: VfsFile): boolean {
+  return hashContent(readFileSync(join(projectRoot, path))) === hashContent(file.content);
+}
+
+/**
+ * A lock of PodoKit 1.16.1 or earlier can name an edited file as generated, and
+ * this command would delete it. Such a file differs from the module's own, but
+ * so does an unedited one of another version, so stop and let `podo update` tell.
+ */
+function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot, projectRoot: string): void {
+  if (snapshot.previous.schemaVersion >= FILES_LOCK_SCHEMA_VERSION) return;
+  const doubtful = [...files].filter(([path, file]) =>
+    snapshot.clean.has(path)
+    && snapshot.previous.files[path]?.tier !== "owned"
+    && !isOnDisk(projectRoot, path, file)
+  );
+  if (!doubtful.length) return;
+  throw new Error(
+    `Cannot tell whether you edited these files of "${module}", because PodoKit 1.16.1 or earlier wrote the lock:\n` +
+      `${doubtful.map(([path]) => `  - ${path}`).join("\n")}\n` +
+      "Nothing was removed. Run podo update --apply first: it finds the files you edited.",
+  );
 }
 
 /**
@@ -130,8 +152,10 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     );
   }
 
-  const sharedFiles = new Set(others.flatMap((o) => moduleFilePaths(o.dir, vars)));
-  const lock = readFilesLock(projectRoot);
+  const sharedFiles = new Set(others.flatMap((o) => [...moduleFiles(o.dir, vars).keys()]));
+  const ownFiles = new Map([...moduleFiles(moduleDir, vars)].filter(([path]) => !sharedFiles.has(path)));
+  const lockSnapshot = snapshotLock(projectRoot);
+  assertEditsKnown(module, ownFiles, lockSnapshot, projectRoot);
 
   // 1) un-wire marker injections (idempotent; skips optional/absent).
   const unwired: string[] = [];
@@ -150,15 +174,14 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   const removed: string[] = [];
   const keptEdited: string[] = [];
   const keptShared: string[] = [];
-  for (const rel of moduleFilePaths(moduleDir, vars)) {
+  for (const [rel, file] of moduleFiles(moduleDir, vars)) {
     const abs = join(projectRoot, rel);
     if (!existsSync(abs)) continue;
     if (sharedFiles.has(rel)) {
       keptShared.push(rel);
       continue;
     }
-    const locked = lock?.files[rel];
-    if (locked && hashContent(readFileSync(abs)) !== locked.outHash) {
+    if (!lockSnapshot.clean.has(rel) && !isOnDisk(projectRoot, rel, file)) {
       keptEdited.push(rel);
       continue;
     }
@@ -168,7 +191,7 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   }
 
   // 3) prune package.json deps/scripts this module added that nothing else needs.
-  pruneAppPackage(projectRoot, targetManifest, others, templatePackages(dirname(modulesDir), manifest.template, vars));
+  const packages = pruneAppPackage(projectRoot, targetManifest, others, templatePackages(dirname(modulesDir), manifest.template, vars));
 
   // 4) prune .env.example lines this module added that no other needs.
   pruneEnvExample(projectRoot, targetManifest, others);
@@ -187,7 +210,7 @@ export function removeModule(options: RemoveOptions): RemoveResult {
       .map((path) => ({ module, path })),
   );
 
-  // 6) drop from the manifest (re-number order) and recompute the lock.
+  // 6) drop from the manifest (re-number order) and record what was written.
   manifest.modules = manifest.modules
     .filter((m) => m.name !== module)
     .map((m, i) => ({ ...m, order: i }));
@@ -211,11 +234,10 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   writeManifest(projectRoot, manifest);
   writeFilesLock(
     projectRoot,
-    keepTemplateHashes(
-      computeFilesLock(projectRoot, manifest.ownedGlobs, manifest.managedOverrides),
-      lock,
-      [...unwired, ".env.example"],
-    ),
+    nextFilesLock(projectRoot, manifest, lockSnapshot, {
+      touched: [...unwired, ...packages, ".env.example"],
+      dropped: [...ownFiles.keys()].filter((path) => !existsSync(join(projectRoot, path))),
+    }),
   );
 
   return { module, removed, keptEdited, keptShared, unwired, apiPaths };
@@ -258,7 +280,8 @@ function pruneAppPackage(
   target: ModuleManifest,
   others: { manifest: ModuleManifest }[],
   ofTemplate: (app: string, section: PackageSection) => string[],
-): void {
+): string[] {
+  const written: string[] = [];
   for (const [app, declaration] of modulePackageOverlays(target)) {
     const appPkgPath = join(projectRoot, "apps", app, "package.json");
     if (!existsSync(appPkgPath)) continue;
@@ -285,8 +308,11 @@ function pruneAppPackage(
       }
       if (current && Object.keys(current).length === 0) delete pkg[section];
     }
-    if (changed) writeFileSync(appPkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+    if (!changed) continue;
+    writeFileSync(appPkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+    written.push(`apps/${app}/package.json`);
   }
+  return written;
 }
 
 function pruneEnvExample(

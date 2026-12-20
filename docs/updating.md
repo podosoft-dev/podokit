@@ -147,6 +147,34 @@ CLI's own templates cannot merge them: the file is listed as `keep` with that
 reason, and the change stays pending until you pass the templates it was
 generated from with `--from`.
 
+### A lock from PodoKit 1.16.1 or earlier
+
+Up to 1.16.1, `podo provider set --apply` and `podo remove` recorded every file of
+the project in `.podokit/files.lock` as it was on disk. A managed file that you had
+edited counted as PodoKit's own output from then on, and so did the files that you
+had added. A later `podo update --apply` with such a version replaces the first and
+deletes the second.
+
+This version writes a lock with `"schemaVersion": 5`, which names only what PodoKit
+generated. When the lock is older, `podo update` checks it first, against the
+templates of the version the project is on:
+
+- a file that differs from them is one you edited: it is merged or kept;
+- a file that they do not have is yours: it is left alone; and
+- an owned page that you deleted stays deleted.
+
+It lists the files it found, and needs the check once. For the templates it
+installs that version from npm, as for a merge. Offline, pass them with `--from`;
+without them `--apply` stops before it writes anything, and the preview prints a
+`WARN` that the lock was not checked.
+
+`podo remove` deletes a module's files when you did not edit them. If it cannot
+tell because of an older lock, it removes nothing and asks for `podo update --apply`.
+
+A file that an earlier version has overwritten or deleted already is in your
+version control only. After an update with 1.16.1 or earlier, look at
+`git show --stat` of that commit.
+
 ### Owned files whose template changed
 
 PodoKit never writes an owned file after it seeds it, so an improvement to its
