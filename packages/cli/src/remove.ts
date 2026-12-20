@@ -381,8 +381,21 @@ function pruneEnvExample(
   const shared = new Set(others.flatMap((o) => o.manifest.env ?? []));
   const drop = new Set(target.env.filter((line) => !shared.has(line)));
   if (!drop.size) return;
-  const kept = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => !drop.has(line));
-  writeFileSync(file, kept.join("\n"));
+  writeFileSync(file, withoutLines(readFileSync(file, "utf8"), drop));
+}
+
+/** Takes out blocks of lines, each with the blank line that `podo add` wrote in front of it. */
+function withoutLines(content: string, drop: Set<string>): string {
+  const lines = content.split("\n");
+  const kept: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!drop.has(lines[index]!)) {
+      kept.push(lines[index]!);
+      continue;
+    }
+    while (index + 1 < lines.length && drop.has(lines[index + 1]!)) index += 1;
+    // Text of the owner right below the block keeps its distance to the text above.
+    if (kept.at(-1) === "" && !lines[index + 1]) kept.pop();
+  }
+  return kept.join("\n");
 }

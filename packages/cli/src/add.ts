@@ -574,8 +574,9 @@ function appendEnv(project: StagedProject, lines: string[], anchors: string[] = 
     project.write(file, existing.join("\n"));
     return;
   }
-  const separator = current.endsWith("\n") ? "" : "\n";
-  project.write(file, `${current}${separator}\n${missing.join("\n")}\n`);
+  // A file without a final newline stays one, so that `podo remove` can give it back.
+  const [separator, end] = current.endsWith("\n") ? ["\n", "\n"] : ["\n\n", ""];
+  project.write(file, `${current}${separator}${missing.join("\n")}${end}`);
 }
 
 /** Prefer the generation manifest as the authoritative installed-module list.
