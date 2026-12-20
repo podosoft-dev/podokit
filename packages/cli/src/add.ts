@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import {
+  hashContent,
   insertAtMarker,
   mergePackageJson,
   renderTemplate,
@@ -28,6 +29,14 @@ import {
 } from "./lockfile";
 import { parseApiPaths } from "./api-paths";
 import { addApiPaths, type ApiPathResult } from "./module-api-paths";
+import {
+  editsDoNotMerge,
+  generatedFiles,
+  stageProject,
+  type EditOptions,
+  type GeneratedFiles,
+  type StagedProject,
+} from "./owner-edits";
 
 interface Injection {
   file: string;
@@ -162,7 +171,7 @@ export function modulePackageOverlays(manifest: ModuleManifest): Map<string, Pac
   return overlays;
 }
 
-export interface AddOptions {
+export interface AddOptions extends EditOptions {
   projectRoot: string;
   module: string;
   modulesDir: string;
@@ -170,6 +179,8 @@ export interface AddOptions {
   podokitVersion?: string;
   /** Adopt colliding files covered by the module's managedGlobs. */
   adopt?: boolean;
+  /** Check everything and return the result without writing. */
+  dryRun?: boolean;
 }
 
 export interface AddResult {
@@ -189,11 +200,29 @@ export interface AddResult {
   touched: string[];
   /** The touched files whose whole content is the module's. */
   replaced: string[];
+  /** Files the module ships that the owner had edited; they hold the module's content with the edits. */
+  merged: string[];
+  /** package.json values the owner had changed and the module asks for too; they stay as they are. */
+  keptValues: string[];
   /** Direct API paths merged into `.podokit/dev.json` and deployment profiles. */
   apiPaths: ApiPathResult;
 }
 
-type AppliedModule = Omit<AddResult, "apiPaths">;
+type AppliedModule = Omit<AddResult, "apiPaths" | "merged" | "keptValues">;
+
+/** The owner's work that the modules being added meet. */
+interface Encounters {
+  generated: GeneratedFiles;
+  /** Edited files that keep their edits, with what the template and the modules generate there. */
+  merged: Map<string, string | Buffer>;
+  /** Edited files whose edits do not merge. */
+  unmerged: string[];
+  /** Files of the application at a path of a module. */
+  foreign: string[];
+  keptValues: string[];
+  /** package.json values that the owner and a module set differently. */
+  unmergedValues: string[];
+}
 
 export interface ResolvedModule {
   dir: string;
@@ -527,10 +556,10 @@ function projectName(projectRoot: string): string {
   return typeof pkg.name === "string" ? pkg.name : "app";
 }
 
-function appendEnv(projectRoot: string, lines: string[], anchors: string[] = []): void {
-  const file = join(projectRoot, ".env.example");
-  if (!existsSync(file)) return;
-  const current = readFileSync(file, "utf8");
+function appendEnv(project: StagedProject, lines: string[], anchors: string[] = []): void {
+  const file = ".env.example";
+  if (!project.exists(file)) return;
+  const current = project.read(file).toString("utf8");
   const existing = current.split("\n");
   const missing = lines.filter((line) => !existing.includes(line));
   if (missing.length === 0) return;
@@ -542,11 +571,11 @@ function appendEnv(projectRoot: string, lines: string[], anchors: string[] = [])
   );
   if (index !== -1) {
     existing.splice(index, 0, ...missing, "");
-    writeFileSync(file, existing.join("\n"));
+    project.write(file, existing.join("\n"));
     return;
   }
   const separator = current.endsWith("\n") ? "" : "\n";
-  writeFileSync(file, `${current}${separator}\n${missing.join("\n")}\n`);
+  project.write(file, `${current}${separator}\n${missing.join("\n")}\n`);
 }
 
 /** Prefer the generation manifest as the authoritative installed-module list.
@@ -686,6 +715,10 @@ function injectAt(content: string, injection: Injection, anchors: string[] = [])
  * Apply a module to an existing generated project: overlay files, merge the
  * target app's package.json dependencies and scripts, append env example lines,
  * and inject wiring at markers. Missing required modules are added first.
+ *
+ * A managed file that the owner edited and a module ships too, such as the web
+ * hooks with admin-dashboard, gets the edit merged in, as in `podo update`.
+ * Nothing is written when that or anything else fails.
  */
 export function addModule(options: AddOptions): AddResult {
   assertModuleGraphPrerequisites(
@@ -695,15 +728,27 @@ export function addModule(options: AddOptions): AddResult {
   );
   const lockSnapshot = snapshotLock(options.projectRoot);
   const placement = modulePlacement(options.projectRoot, options.module, options.modulesDir);
+  const project = stageProject(options.projectRoot);
+  const met: Encounters = {
+    generated: generatedFiles(options.projectRoot, dirname(options.modulesDir), options),
+    merged: new Map(),
+    unmerged: [],
+    foreign: [],
+    keptValues: [],
+    unmergedValues: [],
+  };
   const applied = applyModule(
-    options.projectRoot,
+    project,
     options.module,
     options.modulesDir,
     new Set(),
     options.adopt ?? false,
+    met,
     placement,
   );
-  if (options.adopt && applied.adopted.length) {
+  assertNothingLost(options.module, met);
+  if (!options.dryRun) project.commit();
+  if (!options.dryRun && options.adopt && applied.adopted.length) {
     releaseOwnedPaths(options.projectRoot, applied.adopted);
   }
   // Record the module (and any auto-added requirements), fold in the modules'
@@ -714,34 +759,64 @@ export function addModule(options: AddOptions): AddResult {
     .map(moduleRecord);
   const result: AddResult = {
     ...applied,
+    merged: [...met.merged.keys()],
+    keptValues: met.keptValues,
     apiPaths: addApiPaths(
       options.projectRoot,
       records.flatMap((record) =>
         (record.appliedApiPaths ?? []).map((path) => ({ module: record.name, path })),
       ),
+      { dryRun: options.dryRun },
     ),
   };
+  if (options.dryRun) return result;
   recordModules(
     options.projectRoot,
     records,
     options.podokitVersion,
     result.ownedGlobs,
     lockSnapshot,
-    { touched: result.touched, replaced: result.replaced },
+    {
+      touched: result.touched,
+      replaced: result.replaced,
+      merged: [...met.merged].map(([path, content]) => [path, hashContent(content)] as const),
+    },
     result.managedOverrides,
     placement?.before,
   );
   return result;
 }
 
+/** Refuses, before anything is written, what would replace the owner's work. */
+function assertNothingLost(module: string, met: Encounters): void {
+  const list = (lines: string[]): string => lines.map((line) => `  - ${line}`).join("\n");
+  const reasons: string[] = [];
+  if (met.foreign.length) {
+    reasons.push(
+      `These files already exist outside PodoKit ownership:\n${list(met.foreign)}\n` +
+        "Move them, or re-run with --adopt when the module declares the path managed.\n",
+    );
+  }
+  if (met.unmerged.length) reasons.push(editsDoNotMerge(met.unmerged, `podo add ${module}`));
+  if (met.unmergedValues.length) {
+    reasons.push(
+      `The module needs other values than the ones you set:\n${list(met.unmergedValues)}\n` +
+        "Set them to the module's, add it, and change them again if you need yours.\n",
+    );
+  }
+  if (reasons.length) throw new Error(`Cannot add module "${module}". Nothing was written.\n${reasons.join("")}`.trimEnd());
+}
+
 function applyModule(
-  projectRoot: string,
+  project: StagedProject,
   module: string,
   modulesDir: string,
   applied: Set<string>,
   adopt: boolean,
+  met: Encounters,
   placement?: ModulePlacement,
 ): AppliedModule {
+  const projectRoot = project.root;
   const resolved = resolveModule(module, modulesDir, projectRoot);
   if (!resolved) {
     const available = listModules(modulesDir, projectRoot).map((m) => m.name);
@@ -787,7 +862,7 @@ function applyModule(
   const replaced: string[] = [];
   for (const required of requiredModules(projectRoot, modulesDir, manifest)) {
     if (applied.has(required) || isApplied(projectRoot, modulesDir, required)) continue;
-    const result = applyModule(projectRoot, required, modulesDir, applied, adopt, placement);
+    const result = applyModule(project, required, modulesDir, applied, adopt, met, placement);
     added.push(...result.added, required);
     ownedGlobs.push(...result.ownedGlobs);
     managedOverrides.push(...result.managedOverrides);
@@ -802,10 +877,11 @@ function applyModule(
   if (existsSync(filesDir)) {
     const copied = copyModuleFiles({
       filesDir,
-      projectRoot,
+      project,
       vars,
       managedGlobs: manifest.managedGlobs ?? [],
       adopt,
+      met,
     });
     preserved.push(...copied.preserved);
     adopted.push(...copied.adopted);
@@ -815,33 +891,37 @@ function applyModule(
 
   // 2) merge dependencies and scripts into every declared app package
   for (const [app, declaration] of modulePackageOverlays(manifest)) {
-    const appPkgPath = join(projectRoot, "apps", app, "package.json");
-    const overlay: JsonObject = {};
-    if (declaration.dependencies) overlay.dependencies = declaration.dependencies;
-    if (declaration.devDependencies) overlay.devDependencies = declaration.devDependencies;
-    if (declaration.scripts) overlay.scripts = declaration.scripts;
-    const merged = mergePackageJson(readJson(appPkgPath), overlay);
-    writeFileSync(appPkgPath, `${JSON.stringify(merged, null, 2)}\n`);
-    touched.push(`apps/${app}/package.json`);
+    const appPkgPath = `apps/${app}/package.json`;
+    const current = JSON.parse(project.read(appPkgPath).toString("utf8")) as JsonObject;
+    const merged = mergePackageJson(current, withoutOwnersValues(projectRoot, appPkgPath, declaration, met));
+    project.write(appPkgPath, `${JSON.stringify(merged, null, 2)}\n`);
+    touched.push(appPkgPath);
   }
 
   // 3) append env example lines
   if (manifest.env?.length) {
-    appendEnv(projectRoot, manifest.env, placement?.env);
+    appendEnv(project, manifest.env, placement?.env);
     touched.push(".env.example");
   }
 
   // 4) inject wiring at markers
   for (const injection of manifest.inject ?? []) {
-    const target = join(projectRoot, injection.file);
-    if (!existsSync(target)) {
+    if (!project.exists(injection.file)) {
       if (injection.optional) continue;
-      throw new Error(`Cannot wire module: ${injection.file} not found.`);
+      throw new Error(`Cannot wire module "${module}": ${injection.file} not found. Nothing was written.`);
     }
-    const content = readFileSync(target, "utf8");
-    if (injection.optional && !content.includes(injection.marker)) continue;
+    const content = project.read(injection.file).toString("utf8");
+    if (!content.includes(injection.marker) && (injection.optional || !content.includes(injection.text))) {
+      if (injection.optional) continue;
+      throw new Error(
+        `Cannot wire module "${module}": ${injection.file} has no line "${injection.marker}". Nothing was written. ` +
+          `Put the line back where podo diff ${injection.file} shows it, then add the module again.`,
+      );
+    }
     const anchors = placement?.injections.get(injectionKey(injection.file, injection.marker));
-    writeFileSync(target, injectAt(content, injection, anchors));
+    project.write(injection.file, injectAt(content, injection, anchors));
+    const generated = met.merged.get(injection.file);
+    if (generated) met.merged.set(injection.file, injectAt(generated.toString(), injection, anchors));
     touched.push(injection.file);
   }
 
@@ -870,20 +950,56 @@ function moduleRecord(module: ResolvedModule): ManifestModuleInput {
   };
 }
 
+/**
+ * What a module declares for the package.json of an app, without the values that
+ * the owner changed and the module does not: they stay, as in a 3-way merge.
+ */
+function withoutOwnersValues(
+  projectRoot: string,
+  path: string,
+  declaration: PackageOverlay,
+  met: Encounters,
+): JsonObject {
+  const before = readJson(join(projectRoot, path)) as PackageOverlay;
+  const generated = (): PackageOverlay => JSON.parse(met.generated.content(path) ?? "{}") as PackageOverlay;
+  const overlay: JsonObject = {};
+  for (const section of ["dependencies", "devDependencies", "scripts"] as const) {
+    if (!declaration[section]) continue;
+    const wanted = { ...declaration[section] };
+    for (const [name, value] of Object.entries(wanted)) {
+      const own = before[section]?.[name];
+      if (own === undefined || own === value || !met.generated.isEdited(path)) continue;
+      const base = generated()[section]?.[name];
+      if (own === base) continue;
+      const values = `${path}: ${name} is "${own}", the module asks for "${value}"`;
+      if (value !== base) {
+        met.unmergedValues.push(values);
+        continue;
+      }
+      met.keptValues.push(values);
+      delete wanted[name];
+    }
+    overlay[section] = wanted;
+  }
+  return overlay;
+}
+
 interface CopyModuleFilesOptions {
   filesDir: string;
-  projectRoot: string;
+  project: StagedProject;
   vars: TemplateVars;
   managedGlobs: string[];
   adopt: boolean;
+  met: Encounters;
 }
 
 /** Copy a module overlay without clobbering app-owned presentation files. */
 function copyModuleFiles(
   options: CopyModuleFilesOptions,
 ): Pick<AppliedModule, "preserved" | "adopted" | "touched" | "replaced"> {
+  const { project, met } = options;
   const tree = renderTemplate(options.filesDir, options.vars);
-  const lock = readFilesLock(options.projectRoot);
+  const lock = readFilesLock(project.root);
   const preserved: string[] = [];
   const adopted: string[] = [];
   const touched: string[] = [];
@@ -891,26 +1007,30 @@ function copyModuleFiles(
 
   for (const [rel, file] of tree) {
     touched.push(rel);
-    const target = join(options.projectRoot, rel);
-    const existed = existsSync(target);
+    const existed = project.exists(rel);
     const entry = lock?.files[rel];
     const canAdopt = options.managedGlobs.some((glob) => matchGlob(rel, glob));
     if (existed && entry?.tier === "owned" && !(options.adopt && canAdopt)) {
       preserved.push(rel);
       continue;
     }
-    if (existed && !entry && !(options.adopt && canAdopt)) {
-      const current = readFileSync(target);
-      const next = Buffer.isBuffer(file.content) ? file.content : Buffer.from(file.content);
-      if (!current.equals(next)) {
-        throw new Error(
-          `Cannot add module: ${rel} already exists outside PodoKit ownership. ` +
-            "Move it, or re-run with --adopt when the module declares the path managed.",
-        );
+    if (existed && !(options.adopt && canAdopt)) {
+      if (!entry && hashContent(project.read(rel)) !== hashContent(file.content)) {
+        met.foreign.push(rel);
+        continue;
+      }
+      if (entry && existsSync(join(project.root, rel)) && met.generated.isEdited(rel)) {
+        const merged = met.generated.merge(rel, file);
+        if (merged === null) {
+          met.unmerged.push(rel);
+          continue;
+        }
+        project.write(rel, merged);
+        met.merged.set(rel, file.content);
+        continue;
       }
     }
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, file.content);
+    project.write(rel, file.content);
     replaced.push(rel);
     if (existed && options.adopt && canAdopt) adopted.push(rel);
   }

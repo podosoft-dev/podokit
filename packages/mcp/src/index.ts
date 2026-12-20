@@ -369,7 +369,7 @@ server.registerTool(
   "add_module",
   {
     description:
-      "Add a PodoKit feature module to the project — overlays files, merges dependencies, and wires it in (= `podo add <module>`). This edits files; run `list_modules` first.",
+      "Add a PodoKit feature module to the project — overlays files, merges dependencies, and wires it in (= `podo add <module>`). This edits files, and writes nothing when it cannot keep the application's own edits; run `list_modules` first.",
     inputSchema: {
       module: z.string().describe("Module name, e.g. auth, admin-dashboard, redis"),
       projectDir: z.string().optional(),
@@ -381,6 +381,8 @@ server.registerTool(
     const apiPaths = describeApiPaths(r.apiPaths, "add");
     return text(
       `Added ${r.module}. Also added: ${r.added.join(", ") || "(none)"}. Run bun install.` +
+        (r.merged.length ? `\nEdited files merged with the module's version, to be checked: ${r.merged.join(", ")}` : "") +
+        (r.keptValues.length ? `\nKept as the application sets it: ${r.keptValues.join("; ")}` : "") +
         (apiPaths.length ? `\nDirect API paths:\n${apiPaths.join("\n")}` : ""),
     );
   },

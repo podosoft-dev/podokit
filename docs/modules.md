@@ -85,6 +85,37 @@ upgrading the package, `podo update` resolves it from the generated project's
 `node_modules` and previews its managed-file changes. Public presentation routes
 can remain app-owned while reusable API and `#lib` paths continue to update.
 
+### Files you edited or added yourself
+
+Some files exist before a module is added and change with it. `admin-dashboard`
+replaces five managed files of the template: `apps/web/src/hooks.server.ts` and its
+test, `apps/web/src/app.d.ts`, `site-runtime.svelte`, and
+`tests/playwright.config.ts`. `podo add` decides about every file before it writes
+the first one:
+
+| What the module meets | What `podo add` does |
+|---|---|
+| A managed file you did not edit | replaces it |
+| A managed file you edited | merges the edit into the module's version, as `podo update` does, and names the file so that you can check it |
+| An edit on the same lines as the module's changes | adds nothing, and names the file |
+| A `package.json` version or script you changed, where the module asks for the template's | keeps yours, and names it |
+| A `package.json` value that you and the module set differently | adds nothing, and names both values |
+| An [owned](updating.md#project-metadata) file, such as `apps/web/src/routes/+page.svelte` | keeps yours, and names it |
+| A file of your own that PodoKit never generated | adds nothing, and names the file; see `--adopt` below |
+| A file without the marker comment that the wiring goes to | adds nothing, and names the file and the marker |
+
+When an edit does not merge, there are two ways on. Take it out with
+`podo restore <path>`, add the module, and make the edit again in the new version. Or
+keep your version with `podo eject <path>`, add the module, and copy over what
+`podo diff <path>` then shows. The same holds for a module that
+`podo provider set` adds; its preview stops with the same message.
+
+A merge needs the content that PodoKit generated. In a project that an earlier
+version generated or last updated, `podo add` installs that version from npm for it
+when a file you edited, or one that an
+[older lock](updating.md#a-lock-from-podokit-1161-or-earlier) leaves in doubt, is
+among those the module writes. Offline, run `podo update --apply --from <dir>` first.
+
 If an application already has the same feature and the package declares explicit
 `managedGlobs`, use `--adopt` to hand only those paths back to the module. Existing
 owned presentation paths are preserved:
@@ -2761,8 +2792,12 @@ It is deliberately conservative:
   modules it once pulled in; remove those explicitly if you no longer want them.)
 - **Your edits are kept.** A module file you have edited is left in place and
   reported, rather than deleted — remove it by hand if you want it gone.
-- **Shared files are kept.** A file another installed module also ships (and the
-  deps/env another module still declares) is preserved.
+- **Shared files are handed back.** A file that the template or another installed
+  module has too, such as `apps/web/src/hooks.server.ts` with `admin-dashboard`, gets
+  that version back. Your edits are merged into it; when they change the same lines,
+  nothing is removed and the files are named, with the same two ways on as for
+  [`podo add`](#files-you-edited-or-added-yourself). The deps and env lines that
+  another module still declares stay.
 - **Edited owned files stay owned.** Module-owned globs are removed with the
   module unless another module or a preserved edited file still needs them.
 - **Shared direct API paths stay.** The module's

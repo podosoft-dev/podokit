@@ -154,7 +154,7 @@ export interface UpdatePlan {
   ownedWithoutTemplate: string[];
 }
 
-function treeText(tree: VfsTree, path: string): string | null {
+export function treeText(tree: VfsTree, path: string): string | null {
   const file = tree.get(path);
   if (!file) return null;
   return typeof file.content === "string" ? file.content : file.content.toString("utf8");
@@ -741,7 +741,7 @@ function npmFailure(error: unknown): string {
  * a 3-way merge needs as its base: `--from` when given, the installed ones when
  * the project is on the installed version, and the recorded version's otherwise.
  */
-function mergeBaseTemplates(
+export function mergeBaseTemplates(
   recordedVersion: string,
   templatesDir: string,
   options: ApplyOptions,
@@ -768,7 +768,7 @@ function mergeBaseTemplates(
  * ones are no proof between equal version numbers, because another build may have
  * generated the project; they serve when that version cannot be fetched.
  */
-function recordedTemplates(recordedVersion: string, templatesDir: string, options: ApplyOptions): PreviousTemplates {
+export function recordedTemplates(recordedVersion: string, templatesDir: string, options: ApplyOptions): PreviousTemplates {
   if (options.oldTemplatesDir) return { dir: options.oldTemplatesDir, cleanup: () => {} };
   try {
     return (options.fetchTemplates ?? publishedTemplates)(recordedVersion);
@@ -857,7 +857,7 @@ function previousExternalModules(
 }
 
 /** The project as the templates of the version it is on generated it. */
-function previousTree(
+export function previousTree(
   projectRoot: string,
   manifest: PodokitManifest,
   oldTemplatesDir: string,
@@ -1051,17 +1051,25 @@ export function upstreamChanges(
 }
 
 /** The 3-way merge of an edited file, or why there is nothing to merge and the file stays. */
-function mergeEdited(
+export function mergeEdited(
+  path: string,
+  base: string | null,
+  current: string,
+  next: string,
+): MergeResult | { keep: string; pending: boolean } {
+  if (base === null) return { keep: noMergeBase(path), pending: false };
+  if (base === next) return { keep: nothingToMerge(path), pending: true };
+  return threeWayMerge(base, current, next, { current: "current", next: "podokit" });
+}
+
+function mergeWorkingFile(
   projectRoot: string,
   path: string,
   next: string,
   oldTree: VfsTree | null,
-): MergeResult | { keep: string; pending: boolean } {
+): ReturnType<typeof mergeEdited> {
   const base = oldTree ? treeText(oldTree, path) : null;
-  if (base === null) return { keep: noMergeBase(path), pending: false };
-  if (base === next) return { keep: nothingToMerge(path), pending: true };
-  const current = readFileSync(join(projectRoot, path), "utf8");
-  return threeWayMerge(base, current, next, { current: "current", next: "podokit" });
+  return mergeEdited(path, base, readFileSync(join(projectRoot, path), "utf8"), next);
 }
 
 /**
@@ -1087,7 +1095,7 @@ function resolveMerges(projectRoot: string, plan: UpdatePlan, newTree: VfsTree, 
     changes: plan.changes.map((change): FileChange => {
       const next = change.action === "merge" ? treeText(newTree, change.path) : null;
       if (next === null) return change;
-      const merge = mergeEdited(projectRoot, change.path, next, oldTree);
+      const merge = mergeWorkingFile(projectRoot, change.path, next, oldTree);
       if ("keep" in merge) return { ...change, action: "keep", note: merge.keep };
       return merge.conflicts > 0
         ? { ...change, action: "conflict", note: MERGE_CONFLICTS }
@@ -1157,7 +1165,8 @@ export function previewUpdate(
   }
 }
 
-function firstLine(error: unknown): string {
+/** The first line of an error, without the advice that follows it. */
+export function firstLine(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return message.split("\n")[0] ?? message;
 }
@@ -1331,7 +1340,7 @@ export function applyUpdate(
     for (const change of plan.changes) {
       if (change.action !== "merge") continue;
       const next = treeText(newTree, change.path);
-      const merge = next === null ? null : mergeEdited(projectRoot, change.path, next, oldTree);
+      const merge = next === null ? null : mergeWorkingFile(projectRoot, change.path, next, oldTree);
       if (!merge || "keep" in merge || merge.conflicts > 0) unresolved.push(change.path);
     }
     if (unresolved.length) {
@@ -1368,7 +1377,7 @@ export function applyUpdate(
     } else if (change.action === "keep") {
       result.kept.push({ path: change.path, reason: change.note });
     } else if (change.action === "merge" && newText !== null) {
-      const merge = mergeEdited(projectRoot, change.path, newText, oldTree);
+      const merge = mergeWorkingFile(projectRoot, change.path, newText, oldTree);
       if ("keep" in merge) {
         // Nothing to merge: never clobber the application's version.
         result.kept.push({ path: change.path, reason: merge.keep });

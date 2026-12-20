@@ -166,7 +166,8 @@ bun add --dev @podosoft/podokit-module-analytics
 bunx --bun @podosoft/podokit add analytics
 ```
 
-`podo add` copies managed code, merges dependencies and environment examples,
+`podo add` copies managed code, keeps your own edits or stops before it writes
+anything, merges dependencies and environment examples,
 and registers a `PodokitModule` in `apps/api/src/app.ts`. Routes are protected
 by default. Modules explicitly register public or API-key access and use
 `AuthService.requireSession()` or `requireAdmin()` where identity is needed.

@@ -287,7 +287,9 @@ podo remove <module>
 
 Removal reverses registrations, files, package overlays, environment
 examples, and the direct API paths only that module declared. It refuses to remove a module required by another installed module,
-keeps locally edited files, and never drops database tables.
+keeps locally edited files, and never drops database tables. Files that the module
+had replaced get the template's version back; see
+[Removing a module](modules.md#removing-a-module).
 
 ## Taking ownership
 

@@ -412,6 +412,15 @@ async function main(argv: string[]): Promise<void> {
           `\nPreserved app-owned presentation file(s):\n${result.preserved.map((file) => `  ${file}`).join("\n")}\n`,
         );
       }
+      if (result.merged.length) {
+        process.stdout.write(
+          "\nThe module replaces these files, and your edits are merged into its version; check them:\n" +
+            `${result.merged.map((file) => `  ${file}`).join("\n")}\n`,
+        );
+      }
+      if (result.keptValues.length) {
+        process.stdout.write(`\nKept as you set it:\n${result.keptValues.map((value) => `  ${value}`).join("\n")}\n`);
+      }
       if (result.adopted.length) {
         process.stdout.write(
           `\nAdopted as module-managed file(s):\n${result.adopted.map((file) => `  ${file}`).join("\n")}\n`,
@@ -444,7 +453,15 @@ async function main(argv: string[]): Promise<void> {
       );
       if (result.keptShared.length) {
         process.stdout.write(
-          `\nKept (shared with another module): ${result.keptShared.join(", ")}\n`,
+          `\nKept (the template or another module has them too): ${result.keptShared.join(", ")}\n`,
+        );
+      }
+      if (result.handedBack.length) {
+        process.stdout.write(
+          "\nBack to the version without the module:\n" +
+            result.handedBack
+              .map((file) => `  ${file}${result.merged.includes(file) ? " (your edits are merged into it; check it)" : ""}\n`)
+              .join(""),
         );
       }
       if (result.keptEdited.length) {

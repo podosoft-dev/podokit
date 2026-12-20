@@ -5,7 +5,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   isProviderCapability,
   isProviderName,
@@ -23,16 +23,18 @@ import {
   unsupportedProvider,
 } from "./add";
 import {
-  computeDrift,
   filesLockPath,
   manifestPath,
   nextFilesLock,
   providerTemplateVars,
+  readFilesLock,
   readManifest,
   snapshotLock,
   writeFilesLock,
   writeManifest,
 } from "./lockfile";
+
+import { generatedFiles, type EditOptions } from "./owner-edits";
 
 export const PROVIDERS_SOURCE = "apps/api/src/config/providers.ts";
 
@@ -52,7 +54,7 @@ export interface ProviderChangePlan {
   warnings: string[];
 }
 
-export interface ApplyProviderChangeOptions {
+export interface ApplyProviderChangeOptions extends EditOptions {
   modulesDir?: string;
   podokitVersion?: string;
 }
@@ -111,6 +113,7 @@ export function planProviderChange(
   capabilityInput: string,
   provider: string,
   modulesDir?: string,
+  options: EditOptions = {},
 ): ProviderChangePlan {
   const capability = assertProvider(capabilityInput, provider);
   const manifest = requireManifest(projectRoot);
@@ -123,6 +126,7 @@ export function planProviderChange(
   const files = changed || !existsSync(sourcePath)
     ? [PROVIDERS_SOURCE, ".podokit/manifest.json", ".podokit/files.lock"]
     : [];
+  if (files.length) assertSourceUnedited(projectRoot, manifest.providers, modulesDir, options);
   const implementation = modulesDir
     ? providerImplementationModule(projectRoot, modulesDir, capability, provider)
     : undefined;
@@ -130,6 +134,10 @@ export function planProviderChange(
     && !manifest.modules.some((module) => module.name === implementation)
     ? [implementation]
     : [];
+  // A module that cannot be added has to stop the preview as well.
+  for (const module of modulesToAdd) {
+    if (modulesDir) addModule({ ...options, projectRoot, module, modulesDir, dryRun: true });
+  }
   return {
     capability,
     from,
@@ -147,6 +155,31 @@ export function planProviderChange(
         : []),
     ],
   };
+}
+
+/**
+ * Refuse to write providers.ts over edits of the owner. `podo eject` does not
+ * change that: the file would still be written, only without a record of the edits.
+ */
+function assertSourceUnedited(
+  projectRoot: string,
+  providers: ProviderSelections,
+  modulesDir: string | undefined,
+  options: EditOptions,
+): void {
+  const source = join(projectRoot, PROVIDERS_SOURCE);
+  const entry = readFilesLock(projectRoot)?.files[PROVIDERS_SOURCE];
+  if (existsSync(source)) {
+    if (readFileSync(source, "utf8") === providerSource(providers)) return;
+    if (entry && modulesDir && !generatedFiles(projectRoot, dirname(modulesDir), options).isEdited(PROVIDERS_SOURCE)) return;
+  } else if (!entry) {
+    return;
+  }
+  throw new Error(
+    `${PROVIDERS_SOURCE} has local edits${entry?.tier === "owned" ? " and is owned by the application" : ""}, ` +
+      "and podo provider set writes the whole file. Nothing was changed. " +
+      `Run podo restore ${PROVIDERS_SOURCE} first; podo diff ${PROVIDERS_SOURCE} shows what that takes out.`,
+  );
 }
 
 /** Refuse a provider that an installed module does not work with. */
@@ -193,15 +226,8 @@ export function applyProviderChange(
   provider: string,
   options: ApplyProviderChangeOptions = {},
 ): ProviderChangePlan {
-  const plan = planProviderChange(projectRoot, capabilityInput, provider, options.modulesDir);
+  const plan = planProviderChange(projectRoot, capabilityInput, provider, options.modulesDir, options);
   if (!plan.changed && plan.files.length === 0 && plan.modulesToAdd.length === 0) return plan;
-
-  const drift = computeDrift(projectRoot);
-  if (drift.drifted.includes(PROVIDERS_SOURCE) || drift.missing.includes(PROVIDERS_SOURCE)) {
-    throw new Error(
-      `${PROVIDERS_SOURCE} has local edits. Resolve them or run podo eject before changing providers.`,
-    );
-  }
 
   for (const module of plan.modulesToAdd) {
     if (!options.modulesDir) throw new Error("A modules directory is required to add provider implementations.");
@@ -210,6 +236,7 @@ export function applyProviderChange(
       module,
       modulesDir: options.modulesDir,
       podokitVersion: options.podokitVersion,
+      fetchTemplates: options.fetchTemplates,
     });
   }
 

@@ -206,9 +206,11 @@ podo provider set database sqlite --apply
 
 `provider set` is a dry run unless `--apply` is present. It previews the source,
 manifest, lockfile, and implementation modules it would add. PodoKit refuses to
-replace a locally edited provider source; resolve the edit or take ownership with
-`podo eject` before changing the selection. It also refuses a provider that an
-installed module does not work with: `blog` and `analytics` need `postgres`.
+replace a provider source that you edited, also one that you took over with
+`podo eject`, because the command writes the whole file. Take the edit out with
+`podo restore apps/api/src/config/providers.ts` before changing the selection. It
+also refuses a provider that an installed module does not work with: `blog` and
+`analytics` need `postgres`. The preview stops wherever `--apply` would.
 
 Provider switching changes configuration and code only. It never copies,
 transforms, or deletes existing database rows, Redis keys, queued jobs, or

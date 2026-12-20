@@ -28,10 +28,11 @@ import {
   writeManifest,
   type LockSnapshot,
 } from "./lockfile";
-import { renderProjectTemplate } from "./assemble";
+import { assembleProject, renderProjectTemplate } from "./assemble";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
+import { editsDoNotMerge, generatedFiles, type EditOptions } from "./owner-edits";
 
-export interface RemoveOptions {
+export interface RemoveOptions extends EditOptions {
   projectRoot: string;
   module: string;
   modulesDir: string;
@@ -45,8 +46,12 @@ export interface RemoveResult {
   removed: string[];
   /** Module files kept because the user edited them (delete manually if desired). */
   keptEdited: string[];
-  /** Module files kept because another installed module also ships them. */
+  /** Module files left as they are because the template or another installed module has them too. */
   keptShared: string[];
+  /** Module files that got the version of the template or another module back. */
+  handedBack: string[];
+  /** The `handedBack` files that the owner had edited; the edits are still in them. */
+  merged: string[];
   /** Injection targets whose wiring was removed. */
   unwired: string[];
   /** Direct API paths removed from `.podokit/dev.json` and deployment profiles. */
@@ -96,7 +101,9 @@ function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot
 /**
  * Remove a previously-added module from a generated project: the inverse of
  * `podo add`. Un-wires the module's marker injections, deletes its overlay files
- * (keeping any the user edited or another installed module also ships), prunes
+ * (keeping any the user edited), and hands the files that the template or another
+ * installed module generates too back to them, with the user's edits merged in;
+ * when that is not possible, nothing is written. Prunes
  * the package.json deps/scripts and .env.example lines it introduced that neither
  * the project's template nor another installed module still needs, then drops it
  * from the manifest and recomputes the lock. Does not cascade: a module still
@@ -152,10 +159,60 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     );
   }
 
-  const sharedFiles = new Set(others.flatMap((o) => [...moduleFiles(o.dir, vars).keys()]));
-  const ownFiles = new Map([...moduleFiles(moduleDir, vars)].filter(([path]) => !sharedFiles.has(path)));
+  const files = moduleFiles(moduleDir, vars);
+  const templatesDir = dirname(modulesDir);
+  // What the project generates without the module.
+  const rest: VfsTree = existsSync(join(templatesDir, manifest.template))
+    ? assembleProject({
+        templatesDir,
+        template: manifest.template,
+        answers: vars,
+        modules: others.map((other) => other.record),
+        projectRoot,
+      })
+    : new Map(others.flatMap((other) => [...moduleFiles(other.dir, vars)]));
   const lockSnapshot = snapshotLock(projectRoot);
-  assertEditsKnown(module, ownFiles, lockSnapshot, projectRoot);
+  const holdsRest = (path: string): boolean => {
+    const next = rest.get(path);
+    return next !== undefined && existsSync(join(projectRoot, path)) && isOnDisk(projectRoot, path, next);
+  };
+  assertEditsKnown(module, new Map([...files].filter(([path]) => !holdsRest(path))), lockSnapshot, projectRoot);
+
+  // Decide about every file before the first write, so that a refusal changes nothing.
+  const generated = generatedFiles(projectRoot, templatesDir, options);
+  const removed: string[] = [];
+  const keptEdited: string[] = [];
+  const keptShared: string[] = [];
+  const handedBack = new Map<string, string | Buffer>();
+  const merged = new Map<string, string>();
+  const unmerged: string[] = [];
+  for (const [path, file] of files) {
+    if (!existsSync(join(projectRoot, path))) continue;
+    const next = rest.get(path);
+    const untouched = lockSnapshot.clean.has(path) || isOnDisk(projectRoot, path, file);
+    if (!next) {
+      (untouched ? removed : keptEdited).push(path);
+    } else if (holdsRest(path)) {
+      keptShared.push(path);
+    } else if (untouched) {
+      handedBack.set(path, next.content);
+    } else if (lockSnapshot.previous.files[path]?.tier === "owned") {
+      keptShared.push(path);
+    } else {
+      const content = generated.merge(path, next);
+      if (content === null) {
+        unmerged.push(path);
+      } else {
+        handedBack.set(path, content);
+        merged.set(path, hashContent(next.content));
+      }
+    }
+  }
+  if (unmerged.length) {
+    throw new Error(
+      `Cannot remove module "${module}". Nothing was written.\n${editsDoNotMerge(unmerged, `podo remove ${module}`)}`.trimEnd(),
+    );
+  }
 
   // 1) un-wire marker injections (idempotent; skips optional/absent).
   const unwired: string[] = [];
@@ -170,28 +227,15 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     }
   }
 
-  // 2) delete overlay files, preserving edited and shared ones.
-  const removed: string[] = [];
-  const keptEdited: string[] = [];
-  const keptShared: string[] = [];
-  for (const [rel, file] of moduleFiles(moduleDir, vars)) {
-    const abs = join(projectRoot, rel);
-    if (!existsSync(abs)) continue;
-    if (sharedFiles.has(rel)) {
-      keptShared.push(rel);
-      continue;
-    }
-    if (!lockSnapshot.clean.has(rel) && !isOnDisk(projectRoot, rel, file)) {
-      keptEdited.push(rel);
-      continue;
-    }
-    rmSync(abs);
-    pruneEmptyDirs(projectRoot, dirname(rel));
-    removed.push(rel);
+  // 2) delete the module's files and hand the shared ones back.
+  for (const path of removed) {
+    rmSync(join(projectRoot, path));
+    pruneEmptyDirs(projectRoot, dirname(path));
   }
+  for (const [path, content] of handedBack) writeFileSync(join(projectRoot, path), content);
 
   // 3) prune package.json deps/scripts this module added that nothing else needs.
-  const packages = pruneAppPackage(projectRoot, targetManifest, others, templatePackages(dirname(modulesDir), manifest.template, vars));
+  const packages = pruneAppPackage(projectRoot, targetManifest, others, templatePackages(templatesDir, manifest.template, vars));
 
   // 4) prune .env.example lines this module added that no other needs.
   pruneEnvExample(projectRoot, targetManifest, others);
@@ -236,11 +280,22 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     projectRoot,
     nextFilesLock(projectRoot, manifest, lockSnapshot, {
       touched: [...unwired, ...packages, ".env.example"],
-      dropped: [...ownFiles.keys()].filter((path) => !existsSync(join(projectRoot, path))),
+      replaced: [...handedBack.keys()].filter((path) => !merged.has(path)),
+      merged,
+      dropped: [...files.keys()].filter((path) => !rest.has(path) && !existsSync(join(projectRoot, path))),
     }),
   );
 
-  return { module, removed, keptEdited, keptShared, unwired, apiPaths };
+  return {
+    module,
+    removed,
+    keptEdited,
+    keptShared,
+    handedBack: [...handedBack.keys()],
+    merged: [...merged.keys()],
+    unwired,
+    apiPaths,
+  };
 }
 
 /** Remove now-empty directories left behind by a deleted file, up to the root. */

@@ -945,7 +945,7 @@ describe("addModule (auth / better-auth)", () => {
 
     expect(() =>
       addModule({ projectRoot: project, module: "rate-limit", modulesDir: MODULES }),
-    ).toThrow("already exists outside PodoKit ownership");
+    ).toThrow("already exist outside PodoKit ownership");
 
     const adoptedProject = generate("fullstack");
     writeFile(join(adoptedProject, redisPath), "export const legacyRedis = true;\n");

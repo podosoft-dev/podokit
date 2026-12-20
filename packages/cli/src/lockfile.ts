@@ -114,6 +114,8 @@ export interface WrittenPaths {
   touched?: Iterable<string>;
   /** Files it wrote as a whole, whatever they held before. */
   replaced?: Iterable<string>;
+  /** Files it kept the owner's edits in, with the hash of what PodoKit generates there from now on. */
+  merged?: Iterable<readonly [path: string, generatedHash: string]>;
   /** Files that PodoKit no longer generates. */
   dropped?: Iterable<string>;
 }
@@ -423,6 +425,11 @@ export function nextFilesLock(
     const current = computed[path];
     if (!current || files[path]) continue;
     if (current.tier === "owned" || replaced.has(path) || !existing.has(path)) files[path] = current;
+  }
+  for (const [path, outHash] of written.merged ?? []) {
+    const current = computed[path];
+    if (current?.tier === "owned") files[path] = { ...current, templateHash: outHash };
+    else if (current) files[path] = { tier: current.tier, outHash };
   }
   for (const path of written.dropped ?? []) delete files[path];
 
