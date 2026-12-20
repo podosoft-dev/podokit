@@ -37,7 +37,22 @@ export class SqliteBusyError extends Error {
   }
 }
 
+// Transactions open at once. One of them can write; the others read, or are beginning.
+const MAX_TRANSACTION_CONNECTIONS = 8;
+
+/** Refuses a transaction for which no connection is free. It waits for one as for a lock. */
+class NoFreeConnection extends Error {
+  readonly code = "SQLITE_BUSY";
+}
+
 function stillLocked(limitMs: number, cause: unknown): SqliteBusyError {
+  if (cause instanceof NoFreeConnection) {
+    return new SqliteBusyError(
+      `All ${MAX_TRANSACTION_CONNECTIONS} connections for transactions were still in use after ${limitMs} ms. ` +
+        "Keep transactions short, those that only read too, or open fewer at once",
+      cause,
+    );
+  }
   return new SqliteBusyError(
     `SQLite was still locked by another transaction after ${limitMs} ms. ` +
       "A write awaited inside that transaction waits for itself: make it after the transaction has ended",
@@ -234,9 +249,6 @@ function beginOn(sql: SQL, mode: string, callback: TransactionCallback): Promise
   });
 }
 
-// Transactions open at once. One of them can write; the others read, or are beginning.
-const MAX_TRANSACTION_CONNECTIONS = 8;
-
 // Settings that SQLite keeps for a connection, not in the file. A transaction's
 // connection takes them over from the one for single statements.
 const CONNECTION_SETTINGS = ["foreign_keys", "synchronous", "cache_size", "temp_store", "recursive_triggers"];
@@ -335,7 +347,9 @@ class SqliteConnections {
     if (!this.open) return this.main;
     let connection = this.idle.pop();
     if (!connection) {
-      if (this.forTransactions.size >= MAX_TRANSACTION_CONNECTIONS) throw locked();
+      if (this.forTransactions.size >= MAX_TRANSACTION_CONNECTIONS) {
+        throw new NoFreeConnection("every connection for a transaction is in use");
+      }
       connection = this.open();
       this.forTransactions.set(connection, -1);
     }

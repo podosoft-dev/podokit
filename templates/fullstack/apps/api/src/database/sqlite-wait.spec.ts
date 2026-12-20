@@ -251,6 +251,24 @@ describe("a transaction on SQLite beside other connections", () => {
     expect([count, notes()]).toEqual([1, ["beside"]]);
   });
 
+  it("says that every connection is in use when too many transactions are open", async () => {
+    const { sql, notes } = await connections();
+    let close = (): void => undefined;
+    const closed = new Promise<void>((resolve) => { close = resolve; });
+    const readers = Array.from({ length: 8 }, () => sql.begin("deferred", async (tx) => {
+      await tx`SELECT count(*) FROM note`;
+      await closed;
+    }));
+    const error: unknown = await sql.begin(async () => undefined).then(() => undefined, (reason: unknown) => reason);
+    expect(error).toBeInstanceOf(SqliteBusyError);
+    expect((error as Error).message).toContain("All 8 connections for transactions were still in use after 5000 ms");
+    expect((error as Error).message).not.toContain("locked");
+    const tenth = sql.begin(async (tx) => { await tx`INSERT INTO note VALUES ('waited for a connection')`; });
+    close();
+    await Promise.all([...readers, tenth]);
+    expect(notes()).toEqual(["waited for a connection"]);
+  }, 10_000);
+
   it("lets waiting writes go first when one transaction follows another without a pause", async () => {
     const { sql, other, notes } = await connections();
     const transactions = 20;
