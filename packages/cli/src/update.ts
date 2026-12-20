@@ -8,6 +8,7 @@ import {
 } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
 import { hashFile, utf8Text, withLineFeeds } from "./file-content";
+import { mergeJson } from "./json-merge";
 import { firstLine, recordedProject, type PreviousSources, type RecordedProject } from "./recorded-project";
 import { unifiedDiff } from "./text-diff";
 import { compareVersions } from "./versions";
@@ -95,11 +96,19 @@ const EDITED_TEMPLATE_UNCHANGED = "edited locally; the template did not change, 
 const REMOVED_BUT_EDITED = "removed upstream but edited locally; kept, delete it when you no longer need it";
 const MERGES_CLEANLY = "edited locally and the template changed; merges cleanly";
 const MERGE_CONFLICTS = "edited locally and the template changed; the merge leaves conflict markers to resolve";
+const VALUES_DIFFER = "edited locally and the template changed the same entries; yours stay";
 
 function notText(path: string): string {
   return (
     "edited locally and the template changed, but it is not UTF-8 text, so nothing was merged and your version stays; " +
     `compare it with podo diff ${path}`
+  );
+}
+
+function notJson(path: string): string {
+  return (
+    "edited locally and the template changed, but it is not valid JSON, so nothing was merged and your version stays; " +
+    `correct it and update again, or compare it with podo diff ${path}`
   );
 }
 
@@ -634,8 +643,10 @@ export interface ApplyResult {
   removed: string[];
   /** Files 3-way merged cleanly. */
   merged: string[];
-  /** Files written with conflict markers for manual resolution. */
+  /** Files to resolve by hand: with conflict markers, or named in `differences`. */
   conflicts: string[];
+  /** The entries of a package.json that the owner and the template both changed. The owner's stay. */
+  differences: Record<string, string[]>;
   /** Owned files whose template changed; they are left as they are. */
   review: string[];
   /** Edited managed files the update left as they are, and why. */
@@ -857,7 +868,12 @@ function upstreamOf(plan: UpdatePlan, newTree: VfsTree, oldTree: VfsTree): Upstr
 /** A file that is not merged, and why. Only with "no-base" is there no template change left to merge. */
 export interface NotMerged {
   keep: string;
-  why: "no-base" | "same-template" | "not-text";
+  why: "no-base" | "same-template" | "not-text" | "not-json";
+}
+
+export interface EditedMerge extends MergeResult {
+  /** The conflicts in a package.json, which gets no markers: the entries that both sides changed. */
+  differences?: string[];
 }
 
 /** The 3-way merge of an edited file, or why there is nothing to merge and the file stays. */
@@ -866,17 +882,20 @@ export function mergeEdited(
   base: string | Buffer | null,
   current: string | Buffer,
   next: string | Buffer,
-): MergeResult | NotMerged {
+): EditedMerge | NotMerged {
   if (base === null) return { keep: noMergeBase(path), why: "no-base" };
   if (hashFile(base) === hashFile(next)) return { keep: nothingToMerge(path), why: "same-template" };
   const before = utf8Text(base);
   const mine = utf8Text(current);
   const theirs = utf8Text(next);
   if (before === null || mine === null || theirs === null) return { keep: notText(path), why: "not-text" };
-  return threeWayMerge(withLineFeeds(before), withLineFeeds(mine), withLineFeeds(theirs), {
-    current: "current",
-    next: "podokit",
-  });
+  const texts = [withLineFeeds(before), withLineFeeds(mine), withLineFeeds(theirs)] as const;
+  if (/(?:^|\/)package\.json$/.test(path)) {
+    const merge = mergeJson(...texts);
+    if (!merge) return { keep: notJson(path), why: "not-json" };
+    return { ...merge, conflicts: merge.differences.length };
+  }
+  return threeWayMerge(...texts, { current: "current", next: "podokit" });
 }
 
 function mergeWorkingFile(
@@ -913,9 +932,9 @@ function resolveMerges(projectRoot: string, plan: UpdatePlan, newTree: VfsTree, 
       if (change.action !== "merge") return change;
       const merge = mergeWorkingFile(projectRoot, change.path, newTree, oldTree);
       if ("keep" in merge) return { ...change, action: "keep", note: merge.keep };
-      return merge.conflicts > 0
-        ? { ...change, action: "conflict", note: MERGE_CONFLICTS }
-        : { ...change, note: MERGES_CLEANLY };
+      if (merge.conflicts === 0) return { ...change, note: MERGES_CLEANLY };
+      const note = merge.differences ? `${VALUES_DIFFER}: ${merge.differences.join("; ")}` : MERGE_CONFLICTS;
+      return { ...change, action: "conflict", note };
     }),
   };
 }
@@ -1097,7 +1116,8 @@ function withOwnersEntries(
  * upstream removals deleted, user-edited files whose template did not change
  * kept, and user-edited files whose template changed 3-way merged against the
  * templates of the version the project is on, with git-style conflict markers
- * where both sides changed the same lines. Refuses before writing anything when
+ * where both sides changed the same lines; a package.json gets none and keeps the
+ * owner's value. Refuses before writing anything when
  * a merge needs those templates and they are unavailable. Owned files are never
  * touched. Refreshes the lockfile and stamps the new version.
  */
@@ -1198,6 +1218,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     removed: [],
     merged: [],
     conflicts: [],
+    differences: {},
     review: plan.changes.filter((change) => change.action === "review").map((change) => change.path),
     kept: [],
     apiPaths: { changed: [], skipped: [] },
@@ -1227,6 +1248,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
       writeProjectFile(projectRoot, change.path, merge.merged);
       if (merge.conflicts > 0) result.conflicts.push(change.path);
       else result.merged.push(change.path);
+      if (merge.differences?.length) result.differences[change.path] = merge.differences;
     }
   }
 

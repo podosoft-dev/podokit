@@ -1540,8 +1540,7 @@ describe("update preview labels", () => {
   });
 
   it("previews a merge conflict without --from, from the recorded version's templates", () => {
-    // An app adds a dependency on the line above one the template raises, as an
-    // app adding @types/archiver did when the template raised @types/bun.
+    // An app sets another version of a package that the template raises.
     const PACKAGE = "apps/api/package.json";
     const oldTemplates = templatesCopy("old-templates");
     const newTemplates = templatesCopy("new-templates");
@@ -1554,8 +1553,9 @@ describe("update preview labels", () => {
     const appPackage = join(dir, PACKAGE);
     writeFileSync(
       appPackage,
-      readFileSync(appPackage, "utf8").replace('    "@types/bun"', '    "@types/archiver": "^6.0.3",\n    "@types/bun"'),
+      readFileSync(appPackage, "utf8").replace(bun, '"@types/archiver": "^6.0.3",\n    "@types/bun": "1.2.0"'),
     );
+    const edited = readFileSync(appPackage, "utf8");
     const fetchTemplates = (version: string): PreviousTemplates => {
       expect(version).toBe("1.5.0");
       return { dir: oldTemplates, cleanup: () => undefined };
@@ -1566,14 +1566,40 @@ describe("update preview labels", () => {
 
     const preview = previewUpdate(dir, newTemplates, { fetchTemplates });
     expect(preview.mergesUnchecked).toBeUndefined();
+    const raised = JSON.parse(`{${readFileSync(join(newTemplates, "fullstack", PACKAGE), "utf8").match(bun)![0]}}`) as object;
+    const difference = `devDependencies.@types/bun: you have "1.2.0", the template has "${Object.values(raised)[0]}"`;
     expect(preview.plan.changes.find((change) => change.path === PACKAGE)).toMatchObject({
       action: "conflict",
-      note: "edited locally and the template changed; the merge leaves conflict markers to resolve",
+      note: `edited locally and the template changed the same entries; yours stay: ${difference}`,
     });
     expect(summarize(preview.plan).conflict).toBe(1);
 
     const result = applyUpdate(dir, newTemplates, { fetchTemplates });
     expect(result.conflicts).toEqual([PACKAGE]);
+    expect(result.differences).toEqual({ [PACKAGE]: [difference] });
+    expect(readFileSync(appPackage, "utf8")).toBe(edited);
+    // The template's value has been seen, so the next update leaves the owner's alone.
+    expect(previewUpdate(dir, newTemplates).plan.changes.find((change) => change.path === PACKAGE)?.action).toBe("keep");
+  });
+
+  it("keeps a package.json that is not valid JSON until it can be merged", () => {
+    const PACKAGE = "apps/api/package.json";
+    const { dir, oldTemplates, newTemplates } = scenario();
+    const template = join(newTemplates, "fullstack", PACKAGE);
+    const pkg = JSON.parse(readFileSync(template, "utf8")) as { scripts: Record<string, string> };
+    pkg.scripts.added = "true";
+    writeFileSync(template, `${JSON.stringify(pkg, null, 2)}\n`);
+    const file = join(dir, PACKAGE);
+    const whole = readFileSync(file, "utf8");
+    writeFileSync(file, `<<<<<<< current\n${whole}`);
+
+    const { kept } = applyUpdate(dir, newTemplates, { oldTemplatesDir: oldTemplates });
+    expect(kept.find(({ path }) => path === PACKAGE)?.reason).toContain("it is not valid JSON, so nothing was merged");
+    expect(readFileSync(file, "utf8")).toBe(`<<<<<<< current\n${whole}`);
+
+    writeFileSync(file, whole.replace('"scripts": {', '"scripts": {\n    "mine": "true",'));
+    expect(applyUpdate(dir, newTemplates, { oldTemplatesDir: oldTemplates }).merged).toContain(PACKAGE);
+    expect((JSON.parse(readFileSync(file, "utf8")) as typeof pkg).scripts).toMatchObject({ mine: "true", added: "true" });
   });
 
   it("says that nothing was merged when the merge base already is the new template", () => {

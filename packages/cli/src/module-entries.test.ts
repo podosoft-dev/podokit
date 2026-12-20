@@ -156,7 +156,7 @@ describe("podo remove and the packages of the module", () => {
     expect(apiPackage(dir).scripts["dev:worker"]).toBeUndefined();
   });
 
-  it("keeps one that an update of the module declares and the owner had already", () => {
+  it.each([["", false], [" in a sorted list", true]])("keeps one that an update of the module declares and the owner had already%s", (_where, sorted) => {
     // The mailer of this older version needs no package of its own.
     const root = mkdtempSync(join(tmpdir(), "podokit-entries-"));
     created.push(root);
@@ -178,9 +178,18 @@ describe("podo remove and the packages of the module", () => {
     });
     write(dir, ENV, `${read(dir, ENV)}${line}\n`);
 
-    const { conflicts } = applyUpdate(dir, TEMPLATES, { oldTemplatesDir: older });
-    expect(conflicts).toEqual([API]);
-    write(dir, API, read(dir, API).replace(/<{7}.*\n[^]*={7}\n([^]*)>{7}.*\n/, "$1"));
+    if (sorted) {
+      editPackage(dir, (pkg) => {
+        pkg.dependencies = Object.fromEntries(Object.entries(pkg.dependencies).sort(([a], [b]) => (a < b ? -1 : 1)));
+      });
+    }
+    const names = Object.keys(apiPackage(dir).dependencies);
+
+    const { merged, conflicts } = applyUpdate(dir, TEMPLATES, { oldTemplatesDir: older });
+    expect([merged, conflicts]).toEqual([[API], []]);
+    // The package is there once, where the owner had it, and the others stay in their order.
+    expect(read(dir, API).split(`"${NODEMAILER}":`)).toHaveLength(2);
+    expect(Object.keys(apiPackage(dir).dependencies).filter((name) => names.includes(name))).toEqual(names);
     const recorded = Object.fromEntries(readManifest(dir)!.modules.map((module) => [module.name, module.ownersBefore]));
     expect(recorded).toEqual({ [MAILER]: [`${ENV}: ${line}`, `${API}: dependencies.${NODEMAILER}`], logging: [] });
     expect(apiPackage(dir).devDependencies[TYPES]).toBeDefined();

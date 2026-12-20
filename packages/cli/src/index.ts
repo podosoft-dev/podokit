@@ -764,7 +764,9 @@ async function main(argv: string[]): Promise<void> {
         if (result.conflicts.length) {
           process.stdout.write(
             "\nResolve the following, then commit:\n" +
-              result.conflicts.map((f) => `  ${f}`).join("\n") +
+              result.conflicts
+                .flatMap((path) => [`  ${path}`, ...(result.differences[path] ?? []).map((line) => `    ${line}`)])
+                .join("\n") +
               "\n",
           );
         }

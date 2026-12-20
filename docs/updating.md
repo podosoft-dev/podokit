@@ -88,12 +88,12 @@ Each file in the plan has one of these labels:
 | `add`, `move`, `remove` | The new version adds, relocates, or drops the file. | Writes, moves, or deletes it. |
 | `keep` | You edited the file and its template did not change, or the new version no longer generates it. | Leaves your file as it is and lists it as kept. |
 | `merge` | You edited the file and its template changed too. | 3-way merges the two. |
-| `conflict` | A module path migration cannot apply, or the merge leaves conflict markers. | Writes the markers for you to resolve; a migration conflict stops the update. |
+| `conflict` | A module path migration cannot apply, or you and the template changed the same lines, or the same entries of a `package.json`. | Writes conflict markers for you to resolve, or keeps your entries of the `package.json` and names them; a migration conflict stops the update. |
 | `review` | The template of a file you own changed. | Leaves it as it is; see below. |
 
 The preview runs each merge in memory against the same merge base as `--apply`
-(see below): a clean one stays `merge`, one that leaves conflict markers shows
-as `conflict`, and one without a merge base shows as `keep`. The counts then
+(see below): a clean one stays `merge`, one that you have to resolve shows as
+`conflict`, and one without a merge base shows as `keep`. The counts then
 match what `--apply` reports: `update` and `add` are written, `merge` merged,
 `conflict` conflict, and `keep` kept. When the project is on an older version
 than the CLI, the preview installs that version from npm to get its templates,
@@ -121,6 +121,8 @@ During apply:
 - edited managed files whose template changed are 3-way merged against the
   templates of the version `.podokit/manifest.json` records;
 - conflicts are written with standard conflict markers and reported;
+- a `package.json` is merged entry by entry and never gets conflict markers (see
+  below);
 - edited files without a merge base, such as a file the previous version did not
   generate or one this version removes, are kept as they are and listed with the
   reason at the end;
@@ -129,6 +131,23 @@ During apply:
 
 A kept or merged file stays recorded as edited, so the next update compares it
 with the template again instead of treating your lines as generated output.
+
+The merge of a `package.json` goes by its entries: each script, each package, and
+each other key by itself. Your order and formatting stay, and a new package goes
+to its place in a sorted list. Where you and the template changed the same entry
+in different ways, yours stays, the file is reported as a conflict, and the output
+names the entry with both values:
+
+```text
+Resolve the following, then commit:
+  apps/api/package.json
+    dependencies.elysia: you have "1.4.0", the template has "1.4.30"
+```
+
+Decide on each one and edit the file if you want the template's value. The next
+update does not ask again, unless the template changes that entry once more. A
+`package.json` that is not valid JSON is kept and listed, and merged by the next
+update after you have corrected it.
 
 The merge base is the templates of the version the project was last generated or
 updated with. When that is the installed CLI's version, its own templates serve.
