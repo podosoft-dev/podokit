@@ -332,6 +332,28 @@ Until then the earlier content is in `.podokit/unfinished.log`, so leave that fi
 What you change yourself after the command was cut off stays as you left it, and the next
 command names those files.
 
+Git ignores that file, so it stays when you change the branch, reset, or pull. The next
+command therefore looks at `.podokit/manifest.json` and `.podokit/files.lock` first:
+
+| The project | What the next command does |
+| --- | --- |
+| is as the cut off command left it, also after you went away with Git and came back | takes its changes back |
+| has all the changes of that command | says so and leaves them |
+| has another manifest or lock, and nothing of that command | says so and goes on |
+| has another manifest or lock, and files as that command left them | stops once, without changing anything, and names them |
+
+In the last two cases it also renames the log to `.podokit/unfinished-1.log`.
+
+The last case is a project that got the finished change with Git, or one that still has
+a part of it in another branch. Only you can tell:
+
+- When the project is as it should be, run the command again. It goes on with the files as
+  they are. Delete `.podokit/unfinished-1.log` after that.
+- When it holds only a part, bring the manifest and the lock back as they were, for example
+  by going back to that branch. Rename `.podokit/unfinished-1.log` to
+  `.podokit/unfinished.log`, and run the command that was cut off. It takes its changes back
+  first.
+
 Only one of these commands writes to a project at a time. A second one waits up to ten
 seconds for the first, and reads the project again before it writes.
 

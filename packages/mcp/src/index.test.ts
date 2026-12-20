@@ -14,6 +14,16 @@ const cli = join(here, "..", "..", "cli", "dist", "index.js");
 
 type TextResult = { content: { text: string }[]; isError?: boolean };
 
+/** Leaves a project as a podo command that was killed after its first change. */
+function killedIn(dir: string): void {
+  const from = ["manifest.json", "files.lock"].map((name) =>
+    `sha256:${createHash("sha256").update(readFileSync(join(dir, ".podokit", name))).digest("hex")}`
+  );
+  const lines = [{ command: "podo add core", pid: 0, from }, { path: "a.txt", before: null, after: "" }];
+  writeFileSync(join(dir, ".podokit/unfinished.log"), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  writeFileSync(join(dir, "a.txt"), "");
+}
+
 describe("podokit-mcp server", () => {
   let client: Client;
   let transport: StdioClientTransport;
@@ -75,11 +85,7 @@ describe("podokit-mcp server", () => {
     };
     for (const name of tools) expect(await call(name)).toHaveLength(1);
 
-    const change = { path: "a.txt", before: null, after: "" };
-    writeFileSync(
-      join(dir, ".podokit/unfinished.log"),
-      `${JSON.stringify({ command: "podo add core", pid: 0 })}\n${JSON.stringify(change)}\n`,
-    );
+    killedIn(dir);
     for (const name of tools) {
       const [, notice] = await call(name);
       expect(notice).toContain("podo add core did not finish, and this project holds a part of its changes.");

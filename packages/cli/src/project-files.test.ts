@@ -14,7 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,14 +23,17 @@ import { hashContent } from "@podosoft/podokit-template-engine";
 import { addModule, type AddOptions } from "./add";
 import { create } from "./create";
 import { eject } from "./eject";
+import { hashFile } from "./file-content";
 import { readFilesLock, walkFiles, writeFilesLock } from "./lockfile";
-import { asOneChange, describeUnfinished, insideProject, readProjectFile, removeProjectFile, unfinishedCommand, writeProjectFile } from "./project-files";
+import { asOneChange, describeUnfinished, insideProject, readProjectFile, removeProjectFile, writeProjectFile } from "./project-files";
 import { applyProviderChange, PROVIDERS_SOURCE, providerSource } from "./provider";
 import { removeModule } from "./remove";
 import { restore } from "./template-files";
 import { applyUpdate } from "./update";
 
 const LOG = ".podokit/unfinished.log";
+const ASIDE = ".podokit/unfinished-1.log";
+const STATE_FILES = [".podokit/manifest.json", ".podokit/files.lock"];
 const APP = "apps/api/src/app.ts";
 const API = "apps/api/package.json";
 const TYPES = "apps/web/src/app.d.ts";
@@ -193,6 +196,14 @@ function killedAt(nth: number, half: boolean, command: () => unknown): number | 
   }
 }
 
+/** The log of a command that was killed in this state of the project. */
+function writeLog(dir: string, changes: { path: string; before: string | null; after: string | null }[], pid = 0): void {
+  const base64 = (content: string | null): string | null => content === null ? null : Buffer.from(content).toString("base64");
+  const entries = changes.map(({ path, before, after }) => ({ path, before: base64(before), after: base64(after) }));
+  const header = { command: "podo add core", pid, from: STATE_FILES.map((path) => hashFile(read(dir, path))) };
+  write(dir, LOG, [header, ...entries].map((line) => `${JSON.stringify(line)}\n`).join(""));
+}
+
 /** A newer version of the templates: one file changed, one gone, and two new ones in new folders. */
 function newerTemplates({ root, templatesDir }: Fixture): string {
   const next = join(root, "next");
@@ -265,26 +276,34 @@ describe("a command that is cut off", () => {
     const after = contents(dir);
     expect(after).not.toEqual(before);
     expect(existsSync(join(dir, LOG))).toBe(false);
-    expect(total).toBeGreaterThan(5);
+    expect(total).toBeGreaterThan(4);
     rmSync(dir, { recursive: true });
     cpSync(join(root, "before"), dir, { recursive: true });
 
     for (const half of [false, true]) {
-      for (let nth = 1; nth <= total; nth += 1) {
+      for (let nth = 1; nth < total; nth += 1) {
         expect(killedAt(nth, half, run)).toBe("killed");
         // Any command takes the changes back; this one makes none of its own.
         eject(dir, []);
         expect(contents(dir), `killed at change ${nth} of ${total}`).toEqual(before);
       }
     }
+    // The last change deletes the log. Nothing else is missing then, so nothing is taken back.
+    expect(killedAt(total, false, run)).toBe("killed");
+    expect(describeUnfinished(dir)).toBe("");
+    stderr.mockClear();
+    eject(dir, []);
+    expect(stderr.mock.calls.join("")).toBe(`${name} was cut off the last time, but it had made all of its changes. They stay.\n`);
+    expect(contents(dir)).toEqual(after);
+    rmSync(dir, { recursive: true });
+    cpSync(join(root, "before"), dir, { recursive: true });
+
     expect(killedAt(total - 1, false, run)).toBe("killed");
-    expect(unfinishedCommand(dir)).toBe(name);
-    expect(describeUnfinished(dir)).toContain(`${name} did not finish`);
+    expect(describeUnfinished(dir)).toContain(`${name} did not finish, and this project holds a part of its changes.`);
     stderr.mockClear();
     run();
     expect(stderr.mock.calls.join("")).toBe(`${name} did not finish the last time. What it had changed was taken back.\n`);
     expect(contents(dir)).toEqual(after);
-    expect(unfinishedCommand(dir)).toBeNull();
     expect(describeUnfinished(dir)).toBe("");
   });
 
@@ -307,10 +326,8 @@ describe("a command that is cut off", () => {
 
   it("takes other line endings for no change of the owner", () => {
     const { dir } = fixture();
-    const base64 = (text: string): string => Buffer.from(text).toString("base64");
-    const entry = { path: "mine.txt", before: base64("a\nb\n"), after: base64("a\nc\n") };
     for (const [disk, after] of [["a\r\nc\r\n", "a\nb\n"], ["a\r\nd\r\n", "a\r\nd\r\n"]] as const) {
-      write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: 0 })}\n${JSON.stringify(entry)}\n`);
+      writeLog(dir, [{ path: "mine.txt", before: "a\nb\n", after: "a\nc\n" }]);
       write(dir, "mine.txt", disk);
       eject(dir, []);
       expect(read(dir, "mine.txt")).toBe(after);
@@ -322,13 +339,14 @@ describe("a command that is cut off", () => {
     const { dir } = project;
     const other = fixture();
     const total = killedAt(Infinity, false, () => add(other)) as number;
-    expect(killedAt(total, false, () => add(project))).toBe("killed");
+    // All files are written, and neither the manifest nor the lock.
+    expect(killedAt(total - 3, false, () => add(project))).toBe("killed");
     const mine = `${read(dir, WIDGET)}// mine\n`;
     write(dir, WIDGET, mine);
     write(dir, APP, `${read(dir, APP)}// mine too\n`);
 
     const result = add(project);
-    expect(stderr.mock.calls.join("")).toContain(`You changed these files since, so they stay as they are:\n`);
+    expect(stderr.mock.calls.join("")).toContain("These files hold something else since, so they stay as they are:\n");
     expect(result.merged).toContain(WIDGET);
     expect(read(dir, WIDGET)).toBe(mine);
     // The record is what the module ships, so that the edit still counts as one.
@@ -377,21 +395,20 @@ describe("a command that is cut off", () => {
   it("does not take back the changes of a command that is still running", () => {
     const project = fixture();
     const { dir } = project;
-    const entry = { path: APP, before: Buffer.from("before").toString("base64"), after: Buffer.from(read(dir, APP)).toString("base64") };
     // The parent of the test process is alive as long as the test is.
-    write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: process.ppid })}\n${JSON.stringify(entry)}\n`);
+    writeLog(dir, [{ path: APP, before: "before", after: read(dir, APP) }], process.ppid);
     const now = Date.now();
     let looks = 0;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 11_000 * looks++);
     expect(() => add(project)).toThrow(`podo add core (process ${process.ppid}) is writing to this project. Nothing was changed.`);
     clock.mockRestore();
-    expect(unfinishedCommand(dir)).toBeNull();
+    expect(describeUnfinished(dir)).toBe("");
     expect(read(dir, APP)).not.toBe("before");
 
     // After a restart of the machine, another process can have the number.
     const old = new Date(Date.now() - 5 * 60_000);
     utimesSync(join(dir, LOG), old, old);
-    expect(unfinishedCommand(dir)).toBe("podo add core");
+    expect(describeUnfinished(dir)).toContain("podo add core did not finish");
     eject(dir, []);
     expect(read(dir, APP)).toBe("before");
   });
@@ -401,7 +418,7 @@ describe("a command that is cut off", () => {
     const { dir } = project;
     const script = `setTimeout(() => require("node:fs").rmSync(${JSON.stringify(join(dir, LOG))}), 300)`;
     const other = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
-    write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: other.pid })}\n`);
+    writeLog(dir, [], other.pid);
     expect(add(project).module).toBe("widget");
     expect(stderr).not.toHaveBeenCalled();
     expect(existsSync(join(dir, LOG))).toBe(false);
@@ -427,11 +444,241 @@ describe("a command that is cut off", () => {
     expect(() => eject(dir, [TYPES])).toThrow(`Cannot read ${LOG}: `);
     expect(() => eject(dir, [TYPES])).toThrow("Delete it to go on with the files as they are.");
 
-    const entry = { path: "../a", before: null, after: null };
-    write(dir, LOG, `${JSON.stringify({ command: "podo add core", pid: 0 })}\n${JSON.stringify(entry)}\n`);
+    writeLog(dir, [{ path: "../a", before: null, after: null }]);
     expect(() => eject(dir, [TYPES])).toThrow(
       /^podo add core did not finish the last time, and what it had changed cannot be taken back: \.\.\/a leads outside/,
     );
+  });
+});
+
+describe("the log of a killed command in another state of the project", () => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const git = (dir: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    });
+  const commit = (dir: string, name: string): void => {
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "--allow-empty", "-m", name);
+    git(dir, "branch", "-f", name);
+  };
+  const files = (dir: string): Record<string, string> =>
+    Object.fromEntries(Object.entries(contents(dir)).filter(([path]) => !/^\.git(\/|$)|^\.podokit\/unfinished/.test(path)));
+
+  interface History extends Fixture {
+    run: () => unknown;
+    /** How many changes the command makes. */
+    total: number;
+    /** The project with the finished command. */
+    after: Record<string, string>;
+  }
+
+  /**
+   * A project with the branches `old` and `older`, which have another manifest and lock, `before`,
+   * where the command starts, `finished`, where somebody else ran it, and `later`, with one more module.
+   */
+  function history(prepare: (project: Fixture) => () => unknown): History {
+    const project = fixture();
+    const { dir } = project;
+    write(dir, ".gitignore", "*.log\n");
+    git(dir, "init", "-q", "-b", "work");
+    commit(dir, "older");
+    add(project, "core");
+    commit(dir, "old");
+    const run = prepare(project);
+    write(dir, "notes.txt", "mine\n");
+    commit(dir, "before");
+    const total = killedAt(Infinity, false, run) as number;
+    const after = files(dir);
+    commit(dir, "finished");
+    add(project, "cache-memory");
+    commit(dir, "later");
+    git(dir, "checkout", "-q", "-B", "work", "before");
+    stderr.mockClear();
+    return { ...project, run, total, after };
+  }
+
+  const changing: [name: string, prepare: (project: Fixture) => () => unknown][] = [
+    ["podo add widget", (project) => () => add(project)],
+    ["podo remove widget", (project) => {
+      add(project);
+      return () => remove(project);
+    }],
+    ["podo update --apply", (project) => {
+      const next = newerTemplates(project);
+      return () => applyUpdate(project.dir, next, { oldTemplatesDir: project.templatesDir });
+    }],
+  ];
+  /** Early, in the middle, and the last two changes before the log goes: the manifest and the lock. */
+  const points = (total: number): number[] => [5, Math.floor(total / 2), total - 2, total - 1];
+  const each = changing.map(([name, prepare]) => ({ name, prepare }));
+
+  it.each(each)("$name runs as usual after git took its half out, or away and back", ({ prepare }) => {
+    const { dir, run, total, after } = history(prepare);
+    const before = files(dir);
+    for (const nth of points(total)) {
+      expect(killedAt(nth, true, run)).toBe("killed");
+      git(dir, "checkout", ".");
+      git(dir, "clean", "-fdq");
+      expect(describeUnfinished(dir)).toBe("");
+      run();
+      expect(files(dir), `taken out after ${nth}`).toEqual(after);
+      git(dir, "add", "-A");
+      git(dir, "reset", "-q", "--hard", "before");
+
+      expect(killedAt(nth, true, run)).toBe("killed");
+      git(dir, "stash", "-u");
+      expect(files(dir)).toEqual(before);
+      git(dir, "stash", "pop");
+      run();
+      expect(files(dir), `stashed after ${nth}`).toEqual(after);
+      git(dir, "add", "-A");
+      git(dir, "reset", "-q", "--hard", "before");
+      expect(existsSync(join(dir, LOG))).toBe(false);
+      expect(existsSync(join(dir, ASIDE))).toBe(false);
+    }
+  });
+
+  it.each(each)("$name leaves the finished change that git brought", ({ name, prepare }) => {
+    const { dir, run, total, after } = history(prepare);
+    for (const state of ["finished", "later"]) {
+      for (const nth of points(total)) {
+        expect(killedAt(nth, true, run)).toBe("killed");
+        git(dir, "reset", "-q", "--hard", state);
+        const there = files(dir);
+        expect(git(dir, "status", "--short")).toBe("");
+
+        const isComplete = read(dir, LOG).endsWith('{"complete":true}\n');
+        if (state === "finished" && isComplete) {
+          // The log had it all already, and so has the project now.
+          expect(describeUnfinished(dir)).toBe("");
+          eject(dir, []);
+          expect(stderr.mock.calls.join("")).toBe(`${name} was cut off the last time, but it had made all of its changes. They stay.\n`);
+          stderr.mockClear();
+          expect(files(dir), `${state} after ${nth}`).toEqual(there);
+          expect(existsSync(join(dir, LOG))).toBe(false);
+          git(dir, "reset", "-q", "--hard", "before");
+          continue;
+        }
+        expect(describeUnfinished(dir)).toContain(`${name} did not finish the last time, and the project is in another state now: `);
+        expect(() => eject(dir, [])).toThrow(/Nothing was changed or taken back\. These files are as that command left them:\n  - /);
+        expect(files(dir), `${state} after ${nth}`).toEqual(there);
+        // It is said once. The earlier content of the files is still there.
+        expect(describeUnfinished(dir)).toBe("");
+        eject(dir, []);
+        expect(files(dir)).toEqual(there);
+        expect(existsSync(join(dir, LOG))).toBe(false);
+        rmSync(join(dir, ASIDE));
+        git(dir, "reset", "-q", "--hard", "before");
+      }
+    }
+    expect(after).not.toEqual(files(dir));
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it.each(each)("$name that was complete but for its log is left as git has it", ({ name, prepare }) => {
+    const { dir, run, total, after } = history(prepare);
+    expect(killedAt(total, false, run)).toBe("killed");
+    commit(dir, "mine");
+    write(dir, "notes.txt", "more\n");
+    expect(describeUnfinished(dir)).toBe("");
+    eject(dir, []);
+    expect(stderr.mock.calls.join("")).toBe(`${name} was cut off the last time, but it had made all of its changes. They stay.\n`);
+    expect(files(dir)).toEqual({ ...after, "notes.txt": contents(dir)["notes.txt"] });
+    expect(existsSync(join(dir, LOG))).toBe(false);
+  });
+
+  it.each(each)("$name changes nothing in an older state, and can be taken back where it was cut off", ({ name, prepare }) => {
+    const { dir, run, total, after } = history(prepare);
+    for (const nth of points(total)) {
+      expect(killedAt(nth, true, run)).toBe("killed");
+      git(dir, "stash", "-u");
+      git(dir, "checkout", "-q", "older");
+      const there = files(dir);
+      const moved = `${name} did not finish the last time, and the project is in another state now: `;
+      stderr.mockClear();
+      if (name === "podo remove widget") {
+        // Without the widget the wiring is as in the state before it, so that is named once.
+        expect(() => eject(dir, [])).toThrow(`${moved}${STATE_FILES.join(" and ")} changed since`);
+        eject(dir, []);
+        expect(stderr).not.toHaveBeenCalled();
+      } else {
+        eject(dir, []);
+        expect(stderr.mock.calls.join("")).toContain(moved);
+        expect(stderr.mock.calls.join("")).toContain("None of the changes of that command are in it.");
+      }
+      expect(files(dir), `older after ${nth}`).toEqual(there);
+
+      git(dir, "checkout", "-q", "work");
+      git(dir, "stash", "pop");
+      cpSync(join(dir, ASIDE), join(dir, LOG));
+      rmSync(join(dir, ASIDE));
+      run();
+      expect(files(dir), `back after ${nth}`).toEqual(after);
+      git(dir, "add", "-A");
+      git(dir, "reset", "-q", "--hard", "before");
+    }
+  });
+
+  it.each(STATE_FILES)("leaves every file when the owner changed %s, and takes them back when it is as it was", (path) => {
+    const { dir, run, total, after } = history((project) => () => add(project));
+    expect(killedAt(Math.floor(total / 2), false, run)).toBe("killed");
+    const before = read(dir, path);
+    write(dir, path, before.replace('"schemaVersion"', '"mine": true, "schemaVersion"'));
+    const there = files(dir);
+    let message = "";
+    try {
+      run();
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain(`podo add widget did not finish the last time, and the project is in another state now: ${path} changed since`);
+    expect(message).toContain(`bring ${path} back as it was then`);
+    expect(message).toContain(`rename ${ASIDE} to ${LOG}, and run podo add widget again.`);
+    expect(files(dir)).toEqual(there);
+
+    // Other line endings are no change.
+    write(dir, path, before.replaceAll("\n", "\r\n"));
+    cpSync(join(dir, ASIDE), join(dir, LOG));
+    rmSync(join(dir, ASIDE));
+    eject(dir, []);
+    write(dir, path, before);
+    expect(git(dir, "status", "--short")).toBe("");
+    run();
+    expect(files(dir)).toEqual(after);
+  });
+
+  it("takes a missing file for a part of the half only where the lock has it", () => {
+    const project = fixture();
+    const { dir } = project;
+    add(project);
+    for (const recorded of [true, false]) {
+      writeLog(dir, [{ path: WIDGET, before: "widget\n", after: null }]);
+      rmSync(join(dir, WIDGET), { force: true });
+      const lock = readFilesLock(dir)!;
+      if (!recorded) delete lock.files[WIDGET];
+      lock.files["notes.txt"] = { tier: "owned", outHash: `${recorded}` };
+      writeFilesLock(dir, lock);
+      if (recorded) expect(() => eject(dir, [])).toThrow(`These files are as that command left them:\n  - ${WIDGET}\n`);
+      else eject(dir, []);
+    }
+    expect(stderr.mock.calls.join("")).toContain("None of the changes of that command are in it.");
+  });
+
+  it("names at most ten files, and keeps the logs of two commands", () => {
+    const { dir } = fixture();
+    const names = Array.from({ length: 12 }, (_, index) => `new${index}.txt`);
+    for (const [index, aside] of [ASIDE, ".podokit/unfinished-2.log"].entries()) {
+      writeLog(dir, names.map((path) => ({ path, before: null, after: "x" })));
+      for (const path of names) write(dir, path, "x");
+      const manifest = read(dir, STATE_FILES[0]!);
+      write(dir, STATE_FILES[0]!, `${manifest}\n`);
+      expect(() => eject(dir, [])).toThrow(`  - new9.txt\n  and 2 more\n`);
+      expect(existsSync(join(dir, aside)), `${index}`).toBe(true);
+    }
   });
 });
 
