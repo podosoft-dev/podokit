@@ -28,7 +28,7 @@ export const LOCK_SCHEMA_VERSION = 4;
  * owner had edited, and every file of the application itself, as generated. An
  * update then overwrote the one and deleted the other. `podo update` checks such
  * a lock against the templates it came from and writes version 5. Every other
- * command leaves the version as it is.
+ * command leaves the version as it is, and marks the files that it wrote as checked.
  */
 export const FILES_LOCK_SCHEMA_VERSION = 5;
 
@@ -93,6 +93,11 @@ export interface FileEntry {
    * the template changed without touching the file.
    */
   templateHash?: string;
+  /**
+   * Only in a lock before version 5: a later PodoKit recorded this, so the hash is
+   * what PodoKit generated. See FILES_LOCK_SCHEMA_VERSION.
+   */
+  checked?: true;
 }
 
 export interface FilesLock {
@@ -434,6 +439,12 @@ export function nextFilesLock(
     const entry = files[path];
     if (entry?.tier === "owned") entry.templateHash = entry.outHash;
   }
+  if (previous.schemaVersion < FILES_LOCK_SCHEMA_VERSION) {
+    const known = new Set([...replaced, ...[...(written.merged ?? [])].map(([path]) => path)]);
+    for (const [path, entry] of Object.entries(files)) {
+      if (entry.tier !== "owned" && (known.has(path) || previous.files[path]?.checked)) entry.checked = true;
+    }
+  }
   return keepTemplateHashes({ schemaVersion: previous.schemaVersion, files }, previous, [...touched, ...replaced]);
 }
 
@@ -444,6 +455,11 @@ export function nextFilesLock(
 export function recordedTemplateHash(entry: FileEntry | undefined): string | undefined {
   if (!entry) return undefined;
   return entry.tier === "owned" ? entry.templateHash : entry.outHash;
+}
+
+/** Whether the lock tells what PodoKit generated for a path; see FILES_LOCK_SCHEMA_VERSION. */
+export function isRecordTrue(lock: FilesLock, path: string): boolean {
+  return lock.schemaVersion >= FILES_LOCK_SCHEMA_VERSION || lock.files[path]?.checked === true;
 }
 
 /**

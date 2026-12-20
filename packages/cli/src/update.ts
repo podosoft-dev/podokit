@@ -686,6 +686,7 @@ function restsOnRecord({ action, tier, path }: FileChange, newTree: VfsTree): bo
  * A lock before version 5 with its records corrected, given what the recorded
  * versions generated. Every record is replaced by that, whatever is on disk now:
  * one that is false shows only while the file is as it was when it was recorded.
+ * The ones that a later PodoKit marked as checked stay: they name its own content.
  * A file that PodoKit did not generate is the application's, and its record goes.
  * An owned seed that is neither recorded nor on disk is one the owner deleted.
  */
@@ -707,6 +708,10 @@ function checkRecords(
         outHash: entry.outHash,
         ...(hash && !doubts.has(path) ? { templateHash: hash } : {}),
       };
+      continue;
+    }
+    if (entry.checked) {
+      files[path] = { tier: entry.tier, outHash: entry.outHash };
       continue;
     }
     const disk = diskContent(projectRoot, path);

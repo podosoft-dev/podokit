@@ -4,7 +4,7 @@ import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@
 import { modulePackageOverlays, type ModuleManifest } from "./add";
 import { renderProjectTemplate } from "./assemble";
 import { withLineFeeds } from "./file-content";
-import { FILES_LOCK_SCHEMA_VERSION, type LockSnapshot } from "./lockfile";
+import { isRecordTrue, type LockSnapshot } from "./lockfile";
 import type { StagedProject } from "./owner-edits";
 import { parseProjectJson, readProjectFile } from "./project-files";
 
@@ -223,7 +223,7 @@ function withoutLines(content: string, drop: Set<string>): string {
 
 /** Whether a file holds only what PodoKit generated, as far as the lock can be relied on. */
 function isGenerated({ snapshot }: PruneOptions, path: string): boolean {
-  return snapshot.previous.schemaVersion >= FILES_LOCK_SCHEMA_VERSION && snapshot.clean.has(path);
+  return isRecordTrue(snapshot.previous, path) && snapshot.clean.has(path);
 }
 
 const CODE = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".svelte", ".css"]);

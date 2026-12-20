@@ -11,7 +11,7 @@ import {
 import { readModuleManifest, resolveModuleDir, unresolvedModuleMessage } from "./add";
 import {
   DEFAULT_OWNED_GLOBS,
-  FILES_LOCK_SCHEMA_VERSION,
+  isRecordTrue,
   manifestTemplateVars,
   matchGlob,
   nextFilesLock,
@@ -79,9 +79,8 @@ function isOnDisk(projectRoot: string, path: string, file: VfsFile): boolean {
  * The same goes for a file that `podo eject` made owned after such a record.
  */
 function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot, projectRoot: string): void {
-  if (snapshot.previous.schemaVersion >= FILES_LOCK_SCHEMA_VERSION) return;
   const doubtful = [...files].filter(([path, file]) =>
-    snapshot.clean.has(path) && !isOnDisk(projectRoot, path, file)
+    snapshot.clean.has(path) && !isRecordTrue(snapshot.previous, path) && !isOnDisk(projectRoot, path, file)
   );
   if (!doubtful.length) return;
   throw new Error(

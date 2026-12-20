@@ -4,7 +4,7 @@ import type { VfsFile, VfsTree } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
 import { editableText, hashFile } from "./file-content";
 import {
-  FILES_LOCK_SCHEMA_VERSION,
+  isRecordTrue,
   manifestTemplateVars,
   readFilesLock,
   readManifest,
@@ -45,8 +45,6 @@ export function generatedFiles(
 ): GeneratedFiles {
   const manifest = readManifest(projectRoot);
   const lock = readFilesLock(projectRoot);
-  // Up to version 4 the lock can name an edit as generated; see FILES_LOCK_SCHEMA_VERSION.
-  const trusted = lock !== null && lock.schemaVersion >= FILES_LOCK_SCHEMA_VERSION;
   let installed: VfsTree | undefined;
   let recorded: Pick<RecordedProject, "tree" | "doubt"> | undefined;
 
@@ -107,7 +105,7 @@ export function generatedFiles(
         const file = tree.get(path);
         return file !== undefined && hashFile(file.content) === disk;
       };
-      return !trusted && !generates(installedTree()) && !generates(recordedTree(path));
+      return !(lock && isRecordTrue(lock, path)) && !generates(installedTree()) && !generates(recordedTree(path));
     },
     merge(path, next) {
       const current = readProjectFile(projectRoot, path);

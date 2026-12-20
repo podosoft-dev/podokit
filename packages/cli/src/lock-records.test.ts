@@ -205,6 +205,38 @@ describe("a lock that PodoKit 1.16.1 or earlier wrote", () => {
   });
 
   // The workflow names the Bun release of the version that wrote it, which is a value and not a part of the template.
+  it("tells the files that this version wrote since from the owner's, before the update and in it", () => {
+    const HOOKS = "apps/web/src/hooks.server.ts";
+    const PROVIDERS = "apps/api/src/config/providers.ts";
+    const CONFIG = "tests/playwright.config.ts";
+    const earlier = earlierTemplates();
+    // The module has a file of its own here, and the template of this version has one that the earlier one had not.
+    rmSync(join(earlier, "fullstack", HOOKS));
+    append(join(earlier, "fullstack"), PROVIDERS, "// as of the earlier version\n");
+    append(join(earlier, "fullstack"), CONFIG, "// as of the earlier version\n");
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: earlier, targetDir: dir });
+    append(dir, STAYING, EDIT);
+    recordAsIs(dir, "1.0.0");
+    const options = { fetchTemplates: fetched([], { "1.0.0": earlier }) };
+    addModule({ projectRoot: dir, module: "admin-dashboard", modulesDir: MODULES, ...options });
+    removeModule({ projectRoot: dir, module: "admin-dashboard", modulesDir: MODULES, ...options });
+    applyProviderChange(dir, "cache", "memory", { modulesDir: MODULES, ...options });
+    // One command more, which writes none of these files.
+    addModule({ projectRoot: dir, module: "rate-limit", modulesDir: MODULES, ...options });
+    const lock = readFilesLock(dir)!;
+    expect(lock.schemaVersion).toBe(4);
+    for (const path of [HOOKS, PROVIDERS, CONFIG]) expect(lock.files[path], path).toMatchObject({ checked: true });
+    expect(lock.files[STAYING]!.checked).toBeUndefined();
+
+    const next = nextTemplates();
+    for (const path of [HOOKS, CONFIG]) append(join(next, "fullstack"), path, "// new in the next version\n");
+    const result = applyUpdate(dir, next, options);
+    expect(result.falseRecords).toEqual({ edited: [STAYING], own: [] });
+    for (const path of [HOOKS, CONFIG]) expect(read(dir, path), path).toContain("// new in the next version\n");
+    expect(Object.values(readFilesLock(dir)!.files).filter((entry) => entry.checked)).toEqual([]);
+  });
+
   it("takes no file for edited that differs only by the Bun release of its version", () => {
     const dir = editedProject();
     const workflow = ".github/workflows/release.yml";
