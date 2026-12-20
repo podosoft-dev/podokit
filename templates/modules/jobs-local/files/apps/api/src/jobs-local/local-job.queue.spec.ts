@@ -160,6 +160,35 @@ describe("local job queue while a transaction of the same `database.sql` is open
       remove();
     }
   });
+
+  it("starts a job that the transaction itself adds after the commit, and never after a rollback", async () => {
+    const { sql: database, queue, remove } = await queueOnFile();
+    const ran: unknown[] = [];
+    try {
+      await queue.process("demo", (payload) => { ran.push(payload); });
+      await queue.start();
+      const add = (payload: string, fails: boolean): Promise<JobReference> => database.begin(async () => {
+        const job = await queue.enqueue("demo", payload);
+        await expect(queue.get(job.id)).resolves.toMatchObject({ status: "waiting" });
+        // Several turns of the poll loop.
+        await Bun.sleep(50);
+        expect(ran).toEqual([]);
+        if (fails) throw new Error("rolled back");
+        return job;
+      });
+      const started = performance.now();
+      await expect(add("gone", true)).rejects.toThrow("rolled back");
+      const job = await add("stored", false);
+      expect(performance.now() - started).toBeLessThan(2_000);
+      for (let waited = 0; ran.length === 0 && waited < 2_000; waited += 10) await Bun.sleep(10);
+      await Bun.sleep(30);
+      expect(ran).toEqual(["stored"]);
+      await expect(queue.get(job.id)).resolves.toMatchObject({ status: "completed" });
+    } finally {
+      queue.close();
+      remove();
+    }
+  });
 });
 
 describe("local job queue that closes while a claim waits for the database", () => {

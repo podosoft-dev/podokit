@@ -493,24 +493,32 @@ during such a wait.
   share, a transaction of another connection that reads during a `COMMIT` makes SQLite
   refuse it. Nothing of the transaction is stored then, and `sql.begin` fails with a
   `SqliteBusyError` that says to begin again.
-- Each transaction has a connection of its own, as on PostgreSQL. Only what is
-  called on the callback's `tx` is part of it, savepoints (`tx.savepoint(...)`)
-  included. A statement on `database.sql` is stored on its own whatever becomes of a
-  transaction that is open meanwhile: a read returns at once and sees what is
-  committed, and a write waits for the transaction to end. Up to eight transactions
-  can be open at once. They take over `PRAGMA foreign_keys`, `synchronous`,
+- Each transaction has a connection of its own, as on PostgreSQL. A statement that
+  something else makes on `database.sql` meanwhile, such as another request, is stored
+  on its own whatever becomes of the transaction: a read returns at once and sees what
+  is committed, and a write waits for the transaction to end.
+- **What the callback of `database.sql.begin()` calls on `database.sql` is part of
+  the transaction, like what it calls on `tx`.** That includes a function it awaits,
+  such as `jobs.enqueue()` with the jobs-local module or `notify()`: it sees the
+  transaction's rows, its own are gone after a rollback, and the job starts after the
+  commit. A second `database.sql.begin()` in there is a savepoint of the first. A call
+  that nobody awaits and that comes after the end of the transaction stands on its own.
+  **On PostgreSQL none of this holds**: there such a call uses another connection, does
+  not see the transaction's rows, and stays after a rollback. Code that must do the
+  same on both uses `tx`, and enqueues and notifies after the transaction.
+- Up to eight transactions can be open at once; the next one waits up to five seconds
+  for one of them to end. They take over `PRAGMA foreign_keys`, `synchronous`,
   `cache_size`, `temp_store`, and `recursive_triggers` from `database.sql`, but not
   its temporary tables or attached files.
 - An in-memory database (`:memory:`, `sqlite::memory:`, `file::memory:`) has a single
-  connection, so there every statement on `database.sql`, reads too, waits for an
-  open transaction to end.
+  connection, so there every statement on `database.sql` from outside an open
+  transaction, reads too, waits for it to end.
 - Keep transactions short: do not wait for a request, a file, or a timer inside one.
   Every other write waits for it.
-- Do not await a write outside an open transaction from inside it, such as
-  `database.sql`, `database.sql.begin()`, or `jobs.enqueue()` in the callback of
-  `database.sql.begin()` or of a TypeORM transaction. It waits for that transaction,
-  which waits for it, and fails after five seconds with `SqliteBusyError` (`code`
-  `SQLITE_BUSY`). Use `tx`, or make the write after the transaction has ended.
+- Do not await a write on `database.sql` or `jobs.enqueue()` inside a transaction of
+  another connection, such as TypeORM's. It waits for that transaction, which waits for
+  it, and fails after five seconds with `SqliteBusyError` (`code` `SQLITE_BUSY`). Make
+  the write after the transaction has ended, or through the transaction itself.
 - A text with several statements (`sql.unsafe("...; ...")`) and `sql.file()` wait
   for a transaction of `database.sql`, but fail at once when they meet another
   connection's: they are not repeated, because the earlier statements may be stored

@@ -292,6 +292,121 @@ describe("a transaction on SQLite beside other connections", () => {
   });
 });
 
+/** The table in a file, where each transaction has a connection of its own, and in memory, where all share one. */
+async function inMemory(): Promise<{ sql: SQL; texts: () => Promise<string[]> }> {
+  const sql = waitingSqlite(new SQL(":memory:", { adapter: "sqlite" }));
+  cleanups.push(() => sql.close());
+  await sql`CREATE TABLE note (text TEXT NOT NULL)`;
+  return { sql, texts: async () => (await sql`SELECT text FROM note ORDER BY rowid`.values()).map(([text]: string[]) => text) };
+}
+
+async function inFile(): Promise<{ sql: SQL; texts: () => Promise<string[]> }> {
+  const { sql, notes } = await connections();
+  return { sql, texts: () => Promise.resolve(notes()) };
+}
+
+describe.each([["a file", inFile], ["memory", inMemory]] as const)("what the callback of a transaction in %s calls on the same `sql`", (_where, open) => {
+  // As `jobs.enqueue()` and `notify()` do: they know nothing of the caller's transaction.
+  const helper = (sql: SQL, text: string): Promise<unknown> => (async () => {
+    await Bun.sleep(1);
+    return sql`INSERT INTO note VALUES (${text})`;
+  })();
+
+  it("is part of the transaction, at once", async () => {
+    const { sql, texts } = await open();
+    const started = performance.now();
+    const seen: unknown = await sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES ('tx')`;
+      await sql`INSERT INTO note VALUES ('sql')`;
+      await helper(sql, "helper");
+      await sql.unsafe("INSERT INTO note VALUES ('one'); INSERT INTO note VALUES ('two')");
+      return (await sql`SELECT count(*) FROM note`.values())[0]?.[0];
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(seen).toBe(5);
+    expect(await texts()).toEqual(["tx", "sql", "helper", "one", "two"]);
+  });
+
+  it("is gone when the transaction is rolled back", async () => {
+    const { sql, texts } = await open();
+    const transaction = sql.begin(async () => {
+      await Promise.all([helper(sql, "a"), helper(sql, "b")]);
+      throw new Error("rolled back");
+    });
+    await expect(transaction).rejects.toThrow("rolled back");
+    expect(await texts()).toEqual([]);
+  });
+
+  it("leaves what somebody else calls meanwhile out of it", async () => {
+    const { sql, texts } = await open();
+    const transaction = sql.begin(async () => {
+      await helper(sql, "inside");
+      await Bun.sleep(30);
+      throw new Error("rolled back");
+    });
+    await Bun.sleep(5);
+    const beside = helper(sql, "beside");
+    await expect(transaction).rejects.toThrow("rolled back");
+    await beside;
+    expect(await texts()).toEqual(["beside"]);
+  });
+
+  it("makes a transaction inside it a savepoint, which fails alone", async () => {
+    const { sql, texts } = await open();
+    const inner = (text: string, fails: boolean): Promise<string> => sql.begin(async (tx) => {
+      await tx`INSERT INTO note VALUES (${text})`;
+      await helper(sql, `${text}, helper`);
+      if (fails) throw new Error(`${text} failed`);
+      return text;
+    }).catch((error: Error) => error.message);
+    const started = performance.now();
+    const results: unknown = await sql.begin(async () => {
+      await sql`INSERT INTO note VALUES ('outer')`;
+      return Promise.all([inner("first", false), inner("second", true), inner("third", false)]);
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(results).toEqual(["first", "second failed", "third"]);
+    expect(await texts()).toEqual(["outer", "first", "first, helper", "third", "third, helper"]);
+  });
+
+  it("finishes a transaction inside it that nobody awaits before it commits", async () => {
+    const { sql, texts } = await open();
+    await sql.begin(async () => {
+      void sql.begin(async () => {
+        await helper(sql, "first half");
+        await helper(sql, "second half");
+      });
+    });
+    expect(await texts()).toEqual(["first half", "second half"]);
+  });
+
+  it("stands on its own when it comes after the end of the transaction", async () => {
+    const { sql, texts } = await open();
+    const later: Array<Promise<unknown>> = [];
+    for (const fails of [false, true]) {
+      await sql.begin(async () => {
+        // Nobody awaits these here: they come just before, at, or after the end.
+        for (let turns = 0; turns < 40; turns += 1) {
+          later.push((async () => {
+            for (let turn = 0; turn < turns; turn += 1) await null;
+            await sql`INSERT INTO note VALUES (${`${fails} ${turns}`})`;
+          })());
+        }
+        later.push(Bun.sleep(10).then(() => helper(sql, `${fails} timer`)));
+        later.push(Bun.sleep(10).then(() => sql.begin(() => helper(sql, `${fails} transaction`))));
+        if (fails) throw new Error("rolled back");
+      }).catch(() => undefined);
+    }
+    await Promise.all(later);
+    const stored = new Set(await texts());
+    for (let turns = 0; turns < 40; turns += 1) expect(stored).toContain(`false ${turns}`);
+    for (const late of ["39", "timer", "transaction"]) {
+      expect(stored).toContain(`false ${late}`);
+      expect(stored).toContain(`true ${late}`);
+    }
+  });
+});
+
 describe("a statement on SQLite while a transaction of the same `sql` is open", () => {
   const failed = (transaction: Promise<unknown>): Promise<string> =>
     transaction.then(() => "committed", (error: Error) => error.message);
@@ -402,23 +517,6 @@ describe("a statement on SQLite while a transaction of the same `sql` is open", 
     // The first one, up to eight at once, and one more for each of the ten that failed.
     expect(opened()).toBeLessThanOrEqual(19);
   });
-
-  it("is refused after the limit when the transaction awaits it, which then goes on", async () => {
-    const { sql, notes } = await connections();
-    let errors: unknown[] = [];
-    await sql.begin(async (tx) => {
-      errors = await Promise.all([
-        sql`INSERT INTO note VALUES ('waits for itself')`.catch((error: unknown) => error),
-        sql.begin(async () => undefined).catch((error: unknown) => error),
-      ]);
-      await tx`INSERT INTO note VALUES ('inside')`;
-    });
-    for (const error of errors) {
-      expect(error).toBeInstanceOf(SqliteBusyError);
-      expect((error as Error).message).toContain("make it after the transaction has ended");
-    }
-    expect(notes()).toEqual(["inside"]);
-  }, 10_000);
 
   it("gives a transaction the settings of the connection for single statements", async () => {
     const { sql } = await connections();

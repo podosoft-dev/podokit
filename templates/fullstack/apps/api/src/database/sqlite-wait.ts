@@ -1,4 +1,5 @@
-import type { SQL } from "bun";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { SQL, TransactionSQL } from "bun";
 
 // SQLite lets one connection write at a time. A write that meets another
 // connection's open transaction gets SQLITE_BUSY, and `PRAGMA busy_timeout`
@@ -22,11 +23,12 @@ const RETRY_DELAY_PER_WAITER_MS = 0.1;
 
 /**
  * A write that SQLite still refused after the limit. The usual cause is a write
- * that waits for itself: code inside an open transaction awaits a write outside
- * it, such as `database.sql` or `jobs.enqueue()` in the callback of
- * `database.sql.begin()` or of a TypeORM transaction. The write cannot start
- * before the transaction ends, and the transaction does not end before the write.
- * Make that write after the transaction has ended, or through the transaction itself.
+ * that waits for itself: code inside an open transaction of another connection,
+ * such as TypeORM's, awaits a write on `database.sql` or `jobs.enqueue()`. The
+ * write cannot start before the transaction ends, and the transaction does not end
+ * before the write. Make that write after the transaction has ended, or through the
+ * transaction itself. The callback of `database.sql.begin()` is no such case: what
+ * it calls on `database.sql` is part of its transaction.
  */
 export class SqliteBusyError extends Error {
   readonly code = "SQLITE_BUSY";
@@ -171,13 +173,20 @@ function severalStatements(text: string): boolean {
   return /;\s*[^\s;]/.test(text.replace(QUOTED_OR_COMMENT, " "));
 }
 
+/** Where a query runs: on an open transaction, or outside, which calls `run` on `main` once it may. */
+interface Route {
+  main: SQL;
+  transaction: () => SQL | undefined;
+  outside: (run: () => Promise<unknown>) => Promise<unknown>;
+}
+
 /**
- * The query `build` makes, which `outside` runs. Bun builds a query without
- * running it, and the same object can be nested in another query as a fragment,
- * so this changes only the members that run it.
+ * The query `build` makes. Bun builds a query without running it, and the same
+ * object can be nested in another query as a fragment, so this changes only the
+ * members that run it. Where it runs is decided then, not when it is built.
  */
-function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown>) => Promise<unknown>): unknown {
-  const query = build();
+function waitingQuery(build: (sql: SQL) => unknown, { main, transaction, outside }: Route): unknown {
+  const query = build(main);
   // `sql(values)` makes an insert or list helper, not a query.
   if (!(query instanceof Promise)) return query;
   const modes = new Set<(typeof QUERY_MODES)[number]>();
@@ -187,17 +196,20 @@ function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown
   let first = true;
   let cancelled = false;
   let result: Promise<unknown> | undefined;
+  const copyOn = (sql: SQL): Promise<unknown> => {
+    const copy = build(sql) as typeof members;
+    for (const mode of modes) copy[mode]();
+    // Bun then rejects it without running it, as it does the first one.
+    if (cancelled) copy.cancel();
+    return new Promise((resolve, reject) => void copy.then(resolve, reject));
+  };
   const run = (): Promise<unknown> => {
-    result ??= outside(() => {
-      if (first) {
-        first = false;
-        return new Promise((resolve, reject) => void runFirst.call(query, resolve, reject));
-      }
-      const again = build() as typeof members;
-      for (const mode of modes) again[mode]();
-      // Bun then rejects it without running it, as it does the first one.
-      if (cancelled) again.cancel();
-      return again;
+    if (result) return result;
+    const inside = transaction();
+    result = inside ? copyOn(inside) : outside(() => {
+      if (!first) return copyOn(main);
+      first = false;
+      return new Promise((resolve, reject) => void runFirst.call(query, resolve, reject));
     });
     return result;
   };
@@ -228,7 +240,18 @@ function waitingQuery(build: () => unknown, outside: (run: () => Promise<unknown
   return query;
 }
 
-type TransactionCallback = (tx: SQL) => unknown;
+type TransactionCallback = (tx: TransactionSQL) => unknown;
+
+/** A transaction whose callback runs, or a savepoint of one for a `begin` inside it. */
+interface OpenTransaction {
+  readonly tx: TransactionSQL;
+  /** The transaction that a savepoint is in. */
+  readonly outer?: OpenTransaction;
+  /** False once the callback has settled. */
+  open: boolean;
+  /** The last `begin` inside it; they run one after another. */
+  inner: Promise<unknown>;
+}
 
 /** Begins a transaction on `sql` and resolves once BEGIN went through, with what the transaction then comes to. */
 function beginOn(sql: SQL, mode: string, callback: TransactionCallback): Promise<{ done: Promise<unknown> }> {
@@ -237,10 +260,8 @@ function beginOn(sql: SQL, mode: string, callback: TransactionCallback): Promise
     const done: Promise<unknown> = sql.begin(mode, async (tx) => {
       resolve({ done });
       const result = await callback(tx);
-      // Bun waits for the queries of an array before it commits.
-      const settled: unknown = Array.isArray(result) ? await Promise.all(result) : result;
       committing = true;
-      return settled;
+      return result;
     }).catch((error: unknown) => {
       throw committing && isSqliteBusy(error) ? commitRefused(error) : error;
     });
@@ -270,8 +291,15 @@ function locked(): Error {
  *
  * An in-memory database exists in one connection only, so without `open` the
  * transactions share `main`, and every statement waits for an open one to end.
+ *
+ * What the callback of a transaction calls on `database.sql` is made inside it,
+ * though, and belongs to it: a function that the callback awaits, such as
+ * `jobs.enqueue()`, would otherwise wait for the lock its own caller holds. The
+ * async context tells the two apart, so it also holds for code the callback
+ * started and does not await, until the callback has settled.
  */
 class SqliteConnections {
+  private readonly context = new AsyncLocalStorage<OpenTransaction>();
   /** The connections `open` made, each with the `settings` it took over. */
   private readonly forTransactions = new Map<SQL, number>();
   private readonly idle: SQL[] = [];
@@ -303,7 +331,16 @@ class SqliteConnections {
     return result;
   }
 
+  /** The transaction whose callback the caller runs in, while that is open. */
+  transaction(): OpenTransaction | undefined {
+    let transaction = this.context.getStore();
+    while (transaction && !transaction.open) transaction = transaction.outer;
+    return transaction;
+  }
+
   async begin(mode: string, callback: TransactionCallback): Promise<unknown> {
+    const outer = this.transaction();
+    if (outer) return this.beginInside(outer, callback);
     const blocks = this.shared || !/^deferred$/i.test(mode);
     const { connection, done } = await beginSqliteTransaction(async () => {
       if (this.shared && (this.blocking > 0 || this.statements > 0)) throw locked();
@@ -312,7 +349,7 @@ class SqliteConnections {
       let taken: SQL | undefined;
       try {
         taken = await this.take();
-        return { connection: taken, ...await beginOn(taken, mode, callback) };
+        return { connection: taken, ...await beginOn(taken, mode, (tx) => this.within(tx, callback)) };
       } catch (error) {
         if (blocks) this.blocking -= 1;
         if (taken) this.giveBack(taken, isSqliteBusy(error));
@@ -335,6 +372,36 @@ class SqliteConnections {
     this.forTransactions.clear();
     this.idle.length = 0;
     await Promise.all(connections.map((connection) => connection.close(...options)));
+  }
+
+  /**
+   * A `begin` inside a transaction is a savepoint of it: its failure takes back only
+   * what it did, and what it stored is kept when the transaction commits. SQLite
+   * nests savepoints, so two begun at once run one after the other.
+   */
+  private beginInside(outer: OpenTransaction, callback: TransactionCallback): Promise<unknown> {
+    const result = outer.inner.then(() => outer.tx.savepoint((tx) => this.within(tx, callback, outer)));
+    outer.inner = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Runs `callback`, whose calls on `database.sql` are part of `tx` until it has settled. */
+  private within(tx: TransactionSQL, callback: TransactionCallback, outer?: OpenTransaction): Promise<unknown> {
+    const transaction: OpenTransaction = { tx, outer, open: true, inner: Promise.resolve() };
+    return this.context.run(transaction, async () => {
+      try {
+        const result = await callback(tx);
+        // Bun waits for the queries of an array before it commits.
+        return Array.isArray(result) ? await Promise.all(result) : result;
+      } finally {
+        // A `begin` inside that the callback did not await is not cut off half way.
+        for (let last; last !== transaction.inner;) {
+          last = transaction.inner;
+          await last;
+        }
+        transaction.open = false;
+      }
+    });
   }
 
   private outside<T>(run: () => Promise<T>, waitsForTransactions: boolean): Promise<T> {
@@ -391,7 +458,7 @@ class SqliteConnections {
  * refused because of a lock waits and runs again, and `sql.begin` takes the write
  * lock at its start, so nothing inside it is refused and its callback runs once.
  * A transaction that only reads can leave the lock alone: `sql.begin("deferred", …)`.
- * Only what is called on the callback's own handle is part of a transaction.
+ * A transaction holds what its callback calls, on its own handle or on this `SQL`.
  *
  * `open` makes another connection to the same file; leave it out for an in-memory
  * database (see `SqliteConnections`).
@@ -403,32 +470,45 @@ export function waitingSqlite(main: SQL, open?: () => SQL): SQL {
   const connections = new SqliteConnections(main, open);
   const begin = (...args: [TransactionCallback] | [string, TransactionCallback]): Promise<unknown> =>
     args.length === 1 ? connections.begin("immediate", args[0]) : connections.begin(...args);
-  const query = (text: string, build: () => unknown): unknown =>
-    waitingQuery(build, async (run) => {
-      const result = await (severalStatements(text) ? connections.once(run) : connections.statement(run));
-      if (/\bPRAGMA\b/i.test(text)) connections.settingsChanged();
-      return result;
+  const transaction = (): SQL | undefined => connections.transaction()?.tx;
+  const query = (text: string, build: (sql: SQL) => unknown): unknown =>
+    waitingQuery(build, {
+      main,
+      transaction,
+      outside: async (run) => {
+        const result = await (severalStatements(text) ? connections.once(run) : connections.statement(run));
+        if (/\bPRAGMA\b/i.test(text)) connections.settingsChanged();
+        return result;
+      },
     });
-  const file = (build: () => unknown): unknown =>
-    waitingQuery(build, async (run) => {
-      const result = await connections.once(run);
-      connections.settingsChanged();
-      return result;
+  const file = (build: (sql: SQL) => unknown): unknown =>
+    waitingQuery(build, {
+      main,
+      transaction,
+      outside: async (run) => {
+        const result = await connections.once(run);
+        connections.settingsChanged();
+        return result;
+      },
     });
   return new Proxy(main, {
-    apply: (target, _thisArg, args: unknown[]) => {
+    apply: (_target, _thisArg, args: unknown[]) => {
       const [strings] = args;
       const text = Array.isArray(strings) && "raw" in strings ? strings.join("?") : "";
-      return query(text, () => Reflect.apply(target, undefined, args));
+      return query(text, (sql) => Reflect.apply(sql, undefined, args));
     },
     get: (target, key) => {
       if (key === "begin" || key === "transaction") return begin;
       if (key === "close" || key === "end" || key === Symbol.asyncDispose) return connections.close.bind(connections);
       const value: unknown = Reflect.get(target, key);
       if (typeof value !== "function") return value;
-      const call = (...args: unknown[]): unknown => Reflect.apply(value, target, args);
-      if (key === "unsafe") return (...args: unknown[]) => query(String(args[0]), () => call(...args));
-      return key === "file" ? (...args: unknown[]) => file(() => call(...args)) : call;
+      if (key === "unsafe" || key === "file") {
+        return (...args: unknown[]) => {
+          const build = (sql: SQL): unknown => Reflect.apply(sql[key], sql, args);
+          return key === "file" ? file(build) : query(String(args[0]), build);
+        };
+      }
+      return (...args: unknown[]): unknown => Reflect.apply(value, target, args);
     },
   });
 }

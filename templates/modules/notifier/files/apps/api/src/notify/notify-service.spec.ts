@@ -5,6 +5,7 @@ import type { QueryRunner } from "typeorm";
 import { InitNotifyTargets1792200000000 } from "../migrations/1792200000000-InitNotifyTargets";
 import { NotifyTelegramButtons1792300000000 } from "../migrations/1792300000000-NotifyTelegramButtons";
 import { NotifyActionLocales1792400000000 } from "../migrations/1792400000000-NotifyActionLocales";
+import { waitingSqlite } from "../database/sqlite-wait";
 import { NotifyChannelError } from "./notifier";
 import type { Outgoing, TargetChannel, TargetSettings } from "./notify-channels";
 import {
@@ -252,6 +253,25 @@ describe("delivery through the queue", () => {
     // A duplicate job for a finished delivery does nothing.
     await notifier.deliver(id as string);
     expect(sent).toHaveLength(1);
+  });
+
+  test("is part of the SQLite transaction that awaits it", async () => {
+    // As `Database` opens it.
+    const database = waitingSqlite(sql);
+    const enqueued: Enqueued[] = [];
+    const notifier = service({ jobs: fakeJobs(enqueued), sql: database });
+    await targetWithRule(notifier, "orders", { event: "*" });
+    const send = (title: string, fails: boolean): Promise<string | undefined> => database.begin(async () => {
+      const { deliveryIds: [id] } = await notifier.notify({ event: "x", title, message: "m" });
+      if (fails) throw new Error("rolled back");
+      return id;
+    });
+    const started = performance.now();
+    await expect(send("gone", true)).rejects.toThrow("rolled back");
+    const id = await send("stored", false);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect((await notifier.listDeliveries()).map((delivery) => [delivery.id, delivery.title])).toEqual([[id as string, "stored"]]);
+    expect(enqueued).toHaveLength(2);
   });
 
   test("fails at once on a refused request and after the last attempt", async () => {

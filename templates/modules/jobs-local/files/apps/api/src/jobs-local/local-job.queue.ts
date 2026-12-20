@@ -232,11 +232,13 @@ export class LocalJobQueue implements JobQueue {
   }
 
   /**
-   * Adds a job, which is never part of a transaction. On SQLite this waits while
-   * one is open, so do not await it inside a transaction, also not the callback of
-   * `database.sql.begin()`: the two would wait for each other until this fails.
-   * Enqueue after the transaction has ended, which also keeps the job from
-   * starting before what it needs is stored.
+   * Adds a job. Enqueue after a transaction has ended, so that the job does not start
+   * before what it needs is stored.
+   *
+   * On PostgreSQL a job is never part of a transaction. On SQLite one that is added in
+   * the callback of `database.sql.begin()` is: it starts after the commit, and is gone
+   * after a rollback. Do not await this inside a transaction of another connection,
+   * such as TypeORM's: the two would wait for each other until this fails.
    */
   async enqueue(
     name: string,
