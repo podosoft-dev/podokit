@@ -451,8 +451,9 @@ the local job queue persists its records in the selected database.
 
 `migrate:all`, Better Auth, and the API open one file for every `sqlite:` and `file:`
 URL. Up to 1.16.1, the first two read some URLs differently: they took
-`file:data/app.db` for `/data/app.db`, `file::memory:` for the file `/:memory:`, and
-a `?` with what follows it for part of the name. The accounts and the migrated tables
+`file:data/app.db` for `/data/app.db`, `file://data/app.db` for `/app.db`,
+`file::memory:` for the file `/:memory:`, and a `?` with what follows it for part of the
+name. The accounts and the migrated tables
 of an app with such a URL are in that file.
 
 Such an app does not start without its accounts after an update. While the file that

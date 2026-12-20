@@ -5,7 +5,7 @@ import { Resolver } from "node:dns/promises";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { QueryFailedError } from "typeorm";
 import { validateEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
@@ -141,19 +141,29 @@ describe("database provider", () => {
   });
 
   it("names the file that Bun opens for the same URL", async () => {
+    const folder = process.cwd();
     const root = mkdtempSync(join(tmpdir(), "podokit-sqlite-"));
+    const paths = [
+      "app.sqlite", "./app.sqlite", "data/app.sqlite", "Data:1/app.sqlite", `../${basename(root)}/app.sqlite`,
+      `${root}/app.sqlite`, "an%20app.sqlite", `${root}/an%20app.sqlite`, "100%.sqlite", `${root}/100%.sqlite`,
+    ];
     const urls = [
-      ":memory:", "sqlite::memory:", "sqlite://:memory:", "sqlite:memory", "sqlite:", "file::memory:",
-      ...["sqlite://", "sqlite:", "file://", "file:"].map((scheme) => `${scheme}${root}/an%20app.sqlite`),
-      ...["sqlite://", "sqlite:", "file:"].map((scheme) => `${scheme}${relative(process.cwd(), root)}/app.sqlite?mode=rwc`),
+      ":memory:", "sqlite:memory",
+      ...["sqlite://", "sqlite:", "file://", "file:"].flatMap((scheme) =>
+        [":memory:", ...paths, ...paths.map((path) => `${path}?mode=rwc`)].map((path) => `${scheme}${path}`)),
+      "sqlite:", "file:",
     ];
     try {
+      // Bun creates the file that a URL names.
+      process.chdir(root);
       for (const url of urls) {
+        const path = sqliteDatabasePath(url);
         const sql = new SQL(url, { adapter: "sqlite" });
-        expect([url, sqliteDatabasePath(url)]).toEqual([url, (sql.options as { filename?: string }).filename ?? ""]);
+        expect([url, path]).toEqual([url, (sql.options as { filename?: string }).filename ?? ""]);
         await sql.close();
       }
     } finally {
+      process.chdir(folder);
       rmSync(root, { recursive: true, force: true });
     }
   });

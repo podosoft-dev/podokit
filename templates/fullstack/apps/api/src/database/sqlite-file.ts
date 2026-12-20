@@ -1,18 +1,31 @@
 import { constants, Database } from "bun:sqlite";
 import { type BigIntStats, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export function isSqliteUrl(url: string): boolean {
   return url === ":memory:" || /^(?:sqlite|file):/.test(url);
 }
 
-/** The file a SQLite URL names, read as Bun's `SQL` reads the URL, or `:memory:`. */
+/** The path of a `file:///` URL, or undefined for one that Bun does not take for a local file's. */
+function localFile(url: string): string | undefined {
+  if (!url.startsWith("file://")) return undefined;
+  try {
+    return fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The file a SQLite URL names, read as Bun's `SQL` reads the URL, or `:memory:`.
+ * What follows `file://` is a path as it is written when it names no local file as
+ * a URL: `file://data/app.db` is `data/app.db` in the current folder, not `/app.db`
+ * of a host called `data`.
+ */
 export function sqliteFile(url: string): string {
   if (!isSqliteUrl(url)) throw new Error("SQLite database URL must use sqlite:, file:, or :memory:");
-  const path = url.startsWith("file://")
-    ? decodeURIComponent(new URL(url).pathname)
-    : url.replace(/^(?:sqlite:\/\/|sqlite:|file:)/, "").replace(/\?.*$/s, "");
+  const path = localFile(url) ?? url.replace(/^(?:sqlite:\/\/|sqlite:|file:\/\/|file:)/, "").replace(/\?.*$/s, "");
   return path === "" || url === "sqlite:memory" ? ":memory:" : path;
 }
 

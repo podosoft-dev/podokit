@@ -70,6 +70,16 @@ describe("a SQLite URL whose accounts are in the file it named before", () => {
     moved.close();
   });
 
+  it("is compared with the file that the API opens for `file://` and a path that is not absolute", () => {
+    // `file://..<root>/app.db` was `<root>/app.db` before, and is `..<root>/app.db` now.
+    const from = join(root, "app.db");
+    database(from, 1);
+    const url = `file://..${from}`;
+    const message = refusal(url);
+    expect(message).toContain(`DATABASE_URL names ${resolve(`..${from}`)}, which has no accounts`);
+    expect(message).toContain(`used ${from} for this URL before`);
+  });
+
   it("moves what is only in the write-ahead log with the file", async () => {
     const from = join(root, "app.db?mode=rwc");
     database(from, 0);
