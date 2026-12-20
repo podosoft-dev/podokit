@@ -356,6 +356,7 @@ describe.each([["a file", inFile], ["memory", inMemory]] as const)("what the cal
     const inner = (text: string, fails: boolean): Promise<string> => sql.begin(async (tx) => {
       await tx`INSERT INTO note VALUES (${text})`;
       await helper(sql, `${text}, helper`);
+      await sql.begin(() => helper(sql, `${text}, deeper`));
       if (fails) throw new Error(`${text} failed`);
       return text;
     }).catch((error: Error) => error.message);
@@ -366,7 +367,9 @@ describe.each([["a file", inFile], ["memory", inMemory]] as const)("what the cal
     });
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(results).toEqual(["first", "second failed", "third"]);
-    expect(await texts()).toEqual(["outer", "first", "first, helper", "third", "third, helper"]);
+    expect(await texts()).toEqual([
+      "outer", "first", "first, helper", "first, deeper", "third", "third, helper", "third, deeper",
+    ]);
   });
 
   it("finishes a transaction inside it that nobody awaits before it commits", async () => {

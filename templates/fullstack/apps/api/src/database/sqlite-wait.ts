@@ -380,7 +380,9 @@ class SqliteConnections {
    * nests savepoints, so two begun at once run one after the other.
    */
   private beginInside(outer: OpenTransaction, callback: TransactionCallback): Promise<unknown> {
-    const result = outer.inner.then(() => outer.tx.savepoint((tx) => this.within(tx, callback, outer)));
+    const result = outer.inner.then(() => outer.tx.savepoint((tx) =>
+      // Bun gives a savepoint `savepoint()` as well, but its older types do not say so.
+      this.within(tx as TransactionSQL, callback, outer)));
     outer.inner = result.catch(() => undefined);
     return result;
   }
