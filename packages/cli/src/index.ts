@@ -66,6 +66,7 @@ import { revertComposeSync, syncComposeDeployment } from "./deploy-compose-sync"
 import { applyProviderChange, listProviders, planProviderChange } from "./provider";
 import { describeApiPaths, type ApiPathResult } from "./module-api-paths";
 import { podokitVersion } from "./lockfile";
+import { ignoreClosedPipe } from "./quiet-pipe";
 
 const HELP = `podo — PodoKit project generator
 
@@ -925,4 +926,5 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
+ignoreClosedPipe(process.stdout, process.stderr);
 void main(process.argv.slice(2));
