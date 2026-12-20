@@ -4,6 +4,7 @@ import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@
 import { modulePackageOverlays, type ModuleManifest } from "./add";
 import { renderProjectTemplate } from "./assemble";
 import { withLineFeeds } from "./file-content";
+import { withEntries } from "./json-merge";
 import { isRecordTrue, type LockSnapshot } from "./lockfile";
 import type { StagedProject } from "./owner-edits";
 import { parseProjectJson, readProjectFile } from "./project-files";
@@ -142,7 +143,8 @@ export function pruneEntries(options: PruneOptions): PrunedEntries {
   for (const [app, declared] of modulePackageOverlays(module)) {
     const file = appPackage(app);
     if (!project.exists(file)) continue;
-    const pkg = parseProjectJson<AppPackage>(file, project.text(file));
+    const text = project.text(file);
+    const pkg = parseProjectJson<AppPackage>(file, text);
     const unedited = isGenerated(options, file);
     const going: [Section, string][] = [];
     const staying: [Section, string][] = [];
@@ -175,7 +177,7 @@ export function pruneEntries(options: PruneOptions): PrunedEntries {
         return "it is not known whether you had it before the module, which an earlier PodoKit added";
       });
     }
-    if (going.length) result.contents.set(file, packageText(without(pkg, going)));
+    if (going.length) result.contents.set(file, withEntries(text, without(pkg, going)));
     if (staying.length && unedited) {
       result.generated.set(file, hashContent(packageText(without(pkg, [...going, ...staying]))));
     }

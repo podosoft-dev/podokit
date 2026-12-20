@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { addModule } from "./add";
 import { create } from "./create";
-import { readManifest, walkFiles, writeManifest } from "./lockfile";
+import { readFilesLock, readManifest, walkFiles, writeManifest, type FileEntry } from "./lockfile";
 import { removeModule } from "./remove";
 import { applyUpdate } from "./update";
 
@@ -57,6 +57,40 @@ function forgetOwnersBefore(dir: string): void {
   for (const module of manifest.modules) delete module.ownersBefore;
   writeManifest(dir, manifest);
 }
+
+describe("podo add and podo remove", () => {
+  it.each([
+    ["with tabs", (pkg: Package) => `${JSON.stringify(pkg, null, "\t")}\n`],
+    ["with a list on one line", (pkg: Package) => `${JSON.stringify({ ...pkg, files: ["a", "b"] }, null, 2).replace(/\[[^\]]*\]/, '["a", "b"]')}\n`],
+    ["without a line feed at the end", (pkg: Package) => JSON.stringify(pkg, null, 4)],
+  ])("keep a package.json %s laid out as it is", (_name, layOut) => {
+    const dir = project();
+    const before = layOut(apiPackage(dir));
+    write(dir, API, before);
+    add(dir, MAILER);
+    const after = read(dir, API);
+    expect(apiPackage(dir).dependencies[NODEMAILER]).toBeDefined();
+    const lines = before.split("\n");
+    expect(after.split("\n").filter((line) => !lines.includes(line)).join("\n")).not.toMatch(/elysia|"files"|"scripts"/);
+    remove(dir, MAILER);
+    expect(read(dir, API)).toBe(before);
+  });
+
+  it("change nothing when the module is there already", () => {
+    const dir = project(["auth", "admin-dashboard"]);
+    write(dir, "apps/web/src/routes/+page.svelte", "<h1>Mine</h1>\n");
+    write(dir, "apps/web/src/routes/login/+page.svelte", "<h1>Mine too</h1>\n");
+    const known = (entry: FileEntry) => (entry.tier === "owned" ? { ...entry, outHash: "" } : entry);
+    const state = () => ({
+      ...files(dir),
+      lock: Object.fromEntries(Object.entries(readFilesLock(dir)!.files).map(([path, entry]) => [path, known(entry)])),
+      manifest: read(dir, ".podokit/manifest.json"),
+    });
+    const before = state();
+    add(dir, "admin-dashboard");
+    expect(state()).toEqual(before);
+  });
+});
 
 describe("podo remove and the packages of the module", () => {
   const kept = (dir: string, module = MAILER) =>

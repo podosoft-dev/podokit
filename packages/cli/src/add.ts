@@ -29,6 +29,7 @@ import {
 import { parseApiPaths } from "./api-paths";
 import { hashFile, withLineFeeds } from "./file-content";
 import { addApiPaths, type ApiPathResult } from "./module-api-paths";
+import { withEntries } from "./json-merge";
 import { ownersEntries } from "./module-entries";
 import { asOneChange, isChangedSinceKill, parseProjectJson, readProjectJson, type Notify } from "./project-files";
 import {
@@ -903,9 +904,10 @@ function applyModule(
   // 2) merge dependencies and scripts into every declared app package
   for (const [app, declaration] of modulePackageOverlays(manifest)) {
     const appPkgPath = `apps/${app}/package.json`;
-    const current = parseProjectJson<JsonObject>(appPkgPath, project.text(appPkgPath));
+    const text = project.text(appPkgPath);
+    const current = parseProjectJson<JsonObject>(appPkgPath, text);
     const merged = mergePackageJson(current, withoutOwnersValues(projectRoot, appPkgPath, declaration, met));
-    project.write(appPkgPath, `${JSON.stringify(merged, null, 2)}\n`);
+    project.write(appPkgPath, withEntries(text, merged));
     touched.push(appPkgPath);
   }
 
@@ -1036,14 +1038,16 @@ function copyModuleFiles(
   const replaced: string[] = [];
 
   for (const [rel, file] of tree) {
-    touched.push(rel);
     const existed = project.exists(rel);
     const entry = lock?.files[rel];
     const adopts = options.adopt && options.managedGlobs.some((glob) => matchGlob(rel, glob));
     if (existed && entry?.tier === "owned" && !adopts) {
       preserved.push(rel);
+      // The lock keeps what it knows of the template, unless the module has another one.
+      if (entry.templateHash !== hashFile(file.content)) touched.push(rel);
       continue;
     }
+    touched.push(rel);
     if (!entry && isChangedSinceKill(rel)) {
       // This command wrote the file before it was killed, and the owner edited it.
       met.merged.set(rel, file.content);

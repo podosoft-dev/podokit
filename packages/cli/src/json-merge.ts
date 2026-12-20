@@ -54,6 +54,14 @@ export function mergeJson(base: string, current: string, next: string): JsonMerg
   };
 }
 
+/** The text of a package.json with other entries. What the owner laid out in another way than PodoKit stays as it is. */
+export function withEntries(text: string, next: object): string {
+  const plain = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+  if (text === plain(JSON.parse(text))) return plain(next);
+  const merged = mergeJson(text, text, plain(next))?.merged;
+  return merged !== undefined && isDeepStrictEqual(JSON.parse(merged), next) ? merged : plain(next);
+}
+
 function parseObject(text: string): JsonObject | undefined {
   try {
     const value = JSON.parse(text) as JsonValue;
