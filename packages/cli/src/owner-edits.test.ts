@@ -227,6 +227,41 @@ describe("podo add over files the owner edited", () => {
     for (const path of SHARED) expect(read(dir, path)).toBe(shipped(path));
   });
 
+  it("merges an edit or writes nothing with --adopt as well, and adopts only the application's files", () => {
+    const dir = project();
+    const own = "apps/api/src/widget/widget.ts";
+    const widget = "node_modules/@podosoft/podokit-module-widget";
+    const shippedHooks = read(dir, HOOKS).replace("?? resolve(event)", "?? resolve(event, { preload: () => true })");
+    write(dir, `${widget}/files/${TYPES}`, shipped(TYPES));
+    write(dir, `${widget}/files/${HOOKS}`, shippedHooks);
+    write(dir, `${widget}/files/${own}`, "export const widget = true;\n");
+    write(dir, `${widget}/package.json`, JSON.stringify({ name: "@podosoft/podokit-module-widget", version: "1.0.0" }));
+    write(dir, `${widget}/module.manifest.json`, JSON.stringify({
+      name: "widget",
+      description: "test module",
+      targetApp: "api",
+      managedGlobs: ["apps/**"],
+    }));
+    const adopt = () => add(dir, "widget", { adopt: true });
+    write(dir, own, "export const mine = true;\n");
+    write(dir, TYPES, read(dir, TYPES) + EDIT);
+    const generated = read(dir, HOOKS);
+    replace(dir, HOOKS, "?? resolve(event)", "?? resolve(event, { preload: () => false })");
+
+    const message = refusal(dir, adopt);
+    expect(message).toContain(`  - ${HOOKS}\n`);
+    expect(message).toContain("podo eject <path>");
+    expect(message).not.toContain(own);
+
+    write(dir, HOOKS, generated);
+    const result = adopt();
+    expect(result.merged).toEqual([TYPES]);
+    expect(read(dir, TYPES)).toBe(shipped(TYPES) + EDIT);
+    expect(result.adopted).toEqual([own]);
+    expect(read(dir, HOOKS)).toBe(shippedHooks);
+    expect(read(dir, own)).toBe("export const widget = true;\n");
+  });
+
   it("writes nothing in a dry run", () => {
     const dir = project();
     const before = contents(dir);

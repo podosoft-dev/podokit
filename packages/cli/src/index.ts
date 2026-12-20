@@ -434,7 +434,8 @@ async function main(argv: string[]): Promise<void> {
       }
       if (result.adopted.length) {
         process.stdout.write(
-          `\nAdopted as module-managed file(s):\n${result.adopted.map((file) => `  ${file}`).join("\n")}\n`,
+          "\nAdopted as module-managed file(s); the module's version replaced what they held:\n" +
+            `${result.adopted.map((file) => `  ${file}`).join("\n")}\n`,
         );
       }
       writeApiPaths(

@@ -124,6 +124,11 @@ owned presentation paths are preserved:
 podo add blog --adopt
 ```
 
+The module's version replaces the files of your own and the owned files at those paths, and
+`podo add` lists them. Commit first if you may want to look at yours again. A managed file
+that you edited is no file to adopt: as without `--adopt`, the edit is merged into the
+module's version, or `podo add` writes nothing and names the file.
+
 A `podo add` that fails or is killed half way can be run again; see
 [When a command is cut off](updating.md#when-a-command-is-cut-off).
 

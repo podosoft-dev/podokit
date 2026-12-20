@@ -1051,7 +1051,8 @@ function copyModuleFiles(
       met.foreign.push(rel);
       continue;
     }
-    if (!adopts && entry && entry.tier !== "owned" && existsSync(join(project.root, rel)) && met.generated.isEdited(rel)) {
+    // Also with --adopt: it hands over files of the application, not edits of PodoKit's.
+    if (entry && entry.tier !== "owned" && existsSync(join(project.root, rel)) && met.generated.isEdited(rel)) {
       const merged = met.generated.merge(rel, file);
       if (merged === null) {
         met.unmerged.push(rel);
@@ -1063,7 +1064,7 @@ function copyModuleFiles(
     }
     project.write(rel, file.content);
     replaced.push(rel);
-    if (existed && adopts) adopted.push(rel);
+    if (existed && adopts && (!entry || entry.tier === "owned")) adopted.push(rel);
   }
   return { preserved, adopted, touched, replaced };
 }
