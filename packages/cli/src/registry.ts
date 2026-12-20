@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isExactVersion } from "./versions";
 
 /**
  * Published packages of earlier versions, for what `podo update` compares with.
@@ -26,6 +27,19 @@ export class PackageUnavailableError extends Error {
 /** What to do about a failed installation, as the start of a sentence. */
 export function installAdvice(error: unknown): string {
   return error instanceof PackageUnavailableError ? error.advice : "Check npm registry access";
+}
+
+const PACKAGE_NAME = /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/;
+
+/** Accepts only a name and a version that the registry resolves to one release. */
+function assertRelease(name: string, version: string): void {
+  // Both come from the project's manifest.
+  if (name.length > 214 || name === "node_modules" || !PACKAGE_NAME.test(name)) {
+    throw new PackageUnavailableError(`"${name}" is not a valid npm package name`, "Correct .podokit/manifest.json");
+  }
+  if (!isExactVersion(version)) {
+    throw new PackageUnavailableError(`"${version}" is not an exact version`, "Correct .podokit/manifest.json");
+  }
 }
 
 interface Installer {
@@ -56,6 +70,7 @@ export function installPackage(name: string, version: string): InstalledPackage 
   const root = mkdtempSync(join(tmpdir(), "podokit-package-"));
   const cleanup = (): void => rmSync(root, { recursive: true, force: true });
   try {
+    assertRelease(name, version);
     writeFileSync(
       join(root, "package.json"),
       `${JSON.stringify({ name: "podokit-package", private: true, devDependencies: { [name]: version } }, null, 2)}\n`,
