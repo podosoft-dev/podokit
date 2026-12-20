@@ -7,6 +7,7 @@ import { addModule, type AddOptions } from "./add";
 import { create } from "./create";
 import { eject } from "./eject";
 import { readFilesLock, readManifest, walkFiles, writeFilesLock, writeManifest } from "./lockfile";
+import { stageProject } from "./owner-edits";
 import { applyProviderChange, planProviderChange, PROVIDERS_SOURCE } from "./provider";
 import { removeModule } from "./remove";
 import { restore } from "./template-files";
@@ -93,6 +94,28 @@ function recordAsGenerated(dir: string, path: string): void {
 }
 
 const published = (): PreviousTemplates => ({ dir: TEMPLATES, cleanup: () => {} });
+
+describe("the project that a command prepares", () => {
+  it("lists its files as they will be, and changes nothing before it commits", () => {
+    const dir = tmp();
+    for (const name of ["kept", "edited", "removed"]) write(dir, `src/${name}.ts`, name);
+    write(dir, "other/a.ts", "a");
+    const staged = stageProject(dir);
+    staged.remove("src/removed.ts");
+    staged.write("src/edited.ts", "changed");
+    staged.write("src/deep/new.ts", "new");
+    staged.write("srcs/b.ts", "b");
+    expect(staged.files("src").sort()).toEqual(["src/deep/new.ts", "src/edited.ts", "src/kept.ts"]);
+    expect(staged.exists("src/removed.ts")).toBe(false);
+    expect(staged.read("src/edited.ts").toString()).toBe("changed");
+    expect(walkFiles(dir).sort()).toEqual(["other/a.ts", "src/edited.ts", "src/kept.ts", "src/removed.ts"]);
+    expect(read(dir, "src/edited.ts")).toBe("edited");
+
+    staged.commit();
+    expect(walkFiles(dir).sort()).toEqual(["other/a.ts", "src/deep/new.ts", "src/edited.ts", "src/kept.ts", "srcs/b.ts"]);
+    expect(read(dir, "src/edited.ts")).toBe("changed");
+  });
+});
 
 describe("podo add over files the owner edited", () => {
   it("merges an edit into the module's version of the file", () => {

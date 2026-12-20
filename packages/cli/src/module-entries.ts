@@ -3,7 +3,9 @@ import { extname, join } from "node:path";
 import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@podosoft/podokit-template-engine";
 import { modulePackageOverlays, type ModuleManifest } from "./add";
 import { renderProjectTemplate } from "./assemble";
-import { FILES_LOCK_SCHEMA_VERSION, walkFiles, type LockSnapshot } from "./lockfile";
+import { FILES_LOCK_SCHEMA_VERSION, type LockSnapshot } from "./lockfile";
+import type { StagedProject } from "./owner-edits";
+import { parseProjectJson } from "./project-files";
 
 /**
  * The entries of the files that the template, the modules, and the owner share:
@@ -41,7 +43,7 @@ function declaredEntries(module: ModuleManifest): string[] {
 function entriesOf(file: string, content: string): string[] {
   return file === ENV_EXAMPLE
     ? envEntries(content.split("\n"))
-    : packageEntries(file, JSON.parse(content) as AppPackage);
+    : packageEntries(file, parseProjectJson<AppPackage>(file, content));
 }
 
 /** A project as its template and modules make it. */
@@ -95,7 +97,8 @@ export interface PrunedEntries {
 }
 
 export interface PruneOptions {
-  projectRoot: string;
+  /** The project with the files of the module gone. */
+  project: StagedProject;
   module: ModuleManifest;
   /** What `ownersEntries` found when the module was added; undefined before PodoKit recorded it. */
   ownersBefore: string[] | undefined;
@@ -107,19 +110,18 @@ export interface PruneOptions {
 /**
  * Takes the entries of a module that is being removed out of the shared files. An entry
  * stays when the rest of the project generates it or the owner had it before, and a package
- * also when the owner's code names it or nobody can tell whose it is. Call this after the
- * files of the module are gone.
+ * also when the owner's code names it or nobody can tell whose it is.
  */
 export function pruneEntries(options: PruneOptions): PrunedEntries {
-  const { projectRoot, module } = options;
+  const { project, module } = options;
   const generated = generatedEntries(options.rest);
   const before = new Set(options.ownersBefore);
   const result: PrunedEntries = { contents: new Map(), kept: [], generated: new Map() };
 
   for (const [app, declared] of modulePackageOverlays(module)) {
     const file = appPackage(app);
-    if (!existsSync(join(projectRoot, file))) continue;
-    const pkg = JSON.parse(readFileSync(join(projectRoot, file), "utf8")) as AppPackage;
+    if (!project.exists(file)) continue;
+    const pkg = parseProjectJson<AppPackage>(file, project.read(file));
     const unedited = isGenerated(options, file);
     const going: [Section, string][] = [];
     const staying: [Section, string][] = [];
@@ -158,13 +160,12 @@ export function pruneEntries(options: PruneOptions): PrunedEntries {
     }
   }
 
-  const envFile = join(projectRoot, ENV_EXAMPLE);
   const lines = new Set((module.env ?? []).filter((line) => {
     const entry = entryName(ENV_EXAMPLE, line);
     return !generated.has(entry) && !before.has(entry);
   }));
-  if (lines.size && existsSync(envFile)) {
-    result.contents.set(ENV_EXAMPLE, withoutLines(readFileSync(envFile, "utf8"), lines));
+  if (lines.size && project.exists(ENV_EXAMPLE)) {
+    result.contents.set(ENV_EXAMPLE, withoutLines(project.read(ENV_EXAMPLE).toString(), lines));
   }
   return result;
 }
@@ -217,9 +218,9 @@ function ownersUse(
   scripts: Record<string, string>,
 ): (name: string) => string | undefined {
   const sources = new Map<string, string>();
-  for (const path of walkFiles(options.projectRoot, `apps/${app}`)) {
+  for (const path of options.project.files(`apps/${app}`)) {
     if (!CODE.has(extname(path)) || isGenerated(options, path)) continue;
-    sources.set(path, readFileSync(join(options.projectRoot, path), "utf8"));
+    sources.set(path, options.project.read(path).toString());
   }
   return (name) => {
     const quoted = new RegExp(`(["'\`])${name.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&")}(?:/[^"'\`\\n]*)?\\1`);

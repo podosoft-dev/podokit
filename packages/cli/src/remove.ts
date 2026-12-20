@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   renderTemplate,
@@ -25,7 +25,8 @@ import {
 import { assembleProject } from "./assemble";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
 import { pruneEntries, type KeptEntry } from "./module-entries";
-import { editsDoNotMerge, generatedFiles, type EditOptions } from "./owner-edits";
+import { editsDoNotMerge, generatedFiles, stageProject, type EditOptions } from "./owner-edits";
+import { asOneChange, readProjectJson } from "./project-files";
 
 export interface RemoveOptions extends EditOptions {
   projectRoot: string;
@@ -55,12 +56,8 @@ export interface RemoveResult {
   apiPaths: ApiPathResult;
 }
 
-function readJson(path: string): JsonObject {
-  return JSON.parse(readFileSync(path, "utf8")) as JsonObject;
-}
-
 function projectName(projectRoot: string): string {
-  const pkg = readJson(join(projectRoot, "package.json"));
+  const pkg = readProjectJson<JsonObject>(projectRoot, "package.json");
   return typeof pkg.name === "string" ? pkg.name : "app";
 }
 
@@ -107,6 +104,10 @@ function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot
  * required by another installed module is refused rather than force-removed.
  */
 export function removeModule(options: RemoveOptions): RemoveResult {
+  return asOneChange(options.projectRoot, `podo remove ${options.module}`, () => remove(options));
+}
+
+function remove(options: RemoveOptions): RemoveResult {
   const { projectRoot, module, modulesDir } = options;
   const manifest = readManifest(projectRoot);
   if (!manifest) {
@@ -212,28 +213,25 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   }
 
   // 1) un-wire marker injections (idempotent; skips optional/absent).
+  const project = stageProject(projectRoot);
   const unwired: string[] = [];
   for (const injection of targetManifest.inject ?? []) {
-    const target = join(projectRoot, injection.file);
-    if (!existsSync(target)) continue;
-    const content = readFileSync(target, "utf8");
+    if (!project.exists(injection.file)) continue;
+    const content = project.read(injection.file).toString("utf8");
     const next = removeAtMarker(content, injection.text);
     if (next !== content) {
-      writeFileSync(target, next);
+      project.write(injection.file, next);
       unwired.push(injection.file);
     }
   }
 
   // 2) delete the module's files and hand the shared ones back.
-  for (const path of removed) {
-    rmSync(join(projectRoot, path));
-    pruneEmptyDirs(projectRoot, dirname(path));
-  }
-  for (const [path, content] of handedBack) writeFileSync(join(projectRoot, path), content);
+  for (const path of removed) project.remove(path);
+  for (const [path, content] of handedBack) project.write(path, content);
 
   // 3) prune the package.json deps/scripts and .env.example lines that nothing else needs.
   const pruned = pruneEntries({
-    projectRoot,
+    project,
     module: targetManifest,
     ownersBefore: installedModule?.ownersBefore,
     rest: {
@@ -244,7 +242,10 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     },
     snapshot: lockSnapshot,
   });
-  for (const [path, content] of pruned.contents) writeFileSync(join(projectRoot, path), content);
+  for (const [path, content] of pruned.contents) project.write(path, content);
+
+  // Everything is read and decided.
+  project.commit();
 
   // 4) remove the direct API paths this module contributed that no other declares.
   const sharedApiPaths = new Set(
@@ -303,18 +304,4 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     unwired,
     apiPaths,
   };
-}
-
-/** Remove now-empty directories left behind by a deleted file, up to the root. */
-function pruneEmptyDirs(projectRoot: string, relDir: string): void {
-  let dir = relDir;
-  while (dir && dir !== "." && dir !== "/") {
-    const abs = join(projectRoot, dir);
-    try {
-      rmdirSync(abs); // removes only an empty directory; throws otherwise
-    } catch {
-      return; // not empty (or gone) — stop climbing
-    }
-    dir = dirname(dir);
-  }
 }

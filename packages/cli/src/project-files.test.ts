@@ -24,6 +24,7 @@ import { eject } from "./eject";
 import { readFilesLock } from "./lockfile";
 import { asOneChange, unfinishedCommand, writeProjectFile } from "./project-files";
 import { applyProviderChange, PROVIDERS_SOURCE, providerSource } from "./provider";
+import { removeModule } from "./remove";
 import { restore } from "./template-files";
 import { applyUpdate } from "./update";
 
@@ -131,6 +132,7 @@ function fixture(): Fixture {
 
 const add = ({ dir, modulesDir }: Fixture, module = "widget", options: Partial<AddOptions> = {}) =>
   addModule({ projectRoot: dir, module, modulesDir, ...options });
+const remove = ({ dir, modulesDir }: Fixture, module = "widget") => removeModule({ projectRoot: dir, module, modulesDir });
 
 /** Every file with its hash and permissions, and every folder, so that a leftover of any kind shows. */
 function contents(dir: string): Record<string, string> {
@@ -204,6 +206,12 @@ function newerTemplates({ root, templatesDir }: Fixture): string {
 
 const commands: [name: string, prepare: (project: Fixture) => () => unknown][] = [
   ["podo add widget", (project) => () => add(project)],
+  ["podo remove widget", (project) => {
+    add(project);
+    write(project.dir, "apps/web/src/widget.css", ".widget { color: red }\n");
+    chmodSync(join(project.dir, WIDGET), 0o755);
+    return () => remove(project);
+  }],
   ["podo provider set cache memory --apply", ({ dir, modulesDir }) => () =>
     applyProviderChange(dir, "cache", "memory", { modulesDir })],
   [`podo eject ${TYPES}`, ({ dir }) => () => eject(dir, [TYPES])],
@@ -377,5 +385,64 @@ describe("a command that is cut off", () => {
     write(dir, LOG, "{ broken\n");
     expect(() => eject(dir, [TYPES])).toThrow(`Cannot read ${LOG}: `);
     expect(() => eject(dir, [TYPES])).toThrow("Delete it to go on with the files as they are.");
+  });
+});
+
+describe("a project that cannot be read", () => {
+  const BROKEN = "{ broken";
+  const asFolder = (dir: string, path: string): void => {
+    rmSync(join(dir, path));
+    mkdirSync(join(dir, path));
+  };
+  const asText = (dir: string, path: string): void => write(dir, path, BROKEN);
+
+  /** The message of a command that has to stop before its first change. */
+  function refusal(dir: string, command: () => unknown): string {
+    const before = contents(dir);
+    let message = "";
+    const changes = killedAt(Infinity, false, () => {
+      try {
+        command();
+      } catch (error) {
+        message = (error as Error).message;
+      }
+    });
+    expect(changes).toBe(0);
+    expect(contents(dir)).toEqual(before);
+    return message;
+  }
+
+  it.each([
+    ["package.json", asText],
+    ["apps/api/package.json", asText],
+    ["apps/web/package.json", asText],
+    [".podokit/manifest.json", asText],
+    [".podokit/files.lock", asText],
+    [".env.example", asFolder],
+    ["AGENTS.md", asFolder],
+  ])("is left alone by podo add and podo remove, which name %s", (path, spoil) => {
+    const project = fixture();
+    const { dir, root } = project;
+    cpSync(dir, join(root, "plain"), { recursive: true });
+    add(project);
+    spoil(dir, path);
+    expect(refusal(dir, () => remove(project))).toContain(`Cannot read ${path}: `);
+
+    const plain = { ...project, dir: join(root, "plain") };
+    spoil(plain.dir, path);
+    expect(refusal(plain.dir, () => add(plain))).toContain(`Cannot read ${path}: `);
+  });
+
+  it("is left alone by podo provider set, podo eject, and podo restore", () => {
+    const { dir, modulesDir, templatesDir } = fixture();
+    for (const path of [".podokit/manifest.json", ".podokit/files.lock"]) {
+      const content = read(dir, path);
+      asText(dir, path);
+      const named = `Cannot read ${path}: `;
+      expect(refusal(dir, () => eject(dir, [TYPES]))).toContain(named);
+      expect(refusal(dir, () => restore(dir, templatesDir, [TYPES]))).toContain(named);
+      expect(refusal(dir, () => applyProviderChange(dir, "cache", "memory", { modulesDir }))).toContain(named);
+      write(dir, path, content);
+    }
   });
 });

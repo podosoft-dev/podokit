@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { hashContent, type VfsFile, type VfsTree } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
 import {
@@ -9,8 +9,9 @@ import {
   readFilesLock,
   readManifest,
   recordedTemplateHash,
+  walkFiles,
 } from "./lockfile";
-import { readProjectFile, writeProjectFile } from "./project-files";
+import { readProjectFile, removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
 import {
   firstLine,
   mergeBaseTemplates,
@@ -123,27 +124,46 @@ export function generatedFiles(
   };
 }
 
-/** A project whose writes wait until the command knows that all of them work. */
+/** A project whose changes wait until the command knows that all of them work. */
 export interface StagedProject {
   root: string;
   exists(path: string): boolean;
   read(path: string): Buffer;
+  /** The files below a folder, without the ones that `walkFiles` leaves out. */
+  files(folder: string): string[];
   write(path: string, content: string | Buffer): void;
-  /** Writes everything to the disk. */
+  remove(path: string): void;
+  /** Makes every change on the disk. */
   commit(): void;
 }
 
 export function stageProject(root: string): StagedProject {
-  const writes = new Map<string, Buffer>();
+  /** The new content of each changed file; null for a removed one. */
+  const changes = new Map<string, Buffer | null>();
+  const exists = (path: string): boolean => (changes.has(path) ? changes.get(path) !== null : existsSync(join(root, path)));
   return {
     root,
-    exists: (path) => writes.has(path) || existsSync(join(root, path)),
-    read: (path) => writes.get(path) ?? readProjectFile(root, path),
+    exists,
+    read: (path) => changes.get(path) ?? readProjectFile(root, path),
+    files: (folder) => {
+      const staged = [...changes.keys()].filter((path) => path.startsWith(`${folder}/`));
+      return [...new Set([...walkFiles(root, folder), ...staged])].filter(exists);
+    },
     write: (path, content) => {
-      writes.set(path, Buffer.from(content as string));
+      changes.set(path, Buffer.from(content as string));
+    },
+    remove: (path) => {
+      changes.set(path, null);
     },
     commit: () => {
-      for (const [path, content] of writes) writeProjectFile(root, path, content);
+      for (const [path, content] of changes) {
+        if (content) {
+          writeProjectFile(root, path, content);
+        } else {
+          removeProjectFile(root, path);
+          removeEmptyFolders(root, dirname(path));
+        }
+      }
     },
   };
 }
