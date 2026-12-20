@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, sep, win32 } from "node:path";
+import { editableText, hashFile, keepLineEndings } from "./file-content";
 
 /**
  * Every command that changes a project writes and deletes through this file. No
@@ -91,10 +92,11 @@ export function insideProject(projectRoot: string, path: string, use: "file" | "
   return target;
 }
 
+/** Writes a file of the project; one that is there already keeps its line endings. */
 export function writeProjectFile(projectRoot: string, path: string, content: string | Buffer): void {
   const target = insideProject(projectRoot, path);
-  const after = typeof content === "string" ? Buffer.from(content) : content;
   const before = existsSync(target) ? readFileSync(target) : null;
+  const after = Buffer.from((before ? keepLineEndings(content, before) : content) as string);
   if (before?.equals(after)) return;
   log(projectRoot, path, before, after);
   mkdirSync(dirname(target), { recursive: true });
@@ -131,8 +133,9 @@ export function readProjectFile(projectRoot: string, path: string): Buffer {
 
 /** Parses a JSON file of the project, and names it when that fails. */
 export function parseProjectJson<T>(path: string, content: string | Buffer): T {
+  const text = editableText(path, content);
   try {
-    return JSON.parse(content.toString()) as T;
+    return JSON.parse(text) as T;
   } catch (error) {
     throw new Error(`Cannot read ${path}: ${messageOf(error)}`);
   }
@@ -321,9 +324,11 @@ function takeBack(projectRoot: string, entries: LogEntry[]): Set<string> {
   for (const [path, { first, contents }] of [...files].reverse()) {
     const target = insideProject(projectRoot, path);
     const disk = existsSync(target) ? readFileSync(target) : null;
-    // A process killed while it writes a file leaves the beginning of the content.
+    // A process killed while it writes a file leaves the beginning of the content. Other line endings are no change.
     const isOurs = contents.some((content) =>
-      disk === null ? content === null : content !== null && content.subarray(0, disk.length).equals(disk)
+      disk === null || content === null
+        ? content === disk
+        : content.subarray(0, disk.length).equals(disk) || hashFile(content) === hashFile(disk)
     );
     const before = contents[0]!;
     if (!isOurs) {

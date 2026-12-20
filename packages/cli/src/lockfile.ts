@@ -1,12 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { hashContent } from "@podosoft/podokit-template-engine";
 import type { TemplateVars } from "@podosoft/podokit-template-engine";
 import {
   resolveProviderSelections,
   SERVER_PROVIDER_SELECTIONS,
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
+import { hashFile } from "./file-content";
 import { readProjectFile, readProjectJson, writeProjectFile } from "./project-files";
 import {
   resolveToolchain,
@@ -85,7 +85,7 @@ export interface PodokitManifest {
 
 export interface FileEntry {
   tier: Tier;
-  /** Hash of the exact bytes PodoKit last wrote; user-edit detector. */
+  /** Hash of what PodoKit last generated, with line feeds; user-edit detector. See `hashFile`. */
   outHash: string;
   /**
    * Owned files only: hash of what the template generated for the path when
@@ -370,7 +370,7 @@ export function computeFilesLock(
     const content = readFileSync(join(projectRoot, rel));
     files[rel] = {
       tier: classifyTier(rel, content, ownedGlobs, managedOverrides),
-      outHash: hashContent(content),
+      outHash: hashFile(content),
     };
   }
   return { schemaVersion: FILES_LOCK_SCHEMA_VERSION, files };
@@ -383,7 +383,7 @@ export function snapshotLock(projectRoot: string): LockSnapshot {
   const clean = Object.entries(previous.files)
     .filter(([path, entry]) => {
       const file = join(projectRoot, path);
-      return existsSync(file) && hashContent(readProjectFile(projectRoot, path)) === recordedTemplateHash(entry);
+      return existsSync(file) && hashFile(readProjectFile(projectRoot, path)) === recordedTemplateHash(entry);
     })
     .map(([path]) => path);
   return { previous, clean: new Set(clean), existing: new Set(walkFiles(projectRoot)) };
@@ -501,7 +501,7 @@ export function computeDrift(projectRoot: string): Drift {
       missing.push(rel);
       continue;
     }
-    if (hashContent(readFileSync(abs)) !== entry.outHash) drifted.push(rel);
+    if (hashFile(readFileSync(abs)) !== entry.outHash) drifted.push(rel);
   }
   return { drifted: drifted.sort(), missing: missing.sort() };
 }

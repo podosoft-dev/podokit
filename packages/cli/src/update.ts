@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  hashContent,
   threeWayMerge,
   type MergeResult,
   type TemplateVars,
   type VfsTree,
 } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
+import { hashFile, utf8Text, withLineFeeds } from "./file-content";
 import { unifiedDiff } from "./text-diff";
 import {
   classifyTier,
@@ -94,6 +94,13 @@ const EDITED_TEMPLATE_UNCHANGED = "edited locally; the template did not change, 
 const REMOVED_BUT_EDITED = "removed upstream but edited locally; kept, delete it when you no longer need it";
 const MERGES_CLEANLY = "edited locally and the template changed; merges cleanly";
 const MERGE_CONFLICTS = "edited locally and the template changed; the merge leaves conflict markers to resolve";
+
+function notText(path: string): string {
+  return (
+    "edited locally and the template changed, but it is not UTF-8 text, so nothing was merged and your version stays; " +
+    `compare it with podo diff ${path}`
+  );
+}
 
 function noMergeBase(path: string): string {
   return `the previous version's templates do not generate it, so there is no merge base; compare it with podo diff ${path}`;
@@ -481,7 +488,7 @@ export function planUpdate(
     if (movedSources.has(path) || movedTargets.has(path)) continue;
     if (options.onlyPaths && !options.onlyPaths.some((glob) => matchGlob(path, glob))) continue;
     const locked = lock.files[path];
-    const newText = treeText(newTree, path);
+    const next = newTree.get(path)?.content ?? null;
     const disk = diskContent(projectRoot, path);
 
     // Use the same ownership precedence as lockfile classification. In
@@ -494,7 +501,7 @@ export function planUpdate(
       ownedGlobs.some((glob) => matchGlob(path, glob));
     const classified = classifyTier(
       path,
-      newText ?? disk ?? "",
+      next ?? disk ?? "",
       ownedGlobs,
       managedOverrides,
     );
@@ -509,14 +516,14 @@ export function planUpdate(
       // entry. Seed it once when the application has not already claimed that
       // path; subsequent edits or deletions stay protected by the recorded
       // owned entry.
-      if (!locked && disk === null && newText !== null) {
+      if (!locked && disk === null && next !== null) {
         changes.push({ path, tier, action: "add", note: "new owned seed in this version" });
         continue;
       }
-      if (newText !== null && disk !== null) {
-        const newHash = hashContent(newText);
+      if (next !== null && disk !== null) {
+        const newHash = hashFile(next);
         const recorded = recordedTemplateHash(locked);
-        if (hashContent(disk) !== newHash) {
+        if (hashFile(disk) !== newHash) {
           if (recorded && recorded !== newHash) {
             changes.push({
               path,
@@ -550,7 +557,7 @@ export function planUpdate(
         tier,
         action: "skip",
         note:
-          explicitlyOwned && disk === null && newText !== null
+          explicitlyOwned && disk === null && next !== null
             ? "explicitly owned — missing or relocated; not restored"
             : "owned — never modified",
       });
@@ -558,9 +565,9 @@ export function planUpdate(
     }
 
     // File removed upstream.
-    if (newText === null) {
+    if (next === null) {
       if (disk === null) continue; // already gone
-      const edited = locked && hashContent(disk) !== locked.outHash;
+      const edited = hashFile(disk) !== recordedTemplateHash(locked);
       changes.push({
         path,
         tier,
@@ -570,7 +577,7 @@ export function planUpdate(
       continue;
     }
 
-    const newHash = hashContent(newText);
+    const newHash = hashFile(next);
 
     // New file added upstream.
     if (disk === null) {
@@ -578,15 +585,15 @@ export function planUpdate(
       continue;
     }
 
-    const diskHash = hashContent(disk);
+    const diskHash = hashFile(disk);
     if (diskHash === newHash) {
       changes.push({ path, tier, action: "up-to-date", note: "already current" });
       continue;
     }
 
-    // What PodoKit generated here last time. A file owned until now records its
-    // template separately, because its outHash follows the working copy.
-    const baseline = locked ? (recordedTemplateHash(locked) ?? locked.outHash) : undefined;
+    // What PodoKit generated here last time. Nothing tells that for a file owned
+    // until now without a record of its template: its outHash is the working copy.
+    const baseline = recordedTemplateHash(locked);
     if (diskHash === baseline) {
       changes.push({ path, tier, action: "update", note: "clean update" });
     } else if (newHash === baseline) {
@@ -910,7 +917,7 @@ function forgetRemovedPackages(
   for (const [path, packages] of removed) {
     const generated = treeText(oldTree, path);
     const current = packageDependencies(diskContent(projectRoot, path));
-    if (generated === null || !current || files[path]?.outHash === hashContent(generated)) continue;
+    if (generated === null || !current || files[path]?.outHash === hashFile(generated)) continue;
     const base = JSON.parse(generated) as PackageDependencies;
     for (const declared of [base.dependencies, base.devDependencies]) {
       for (const name of Object.keys(declared ?? {})) {
@@ -956,19 +963,19 @@ function checkRecords(
     files[path] = entry;
     if (entry.tier === "owned") continue;
     const disk = diskContent(projectRoot, path);
-    if (disk === null || hashContent(disk) !== entry.outHash) continue;
+    if (disk === null || hashFile(disk) !== entry.outHash) continue;
     const generated = oldTree.get(path);
     if (!generated) {
       delete files[path];
       falseRecords.own.push(path);
-    } else if (hashContent(generated.content) !== entry.outHash) {
-      files[path] = { ...entry, outHash: hashContent(generated.content) };
+    } else if (hashFile(generated.content) !== entry.outHash) {
+      files[path] = { ...entry, outHash: hashFile(generated.content) };
       falseRecords.edited.push(path);
     }
   }
   for (const [path, { content }] of oldTree) {
     if (files[path] || existsSync(join(projectRoot, path)) || !isOwned(path, content)) continue;
-    files[path] = { tier: "owned", outHash: hashContent(content), templateHash: hashContent(content) };
+    files[path] = { tier: "owned", outHash: hashFile(content), templateHash: hashFile(content) };
   }
   return { lock: { schemaVersion: FILES_LOCK_SCHEMA_VERSION, files }, falseRecords };
 }
@@ -1052,26 +1059,39 @@ export function upstreamChanges(
   });
 }
 
+/** A file that is not merged, and why. Only with "no-base" is there no template change left to merge. */
+export interface NotMerged {
+  keep: string;
+  why: "no-base" | "same-template" | "not-text";
+}
+
 /** The 3-way merge of an edited file, or why there is nothing to merge and the file stays. */
 export function mergeEdited(
   path: string,
-  base: string | null,
-  current: string,
-  next: string,
-): MergeResult | { keep: string; pending: boolean } {
-  if (base === null) return { keep: noMergeBase(path), pending: false };
-  if (base === next) return { keep: nothingToMerge(path), pending: true };
-  return threeWayMerge(base, current, next, { current: "current", next: "podokit" });
+  base: string | Buffer | null,
+  current: string | Buffer,
+  next: string | Buffer,
+): MergeResult | NotMerged {
+  if (base === null) return { keep: noMergeBase(path), why: "no-base" };
+  if (hashFile(base) === hashFile(next)) return { keep: nothingToMerge(path), why: "same-template" };
+  const before = utf8Text(base);
+  const mine = utf8Text(current);
+  const theirs = utf8Text(next);
+  if (before === null || mine === null || theirs === null) return { keep: notText(path), why: "not-text" };
+  return threeWayMerge(withLineFeeds(before), withLineFeeds(mine), withLineFeeds(theirs), {
+    current: "current",
+    next: "podokit",
+  });
 }
 
 function mergeWorkingFile(
   projectRoot: string,
   path: string,
-  next: string,
+  newTree: VfsTree,
   oldTree: VfsTree | null,
 ): ReturnType<typeof mergeEdited> {
-  const base = oldTree ? treeText(oldTree, path) : null;
-  return mergeEdited(path, base, readFileSync(join(projectRoot, path), "utf8"), next);
+  const base = oldTree?.get(path)?.content ?? null;
+  return mergeEdited(path, base, readFileSync(join(projectRoot, path)), newTree.get(path)!.content);
 }
 
 /**
@@ -1095,9 +1115,8 @@ function resolveMerges(projectRoot: string, plan: UpdatePlan, newTree: VfsTree, 
   return {
     ...plan,
     changes: plan.changes.map((change): FileChange => {
-      const next = change.action === "merge" ? treeText(newTree, change.path) : null;
-      if (next === null) return change;
-      const merge = mergeWorkingFile(projectRoot, change.path, next, oldTree);
+      if (change.action !== "merge") return change;
+      const merge = mergeWorkingFile(projectRoot, change.path, newTree, oldTree);
       if ("keep" in merge) return { ...change, action: "keep", note: merge.keep };
       return merge.conflicts > 0
         ? { ...change, action: "conflict", note: MERGE_CONFLICTS }
@@ -1199,15 +1218,15 @@ function updatedFilesLock(
       else delete next.files[path];
       continue;
     }
-    const newText = treeText(newTree, path);
-    if (newText !== null) {
+    const generated = newTree.get(path);
+    if (generated) {
       if (entry.tier !== "owned") {
         if (!managedOverrides.some((glob) => matchGlob(path, glob))) {
           entry.tier = previous.files[path]?.tier ?? entry.tier;
         }
-        entry.outHash = hashContent(newText);
+        entry.outHash = hashFile(generated.content);
       }
-      if (entry.tier === "owned") entry.templateHash = hashContent(newText);
+      if (entry.tier === "owned") entry.templateHash = hashFile(generated.content);
       continue;
     }
 
@@ -1231,14 +1250,17 @@ function updatedFilesLock(
   // introduced seed and recreate it.
   for (const [path, entry] of Object.entries(previous.files)) {
     if (next.files[path]) continue;
-    const newText = treeText(newTree, path);
-    if (
-      newText !== null &&
-      classifyTier(path, newText, ownedGlobs, managedOverrides) === "owned"
-    ) {
-      next.files[path] = entry.tier === "owned"
-        ? entry
-        : { tier: "owned", outHash: entry.outHash, templateHash: hashContent(newText) };
+    if (onlyPaths && !onlyPaths.some((glob) => matchGlob(path, glob))) {
+      next.files[path] = entry;
+      continue;
+    }
+    const generated = newTree.get(path);
+    if (generated && classifyTier(path, generated.content, ownedGlobs, managedOverrides) === "owned") {
+      next.files[path] = {
+        tier: "owned",
+        outHash: entry.outHash,
+        templateHash: hashFile(generated.content),
+      };
     }
   }
 
@@ -1347,7 +1369,7 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
   // Only edits the template also changed need the previous templates; an edit
   // to a file whose template did not change is kept without them.
   const mergePaths = plan.changes
-    .filter((change) => change.action === "merge" && treeText(newTree, change.path) !== null)
+    .filter((change) => change.action === "merge")
     .map((change) => change.path);
   let { oldTree } = checked;
   if (mergePaths.length && !oldTree) {
@@ -1363,9 +1385,8 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
     const unresolved: string[] = [];
     for (const change of plan.changes) {
       if (change.action !== "merge") continue;
-      const next = treeText(newTree, change.path);
-      const merge = next === null ? null : mergeWorkingFile(projectRoot, change.path, next, oldTree);
-      if (!merge || "keep" in merge || merge.conflicts > 0) unresolved.push(change.path);
+      const merge = mergeWorkingFile(projectRoot, change.path, newTree, oldTree);
+      if ("keep" in merge || merge.conflicts > 0) unresolved.push(change.path);
     }
     if (unresolved.length) {
       throw new Error(
@@ -1393,21 +1414,20 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
 
   const pending: string[] = [];
   for (const change of plan.changes) {
-    const newText = treeText(newTree, change.path);
     if (change.action === "update" || change.action === "add") {
-      writeProjectFile(projectRoot, change.path, newText ?? "");
+      writeProjectFile(projectRoot, change.path, newTree.get(change.path)!.content);
       result.written.push(change.path);
     } else if (change.action === "remove") {
       removeProjectFile(projectRoot, change.path);
       result.removed.push(change.path);
     } else if (change.action === "keep") {
       result.kept.push({ path: change.path, reason: change.note });
-    } else if (change.action === "merge" && newText !== null) {
-      const merge = mergeWorkingFile(projectRoot, change.path, newText, oldTree);
+    } else if (change.action === "merge") {
+      const merge = mergeWorkingFile(projectRoot, change.path, newTree, oldTree);
       if ("keep" in merge) {
         // Nothing to merge: never clobber the application's version.
         result.kept.push({ path: change.path, reason: merge.keep });
-        if (merge.pending) pending.push(change.path);
+        if (merge.why !== "no-base") pending.push(change.path);
         continue;
       }
       writeProjectFile(projectRoot, change.path, merge.merged);

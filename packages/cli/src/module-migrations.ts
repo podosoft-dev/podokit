@@ -1,5 +1,4 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { dirname, join, posix } from "node:path";
 import type { VfsTree } from "@podosoft/podokit-template-engine";
 import {
@@ -7,7 +6,8 @@ import {
   resolveModule,
   type ModuleMigration,
 } from "./add";
-import type { FilesLock, ManifestModule, Tier } from "./lockfile";
+import { hashFile, keepLineEndings, utf8Text, withLineFeeds } from "./file-content";
+import { recordedTemplateHash, type FilesLock, type ManifestModule, type Tier } from "./lockfile";
 import { removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
 
 export interface PendingModuleMigration {
@@ -89,7 +89,12 @@ function transformedContent(
   for (const { module, migration } of pending) {
     for (const replacement of migration.replacements ?? []) {
       if (replacement.path !== path) continue;
-      text ??= content.toString("utf8");
+      const source = utf8Text(content);
+      if (source === null) {
+        conflicts.push(`${module}:${migration.id} cannot change ${replacement.path}, which is not UTF-8 text`);
+        continue;
+      }
+      text ??= withLineFeeds(source);
       const currentCount = occurrences(text, replacement.from);
       if (currentCount === replacement.expected) {
         text = text.split(replacement.from).join(replacement.to);
@@ -103,7 +108,7 @@ function transformedContent(
       );
     }
   }
-  return text === null ? content : Buffer.from(text);
+  return text === null ? content : Buffer.from(keepLineEndings(text, content) as string);
 }
 
 function matchesPathOrChild(path: string, prefix: string): boolean {
@@ -202,8 +207,8 @@ export function planModuleMigrations(
     const locked = lock.files[candidate.from];
     const targetContent = treeBuffer(targetTree, candidate.to);
     const content =
-      locked && locked.outHash === hashBuffer(sourceContent) && targetContent
-        ? targetContent
+      targetContent && hashFile(sourceContent) === recordedTemplateHash(locked)
+        ? Buffer.from(keepLineEndings(targetContent, sourceContent) as string)
         : transformedContent(candidate.to, sourceContent, pending, conflicts);
     return { ...candidate, content };
   });
@@ -223,10 +228,6 @@ export function planModuleMigrations(
   }
 
   return { pending, moves, conflicts: [...new Set(conflicts)] };
-}
-
-function hashBuffer(content: Buffer): string {
-  return `sha256:${createHash("sha256").update(content).digest("hex")}`;
 }
 
 export function applyModuleMigrations(

@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import {
   renderTemplate,
   removeAtMarker,
-  hashContent,
   type JsonObject,
   type TemplateVars,
   type VfsFile,
@@ -23,6 +22,7 @@ import {
   type LockSnapshot,
 } from "./lockfile";
 import { assembleProject } from "./assemble";
+import { hashFile } from "./file-content";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
 import { pruneEntries, type KeptEntry } from "./module-entries";
 import { editsDoNotMerge, generatedFiles, stageProject, type EditOptions } from "./owner-edits";
@@ -69,7 +69,7 @@ function moduleFiles(moduleDir: string, vars: TemplateVars): VfsTree {
 
 /** Whether a file of the project holds what the module ships. */
 function isOnDisk(projectRoot: string, path: string, file: VfsFile): boolean {
-  return hashContent(readFileSync(join(projectRoot, path))) === hashContent(file.content);
+  return hashFile(readFileSync(join(projectRoot, path))) === hashFile(file.content);
 }
 
 /**
@@ -202,7 +202,7 @@ function remove(options: RemoveOptions): RemoveResult {
         unmerged.push(path);
       } else {
         handedBack.set(path, content);
-        merged.set(path, hashContent(next.content));
+        merged.set(path, hashFile(next.content));
       }
     }
   }
@@ -217,7 +217,7 @@ function remove(options: RemoveOptions): RemoveResult {
   const unwired: string[] = [];
   for (const injection of targetManifest.inject ?? []) {
     if (!project.exists(injection.file)) continue;
-    const content = project.read(injection.file).toString("utf8");
+    const content = project.text(injection.file);
     const next = removeAtMarker(content, injection.text);
     if (next !== content) {
       project.write(injection.file, next);

@@ -453,7 +453,10 @@ describe("applyUpdate", () => {
     const lock = readFilesLock(dir)!;
     for (const [path, entry] of Object.entries(computeFilesLock(dir, manifest.ownedGlobs, managedOverrides).files)) {
       const previous = lock.files[path];
-      if (previous) previous.tier = entry.tier;
+      if (!previous) continue;
+      previous.tier = entry.tier;
+      // As podo create records an owned file.
+      if (entry.tier === "owned") previous.templateHash ??= previous.outHash;
     }
     writeFilesLock(dir, lock);
   }
@@ -743,6 +746,23 @@ describe("applyUpdate", () => {
     expect(summarize(planUpdate(project, REPO_TEMPLATES)).move).toBe(0);
   });
 
+  it("keeps the edit in a file that moves when an older lock names it as generated", () => {
+    const templates = legacyAdminTemplatesCopy();
+    const project = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: templates, targetDir: project });
+    addModule({ projectRoot: project, module: "admin-dashboard", modulesDir: join(templates, "modules") });
+    const layout = "apps/web/src/routes/(app)/+layout.svelte";
+    writeFileSync(join(project, layout), `${readFileSync(join(project, layout), "utf8")}\n<!-- local shell edit -->\n`);
+    const lock = readFilesLock(project)!;
+    lock.files[layout] = { tier: "managed", outHash: hashContent(readFileSync(join(project, layout))) };
+    writeFilesLock(project, { ...lock, schemaVersion: 4 });
+
+    // Only the files that the migration moves, so that nothing else asks for the check.
+    const onlyPaths = ["apps/web/src/routes/(admin)/admin/**"];
+    applyUpdate(project, REPO_TEMPLATES, { oldTemplatesDir: templates, onlyPaths });
+    expect(readFileSync(join(project, "apps/web/src/routes/(admin)/+layout.svelte"), "utf8")).toContain("local shell edit");
+  });
+
   it("aborts the admin route migration when a destination exists", () => {
     const project = legacyAdminProject();
     const collision = join(project, "apps/web/src/routes/(admin)/admin/users/+page.svelte");
@@ -1027,7 +1047,10 @@ describe("applyUpdate", () => {
     const manifest = readManifest(dir)!;
     writeManifest(dir, { ...manifest, ownedGlobs: [...manifest.ownedGlobs, routeSkill] });
     writeFileSync(join(dir, routeSkill), "# Kept by the app\n");
-    expect(readFilesLock(dir)?.files[updateSkill]?.tier).toBe("owned");
+    const recorded = readFilesLock(dir)!;
+    expect(recorded.files[updateSkill]?.tier).toBe("owned");
+    delete recorded.files[routeSkill]!.templateHash;
+    writeFilesLock(dir, recorded);
 
     const plan = planUpdate(dir, REPO_TEMPLATES);
     const action = (path: string): string | undefined =>
@@ -1078,6 +1101,27 @@ describe("applyUpdate", () => {
     applyUpdate(dir, REPO_TEMPLATES);
     expect(readFileSync(join(dir, skill), "utf8")).toBe(edited);
     expect(readFilesLock(dir)?.files[skill]?.tier).toBe("managed");
+  });
+
+  it("merges into an owned file that a newer version manages when the lock does not name its template", () => {
+    const oldTemplates = oldTemplatesCopy();
+    const skill = ".agents/skills/podokit-deploy/SKILL.md";
+    const oldSkill = join(oldTemplates, "fullstack/dot-agents/skills/podokit-deploy/SKILL.md");
+    writeFileSync(oldSkill, readFileSync(oldSkill, "utf8").replace(/^# .*$/m, "# An earlier title"));
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: oldTemplates, targetDir: dir });
+    withoutDefaultManagedOverrides(dir);
+    const edited = `${readFileSync(join(dir, skill), "utf8")}\nLocal note.\n`;
+    writeFileSync(join(dir, skill), edited);
+    // The outHash of an owned file is the working copy's and no proof that PodoKit wrote it.
+    const lock = readFilesLock(dir)!;
+    lock.files[skill] = { tier: "owned", outHash: hashContent(edited) };
+    writeFilesLock(dir, lock);
+
+    const result = applyUpdate(dir, REPO_TEMPLATES, { oldTemplatesDir: oldTemplates });
+    expect(result.merged).toEqual([skill]);
+    expect(readFileSync(join(dir, skill), "utf8")).toContain("Local note.");
+    expect(readFileSync(join(dir, skill), "utf8")).not.toContain("An earlier title");
   });
 
   it("promotes pristine module route loaders from owned to managed", () => {

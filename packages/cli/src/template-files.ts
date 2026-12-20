@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
-import { hashContent, type VfsFile } from "@podosoft/podokit-template-engine";
+import type { VfsFile } from "@podosoft/podokit-template-engine";
+import { hashFile, utf8Text, withLineFeeds } from "./file-content";
 import {
   classifyTier,
   podokitVersion,
@@ -53,10 +54,6 @@ export function projectPath(path: string): string {
   return normalized;
 }
 
-function isUtf8Text(content: Buffer): boolean {
-  return !content.includes(0) && Buffer.from(content.toString("utf8"), "utf8").equals(content);
-}
-
 function fileBuffer(file: VfsFile): Buffer {
   return typeof file.content === "string" ? Buffer.from(file.content, "utf8") : file.content;
 }
@@ -80,17 +77,19 @@ export function templateDiff(
     const templateBytes = fileBuffer(generated);
     const restorable = restoredTier(path, templateBytes) !== "owned";
     if (!existsSync(abs)) {
-      const binary = !isUtf8Text(templateBytes);
+      const binary = utf8Text(templateBytes) === null;
       const diff = restorable || binary
         ? ""
         : unifiedDiff("", templateBytes.toString("utf8"), { fromLabel: "/dev/null", toLabel: `b/${path}` });
       return { path, tier, status: "missing", diff, restorable, binary };
     }
     const diskBytes = readFileSync(abs);
-    if (templateBytes.equals(diskBytes)) {
+    if (hashFile(templateBytes) === hashFile(diskBytes)) {
       return { path, tier, status: "same", diff: "", restorable, binary: false };
     }
-    const binary = !isUtf8Text(templateBytes) || !isUtf8Text(diskBytes);
+    const generatedText = utf8Text(templateBytes);
+    const ownText = utf8Text(diskBytes);
+    const binary = generatedText === null || ownText === null;
     return {
       path,
       tier,
@@ -99,7 +98,7 @@ export function templateDiff(
       binary,
       diff: binary
         ? ""
-        : unifiedDiff(templateBytes.toString("utf8"), diskBytes.toString("utf8"), {
+        : unifiedDiff(withLineFeeds(generatedText), withLineFeeds(ownText), {
             fromLabel: `podokit-${templateVersion}/${path}`,
             toLabel: path,
           }),
@@ -176,7 +175,7 @@ function restorePaths(projectRoot: string, templatesDir: string, paths: string[]
 
   for (const { path, file, tier } of writes) {
     writeProjectFile(projectRoot, path, file.content);
-    target.lock.files[path] = { tier, outHash: hashContent(fileBuffer(file)) };
+    target.lock.files[path] = { tier, outHash: hashFile(file.content) };
   }
   writeFilesLock(projectRoot, target.lock);
   if (ejected.length) writeManifest(projectRoot, { ...target.manifest, ownedGlobs });

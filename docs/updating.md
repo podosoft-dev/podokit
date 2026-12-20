@@ -143,6 +143,11 @@ podo update --apply --from ./previous-podokit/templates
 
 A published `@podosoft/podokit` package carries them in `dist/templates`.
 
+Line endings do not count as an edit. A working copy that Git checked out with
+CRLF is compared as if it had LF, and a file that an update writes keeps the line
+endings it has. An edited file that is not UTF-8 text is never merged. It is
+listed as `keep`.
+
 A project that another build with the same version number generated, such as an
 unreleased one, can have files whose template changed all the same. The installed
 CLI's own templates cannot merge them: the file is listed as `keep` with that

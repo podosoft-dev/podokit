@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { hashContent, type VfsFile, type VfsTree } from "@podosoft/podokit-template-engine";
+import type { VfsFile, VfsTree } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
+import { editableText, hashFile } from "./file-content";
 import {
   FILES_LOCK_SCHEMA_VERSION,
   manifestTemplateVars,
@@ -95,7 +96,7 @@ export function generatedFiles(
 
   const content = (path: string): string | null => {
     const file = installedTree().get(path);
-    return file && hashContent(file.content) === recordedHash(path)
+    return file && hashFile(file.content) === recordedHash(path)
       ? treeText(installedTree(), path)
       : treeText(recordedTree(path), path);
   };
@@ -103,22 +104,20 @@ export function generatedFiles(
   return {
     content,
     isEdited(path) {
-      const disk = hashContent(readFileSync(join(projectRoot, path)));
+      const disk = hashFile(readFileSync(join(projectRoot, path)));
       if (disk !== recordedHash(path)) return true;
       const generates = (tree: VfsTree): boolean => {
         const file = tree.get(path);
-        return file !== undefined && hashContent(file.content) === disk;
+        return file !== undefined && hashFile(file.content) === disk;
       };
       return !trusted && !generates(installedTree()) && !generates(recordedTree(path));
     },
     merge(path, next) {
       const current = readFileSync(join(projectRoot, path));
-      const nextHash = hashContent(next.content);
-      if (hashContent(current) === nextHash || recordedHash(path) === nextHash) return current;
-      if (!next.text) return null;
-      const base = content(path);
-      const merge = mergeEdited(path, base, current.toString("utf8"), next.content.toString());
-      if ("keep" in merge) return base === null ? null : current;
+      const nextHash = hashFile(next.content);
+      if (hashFile(current) === nextHash || recordedHash(path) === nextHash) return current;
+      const merge = mergeEdited(path, content(path), current, next.content);
+      if ("keep" in merge) return merge.why === "same-template" ? current : null;
       return merge.conflicts > 0 ? null : merge.merged;
     },
   };
@@ -129,6 +128,8 @@ export interface StagedProject {
   root: string;
   exists(path: string): boolean;
   read(path: string): Buffer;
+  /** A file to change a part of, with line feeds. Refuses one that is not UTF-8 text. */
+  text(path: string): string;
   /** The files below a folder, without the ones that `walkFiles` leaves out. */
   files(folder: string): string[];
   write(path: string, content: string | Buffer): void;
@@ -141,10 +142,12 @@ export function stageProject(root: string): StagedProject {
   /** The new content of each changed file; null for a removed one. */
   const changes = new Map<string, Buffer | null>();
   const exists = (path: string): boolean => (changes.has(path) ? changes.get(path) !== null : existsSync(join(root, path)));
+  const read = (path: string): Buffer => changes.get(path) ?? readProjectFile(root, path);
   return {
     root,
     exists,
-    read: (path) => changes.get(path) ?? readProjectFile(root, path),
+    read,
+    text: (path) => editableText(path, read(path)),
     files: (folder) => {
       const staged = [...changes.keys()].filter((path) => path.startsWith(`${folder}/`));
       return [...new Set([...walkFiles(root, folder), ...staged])].filter(exists);

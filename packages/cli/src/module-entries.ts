@@ -3,6 +3,7 @@ import { extname, join } from "node:path";
 import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@podosoft/podokit-template-engine";
 import { modulePackageOverlays, type ModuleManifest } from "./add";
 import { renderProjectTemplate } from "./assemble";
+import { editableText } from "./file-content";
 import { FILES_LOCK_SCHEMA_VERSION, type LockSnapshot } from "./lockfile";
 import type { StagedProject } from "./owner-edits";
 import { parseProjectJson } from "./project-files";
@@ -81,7 +82,7 @@ export function ownersEntries(
   const present = new Set(
     [ENV_EXAMPLE, ...[...modulePackageOverlays(module).keys()].map(appPackage)]
       .filter((file) => existsSync(join(projectRoot, file)))
-      .flatMap((file) => entriesOf(file, readFileSync(join(projectRoot, file), "utf8"))),
+      .flatMap((file) => entriesOf(file, editableText(file, readFileSync(join(projectRoot, file))))),
   );
   return declaredEntries(module).filter((entry) => present.has(entry) && !generated.has(entry));
 }
@@ -127,7 +128,7 @@ export function pruneEntries(options: PruneOptions): PrunedEntries {
   for (const [app, declared] of modulePackageOverlays(module)) {
     const file = appPackage(app);
     if (!project.exists(file)) continue;
-    const pkg = parseProjectJson<AppPackage>(file, project.read(file));
+    const pkg = parseProjectJson<AppPackage>(file, project.text(file));
     const unedited = isGenerated(options, file);
     const going: [Section, string][] = [];
     const staying: [Section, string][] = [];
@@ -171,7 +172,7 @@ export function pruneEntries(options: PruneOptions): PrunedEntries {
     return !generated.has(entry) && !before.has(entry);
   }));
   if (lines.size && project.exists(ENV_EXAMPLE)) {
-    result.contents.set(ENV_EXAMPLE, withoutLines(project.read(ENV_EXAMPLE).toString(), lines));
+    result.contents.set(ENV_EXAMPLE, withoutLines(project.text(ENV_EXAMPLE), lines));
   }
   return result;
 }

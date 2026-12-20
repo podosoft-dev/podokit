@@ -2,7 +2,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import {
-  hashContent,
   insertAtMarker,
   mergePackageJson,
   renderTemplate,
@@ -28,6 +27,7 @@ import {
   type ManifestModuleInput,
 } from "./lockfile";
 import { parseApiPaths } from "./api-paths";
+import { hashFile, withLineFeeds } from "./file-content";
 import { addApiPaths, type ApiPathResult } from "./module-api-paths";
 import { ownersEntries } from "./module-entries";
 import { asOneChange, isChangedSinceKill, parseProjectJson, readProjectJson } from "./project-files";
@@ -449,7 +449,7 @@ function assertRequiredProjectFiles(
   }
   const incompatible = Object.entries(contents)
     .filter(([path, snippets]) => {
-      const source = readFileSync(join(projectRoot, path), "utf8");
+      const source = withLineFeeds(readFileSync(join(projectRoot, path), "utf8"));
       return snippets.some((snippet) => !source.includes(snippet));
     })
     .map(([path]) => path);
@@ -561,7 +561,7 @@ function projectName(projectRoot: string): string {
 function appendEnv(project: StagedProject, lines: string[], anchors: string[] = []): void {
   const file = ".env.example";
   if (!project.exists(file)) return;
-  const current = project.read(file).toString("utf8");
+  const current = project.text(file);
   const existing = current.split("\n");
   const missing = lines.filter((line) => !existing.includes(line));
   if (missing.length === 0) return;
@@ -594,7 +594,7 @@ function isApplied(projectRoot: string, modulesDir: string, module: string): boo
   const firstInject = manifest.inject?.[0];
   if (firstInject) {
     const target = join(projectRoot, firstInject.file);
-    return existsSync(target) && readFileSync(target, "utf8").includes(firstInject.text);
+    return existsSync(target) && withLineFeeds(readFileSync(target, "utf8")).includes(firstInject.text);
   }
   return false;
 }
@@ -788,7 +788,7 @@ function planOrAdd(options: AddOptions): AddResult {
     {
       touched: result.touched,
       replaced: result.replaced,
-      merged: [...met.merged].map(([path, content]) => [path, hashContent(content)] as const),
+      merged: [...met.merged].map(([path, content]) => [path, hashFile(content)] as const),
     },
     result.managedOverrides,
     placement?.before,
@@ -901,7 +901,7 @@ function applyModule(
   // 2) merge dependencies and scripts into every declared app package
   for (const [app, declaration] of modulePackageOverlays(manifest)) {
     const appPkgPath = `apps/${app}/package.json`;
-    const current = parseProjectJson<JsonObject>(appPkgPath, project.read(appPkgPath));
+    const current = parseProjectJson<JsonObject>(appPkgPath, project.text(appPkgPath));
     const merged = mergePackageJson(current, withoutOwnersValues(projectRoot, appPkgPath, declaration, met));
     project.write(appPkgPath, `${JSON.stringify(merged, null, 2)}\n`);
     touched.push(appPkgPath);
@@ -919,7 +919,7 @@ function applyModule(
       if (injection.optional) continue;
       throw new Error(`Cannot wire module "${module}": ${injection.file} not found. Nothing was written.`);
     }
-    const content = project.read(injection.file).toString("utf8");
+    const content = project.text(injection.file);
     if (!content.includes(injection.marker) && (injection.optional || !content.includes(injection.text))) {
       if (injection.optional) continue;
       throw new Error(
@@ -1047,7 +1047,7 @@ function copyModuleFiles(
       met.merged.set(rel, file.content);
       continue;
     }
-    if (existed && !entry && !adopts && hashContent(project.read(rel)) !== hashContent(file.content)) {
+    if (existed && !entry && !adopts && hashFile(project.read(rel)) !== hashFile(file.content)) {
       met.foreign.push(rel);
       continue;
     }

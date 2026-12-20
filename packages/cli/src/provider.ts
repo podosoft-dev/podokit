@@ -8,6 +8,7 @@ import {
   type ProviderCapability,
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
+import { hashFile } from "./file-content";
 import {
   addModule,
   listModules,
@@ -162,7 +163,7 @@ function assertSourceUnedited(
   const source = join(projectRoot, PROVIDERS_SOURCE);
   const entry = readFilesLock(projectRoot)?.files[PROVIDERS_SOURCE];
   if (existsSync(source)) {
-    if (readFileSync(source, "utf8") === providerSource(providers)) return;
+    if (hashFile(readFileSync(source)) === hashFile(providerSource(providers))) return;
     if (entry && modulesDir && !generatedFiles(projectRoot, dirname(modulesDir), options).isEdited(PROVIDERS_SOURCE)) return;
   } else if (!entry) {
     return;

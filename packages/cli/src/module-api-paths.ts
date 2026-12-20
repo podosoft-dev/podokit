@@ -4,6 +4,7 @@ import { mergeApiPaths, parseApiPaths } from "./api-paths";
 import { parseComposeProfile } from "./deploy-compose-profile";
 import { parseDeploymentProfile } from "./deploy-profile";
 import { isRecord } from "./deploy-schema";
+import { editableText } from "./file-content";
 import type { ManifestModule } from "./lockfile";
 import { writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
@@ -74,7 +75,7 @@ function configFiles(projectRoot: string): string[] {
 
 function readDisk(projectRoot: string, file: string): string | null {
   const path = join(projectRoot, file);
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
+  return existsSync(path) ? editableText(file, readFileSync(path)) : null;
 }
 
 function parseDocument(file: string, text: string): ConfigDocument {

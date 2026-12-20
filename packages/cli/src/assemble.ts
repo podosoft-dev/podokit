@@ -79,6 +79,18 @@ function applyModuleToTree(tree: VfsTree, moduleDir: string, vars: TemplateVars)
   }
 }
 
+/** The paths of a project that a module writes or changes a part of. */
+export function modulePaths(moduleDir: string, vars: TemplateVars): Set<string> {
+  const manifest = readModuleManifest(moduleDir, vars);
+  const filesDir = join(moduleDir, "files");
+  return new Set([
+    ...(existsSync(filesDir) ? renderTemplate(filesDir, vars).keys() : []),
+    ...[...modulePackageOverlays(manifest).keys()].map((app) => `apps/${app}/package.json`),
+    ...(manifest.env?.length ? [".env.example"] : []),
+    ...(manifest.inject ?? []).map((injection) => injection.file),
+  ]);
+}
+
 function preserveExternalPackageDependency(
   tree: VfsTree,
   projectRoot: string,
