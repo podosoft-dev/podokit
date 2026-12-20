@@ -152,8 +152,8 @@ shares a safe GFM renderer with `BlogEditor`, keeping preview and published body
 markup and typography consistent while the surrounding article layout stays
 application-owned.
 
-`BlogEditor` uploads PNG, JPEG, GIF, WebP, and AVIF files up to 5 MB to object
-storage, then inserts a Markdown image at the current cursor. The resulting
+`BlogEditor` uploads PNG, JPEG, GIF, WebP, and AVIF files up to 5 MB to the
+project's `object-storage` provider, `s3` or `local`, then inserts a Markdown image at the current cursor. The resulting
 `/api/blog/images/:id` URL is public, stable, and cacheable, unlike a presigned
 file-upload URL. SVG is excluded from inline blog uploads.
 The editor also uploads and previews one cover image for each post.
