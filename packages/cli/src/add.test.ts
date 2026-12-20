@@ -308,6 +308,25 @@ describe("modules that work with one database only", () => {
     expect(contents(project)).toEqual(before);
   });
 
+  // The app refuses the provider by itself, because DATABASE_PROVIDER can select SQLite later.
+  it("tells the app which providers an installed module supports", () => {
+    const file = "apps/api/src/config/module-providers.ts";
+    const project = generate("fullstack");
+    const before = readFileSync(join(project, file), "utf8");
+    installPackage(project, "analytics");
+    addModule({ projectRoot: project, module: "analytics", modulesDir: MODULES });
+    expect(readFileSync(join(project, file), "utf8")).toContain(
+      '  // podokit:begin:module-providers\n  "analytics": { "database": ["postgres"] },\n  // podokit:end:module-providers\n',
+    );
+    expect(planUpdate(project, REPO_TEMPLATES).changes.find((change) => change.path === file)?.action).toBe("up-to-date");
+    removeModule({ projectRoot: project, module: "analytics", modulesDir: MODULES });
+    expect(readFileSync(join(project, file), "utf8")).toBe(before);
+
+    // A project from before that file gets it, with the line, from podo update.
+    rmSync(join(project, file));
+    expect(() => addModule({ projectRoot: project, module: "analytics", modulesDir: MODULES })).not.toThrow();
+  });
+
   it("refuses to switch to SQLite while one is installed, and allows the other capabilities", () => {
     const project = generate("fullstack");
     installPackage(project, "analytics");

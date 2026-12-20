@@ -33,7 +33,8 @@ and run API scripts as `bun run --cwd apps/api <script>`.
   [providers](#provider-capabilities) only, such as `{ "database": ["postgres"] }`;
   `podo add` refuses it in a project that selected another one, and
   `podo provider set` refuses to switch away while it is installed, both before
-  writing anything,
+  writing anything; the app itself refuses one that a
+  [variable](providers.md#select-a-provider-at-startup) selects,
 - may declare `apiPaths`, prefixes under `/api/` that its routes need sent
   straight to the API (see [Module direct API paths](#module-direct-api-paths)),
   and

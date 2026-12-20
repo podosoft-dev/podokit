@@ -1,6 +1,7 @@
 import { Database as SqliteDatabase } from "bun:sqlite";
 import type { DatabaseProviderName } from "@podosoft/podokit-runtime";
 import { validateEnv } from "../config/env.validation";
+import { assertModulesSupportProviders } from "../config/provider-selection";
 import { PROVIDERS } from "../config/providers";
 import { databaseUrl, migrationFailureText, sqliteDatabasePath } from "./database";
 import {
@@ -39,6 +40,7 @@ async function migratePostgres(): Promise<void> {
 }
 
 async function migrate(): Promise<void> {
+  assertModulesSupportProviders(PROVIDERS);
   const env = validateEnv(process.env);
   if (databaseProvider() !== "sqlite") return withMigrationLock(env, migratePostgres);
   const database = new SqliteDatabase(sqliteDatabasePath(databaseUrl(env)), { create: true });

@@ -89,7 +89,12 @@ DATABASE_PROVIDER=sqlite SQLITE_PATH=/var/lib/my-app/app.sqlite bun run --cwd ap
 DATABASE_PROVIDER=sqlite SQLITE_PATH=/var/lib/my-app/app.sqlite bun dist/main.js
 ```
 
-An unknown value, or a provider whose module is not installed, fails startup.
+An unknown value, or a provider whose module is not installed, fails startup. So
+does a provider that an installed module does not support, such as SQLite with the
+blog module, whose migrations need PostgreSQL: the API and the migration commands
+stop with the message that `podo add` gives, before they create or write anything.
+The managed `apps/api/src/config/module-providers.ts` lists what the installed
+modules support; `podo add`, `podo remove` and `podo update` keep it current.
 The deployment renderers and `.podokit/manifest.json` keep using the project's
 selection, so run migrations with the same variables as the API.
 `apps/api/src/config/provider-selection.ts` applies them; the managed

@@ -2,7 +2,7 @@
 // instance, the migrations below are what make that schema match, and they may
 // run longer than the auth pool's query timeout.
 import "./auth/maintenance-command";
-import "./database/check-sqlite-file";
+import "./database/check-database";
 import type { Database as SqliteDatabase } from "bun:sqlite";
 import { getMigrations } from "better-auth/db/migration";
 import type { Pool } from "pg";

@@ -497,7 +497,25 @@ export function listModules(
 
 export function readModuleManifest(moduleDir: string, vars?: TemplateVars): ModuleManifest {
   const source = readFileSync(join(moduleDir, "module.manifest.json"), "utf8");
-  return JSON.parse(vars ? renderTokens(source, vars) : source) as ModuleManifest;
+  const manifest = JSON.parse(vars ? renderTokens(source, vars) : source) as ModuleManifest;
+  const supported = Object.entries(manifest.supportedProviders ?? {});
+  if (!supported.length) return manifest;
+  return { ...manifest, inject: [...(manifest.inject ?? []), supportedProvidersInjection(manifest.name, supported)] };
+}
+
+/**
+ * The line that tells the app itself which providers a module supports, because
+ * an environment variable can select another one after `podo add` checked them.
+ * A project from before that file has nowhere to put it until `podo update`.
+ */
+function supportedProvidersInjection(module: string, supported: [string, unknown][]): Injection {
+  const providers = supported.map(([capability, names]) => `${JSON.stringify(capability)}: ${JSON.stringify(names)}`);
+  return {
+    file: "apps/api/src/config/module-providers.ts",
+    marker: "// podokit:end:module-providers",
+    text: `${JSON.stringify(module)}: { ${providers.join(", ")} },`,
+    optional: true,
+  };
 }
 
 function readJson(path: string): JsonObject {
