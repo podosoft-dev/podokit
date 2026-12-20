@@ -102,6 +102,22 @@ describe("options a command has", () => {
   });
 });
 
+describe("a command that takes one name", () => {
+  it.each(["add auth logging", "remove auth logging", "create app other", "add auth --adopt logging rate-limit"])(
+    "stops podo %s instead of ignoring a name",
+    (line) => {
+      expect(() => parseArgs(line.split(" "))).toThrow(
+        /^podo (add|remove|create) takes one (module|project), not [23]: \S+ \S+.* Run it once for each\. Nothing was done\.$/,
+      );
+    },
+  );
+
+  it("leaves several paths to the commands that take them", () => {
+    expect(parseArgs(["eject", "a.ts", "b.ts"]).positionals).toEqual(["eject", "a.ts", "b.ts"]);
+    expect(parseArgs(["add", "auth", "logging", "--help"]).help).toBe(true);
+  });
+});
+
 describe("podo dev", () => {
   it("hands every word after the action to docker compose", () => {
     const line = "dev exec -T api bun test --direction up --revision x --profile p --help -f";

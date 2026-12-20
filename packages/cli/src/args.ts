@@ -126,6 +126,9 @@ const COMMAND_OPTIONS: Record<string, Record<string, Option>> = {
   restore: {},
 };
 
+/** The commands that take one name, and what it names. */
+const ONE_NAME: Record<string, string> = { create: "project", add: "module", remove: "module" };
+
 /** What people pass to `podo create` that another command does in the new project. */
 const AFTER_CREATE: Record<string, string> = {
   "--cache": "podo provider set cache <provider> --apply",
@@ -279,6 +282,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
   // unless the word taken for it is the value of a wrong option before it.
   if (unknown && !parsed.help && (known || unknown.first)) {
     throw unknownOption(unknown.arg, known ? command : undefined);
+  }
+  if (!parsed.help && command !== undefined && Object.hasOwn(ONE_NAME, command) && positionals.length > 2) {
+    const names = positionals.slice(1);
+    throw new Error(
+      `podo ${command} takes one ${ONE_NAME[command]}, not ${names.length}: ${names.join(" ")}. ` +
+        `Run it once for each. Nothing was done.`,
+    );
   }
   return parsed;
 }
