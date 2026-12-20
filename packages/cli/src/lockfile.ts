@@ -367,7 +367,7 @@ export function computeFilesLock(
 ): FilesLock {
   const files: Record<string, FileEntry> = {};
   for (const rel of walkFiles(projectRoot).sort()) {
-    const content = readFileSync(join(projectRoot, rel));
+    const content = readProjectFile(projectRoot, rel);
     files[rel] = {
       tier: classifyTier(rel, content, ownedGlobs, managedOverrides),
       outHash: hashFile(content),
@@ -501,7 +501,7 @@ export function computeDrift(projectRoot: string): Drift {
       missing.push(rel);
       continue;
     }
-    if (hashFile(readFileSync(abs)) !== entry.outHash) drifted.push(rel);
+    if (hashFile(readProjectFile(projectRoot, rel)) !== entry.outHash) drifted.push(rel);
   }
   return { drifted: drifted.sort(), missing: missing.sort() };
 }

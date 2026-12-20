@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { mergeApiPaths, parseApiPaths } from "./api-paths";
 import { parseComposeProfile } from "./deploy-compose-profile";
@@ -6,7 +6,7 @@ import { parseDeploymentProfile } from "./deploy-profile";
 import { isRecord } from "./deploy-schema";
 import { editableText } from "./file-content";
 import type { ManifestModule } from "./lockfile";
-import { writeProjectFile } from "./project-files";
+import { readProjectFile, writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
 
 /**
@@ -74,8 +74,7 @@ function configFiles(projectRoot: string): string[] {
 }
 
 function readDisk(projectRoot: string, file: string): string | null {
-  const path = join(projectRoot, file);
-  return existsSync(path) ? editableText(file, readFileSync(path)) : null;
+  return existsSync(join(projectRoot, file)) ? editableText(file, readProjectFile(projectRoot, file)) : null;
 }
 
 function parseDocument(file: string, text: string): ConfigDocument {

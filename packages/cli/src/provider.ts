@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   isProviderCapability,
@@ -27,7 +27,7 @@ import {
   writeManifest,
 } from "./lockfile";
 import { generatedFiles, type EditOptions } from "./owner-edits";
-import { asOneChange, writeProjectFile } from "./project-files";
+import { asOneChange, readProjectFile, writeProjectFile } from "./project-files";
 
 export const PROVIDERS_SOURCE = "apps/api/src/config/providers.ts";
 
@@ -163,7 +163,7 @@ function assertSourceUnedited(
   const source = join(projectRoot, PROVIDERS_SOURCE);
   const entry = readFilesLock(projectRoot)?.files[PROVIDERS_SOURCE];
   if (existsSync(source)) {
-    if (hashFile(readFileSync(source)) === hashFile(providerSource(providers))) return;
+    if (hashFile(readProjectFile(projectRoot, PROVIDERS_SOURCE)) === hashFile(providerSource(providers))) return;
     if (entry && modulesDir && !generatedFiles(projectRoot, dirname(modulesDir), options).isEdited(PROVIDERS_SOURCE)) return;
   } else if (!entry) {
     return;

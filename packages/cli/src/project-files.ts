@@ -95,7 +95,7 @@ export function insideProject(projectRoot: string, path: string, use: "file" | "
 /** Writes a file of the project; one that is there already keeps its line endings. */
 export function writeProjectFile(projectRoot: string, path: string, content: string | Buffer): void {
   const target = insideProject(projectRoot, path);
-  const before = existsSync(target) ? readFileSync(target) : null;
+  const before = existsSync(target) ? readProjectFile(projectRoot, path) : null;
   const after = Buffer.from((before ? keepLineEndings(content, before) : content) as string);
   if (before?.equals(after)) return;
   log(projectRoot, path, before, after);
@@ -106,7 +106,7 @@ export function writeProjectFile(projectRoot: string, path: string, content: str
 export function removeProjectFile(projectRoot: string, path: string): void {
   const target = insideProject(projectRoot, path, "entry");
   if (!lstatSync(target, { throwIfNoEntry: false })) return;
-  log(projectRoot, path, existsSync(target) ? readFileSync(target) : null, null);
+  log(projectRoot, path, existsSync(target) ? readProjectFile(projectRoot, path) : null, null);
   rmSync(target);
 }
 
@@ -127,6 +127,11 @@ export function readProjectFile(projectRoot: string, path: string): Buffer {
   try {
     return readFileSync(join(projectRoot, path));
   } catch (error) {
+    if (errorCode(error) === "EISDIR") {
+      throw new Error(
+        `Cannot read ${path}: it is a folder here, and PodoKit has a file of that name. Move the folder, then run this again.`,
+      );
+    }
     throw new Error(`Cannot read ${path}: ${messageOf(error)}`);
   }
 }
@@ -332,7 +337,7 @@ function takeBack(projectRoot: string, entries: LogEntry[]): Set<string> {
   // Backwards, so that a folder is empty when the file it was created for goes.
   for (const [path, { first, contents }] of [...files].reverse()) {
     const target = insideProject(projectRoot, path);
-    const disk = existsSync(target) ? readFileSync(target) : null;
+    const disk = existsSync(target) ? readProjectFile(projectRoot, path) : null;
     // A process killed while it writes a file leaves the beginning of the content. Other line endings are no change.
     const isOurs = contents.some((content) =>
       disk === null || content === null

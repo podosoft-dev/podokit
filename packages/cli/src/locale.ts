@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { writeProjectFile } from "./project-files";
+import { parseProjectJson, writeProjectFile } from "./project-files";
 
 export type LocaleDirection = "ltr" | "rtl";
 
@@ -52,7 +52,7 @@ export function normalizeLocaleCode(value: string): string {
 }
 
 function readJson(path: string): JsonObject {
-  const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  const value = parseProjectJson<unknown>(path, readFileSync(path));
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`Expected a JSON object: ${path}`);
   }

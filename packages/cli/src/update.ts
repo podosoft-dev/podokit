@@ -54,7 +54,7 @@ import {
   type ModuleApiPath,
 } from "./module-api-paths";
 import { ownersEntries } from "./module-entries";
-import { asOneChange, removeProjectFile, writeProjectFile } from "./project-files";
+import { asOneChange, readProjectFile, removeProjectFile, writeProjectFile } from "./project-files";
 
 export { firstLine, publishedTemplates, type PreviousTemplates } from "./recorded-project";
 export { compareVersions } from "./versions";
@@ -171,8 +171,7 @@ export function treeText(tree: VfsTree, path: string): string | null {
 }
 
 function diskContent(projectRoot: string, path: string): Buffer | null {
-  const abs = join(projectRoot, path);
-  return existsSync(abs) ? readFileSync(abs) : null;
+  return existsSync(join(projectRoot, path)) ? readProjectFile(projectRoot, path) : null;
 }
 
 /** An external module installed at an older version than the project last applied. */
@@ -883,7 +882,7 @@ function mergeWorkingFile(
   oldTree: VfsTree | null,
 ): ReturnType<typeof mergeEdited> {
   const base = oldTree?.get(path)?.content ?? null;
-  return mergeEdited(path, base, readFileSync(join(projectRoot, path)), newTree.get(path)!.content);
+  return mergeEdited(path, base, readProjectFile(projectRoot, path), newTree.get(path)!.content);
 }
 
 /**

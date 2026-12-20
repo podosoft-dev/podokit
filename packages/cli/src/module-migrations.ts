@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import type { VfsTree } from "@podosoft/podokit-template-engine";
 import {
@@ -8,7 +8,7 @@ import {
 } from "./add";
 import { hashFile, keepLineEndings, utf8Text, withLineFeeds } from "./file-content";
 import { recordedTemplateHash, type FilesLock, type ManifestModule, type Tier } from "./lockfile";
-import { removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
+import { readProjectFile, removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
 
 export interface PendingModuleMigration {
   module: string;
@@ -203,7 +203,7 @@ export function planModuleMigrations(
   }
 
   const moves: PlannedPathMove[] = candidates.map((candidate) => {
-    const sourceContent = readFileSync(join(projectRoot, candidate.from));
+    const sourceContent = readProjectFile(projectRoot, candidate.from);
     const locked = lock.files[candidate.from];
     const targetContent = treeBuffer(targetTree, candidate.to);
     const content =
@@ -220,7 +220,7 @@ export function planModuleMigrations(
       if (!existsSync(target)) continue;
       transformedContent(
         replacement.path,
-        readFileSync(target),
+        readProjectFile(projectRoot, replacement.path),
         [{ module, migration }],
         conflicts,
       );
@@ -248,7 +248,7 @@ export function applyModuleMigrations(
         replacement.path,
         transformedContent(
           replacement.path,
-          readFileSync(target),
+          readProjectFile(projectRoot, replacement.path),
           [{ module, migration }],
           [],
         ),

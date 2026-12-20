@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   renderTemplate,
@@ -26,7 +26,7 @@ import { hashFile } from "./file-content";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
 import { pruneEntries, type KeptEntry } from "./module-entries";
 import { editsDoNotMerge, generatedFiles, stageProject, type EditOptions } from "./owner-edits";
-import { asOneChange, readProjectJson } from "./project-files";
+import { asOneChange, readProjectFile, readProjectJson } from "./project-files";
 
 export interface RemoveOptions extends EditOptions {
   projectRoot: string;
@@ -69,7 +69,7 @@ function moduleFiles(moduleDir: string, vars: TemplateVars): VfsTree {
 
 /** Whether a file of the project holds what the module ships. */
 function isOnDisk(projectRoot: string, path: string, file: VfsFile): boolean {
-  return hashFile(readFileSync(join(projectRoot, path))) === hashFile(file.content);
+  return hashFile(readProjectFile(projectRoot, path)) === hashFile(file.content);
 }
 
 /**

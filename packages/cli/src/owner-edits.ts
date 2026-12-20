@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { VfsFile, VfsTree } from "@podosoft/podokit-template-engine";
 import { assembleProject } from "./assemble";
@@ -101,7 +101,7 @@ export function generatedFiles(
   return {
     content,
     isEdited(path) {
-      const disk = hashFile(readFileSync(join(projectRoot, path)));
+      const disk = hashFile(readProjectFile(projectRoot, path));
       if (disk !== recordedHash(path)) return true;
       const generates = (tree: VfsTree): boolean => {
         const file = tree.get(path);
@@ -110,7 +110,7 @@ export function generatedFiles(
       return !trusted && !generates(installedTree()) && !generates(recordedTree(path));
     },
     merge(path, next) {
-      const current = readFileSync(join(projectRoot, path));
+      const current = readProjectFile(projectRoot, path);
       const nextHash = hashFile(next.content);
       if (hashFile(current) === nextHash || recordedHash(path) === nextHash) return current;
       const merge = mergeEdited(path, content(path), current, next.content);

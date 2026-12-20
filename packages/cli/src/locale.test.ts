@@ -128,4 +128,14 @@ describe("locale automation", () => {
     const root = temporaryProject();
     expect(() => setLocaleEnabled(root, "en", false)).toThrow("cannot be deactivated");
   });
+
+  it("does not write a definition that is not UTF-8 text", () => {
+    const root = temporaryProject();
+    addLocale(root, "fr", { name: "Fran" });
+    const file = join(root, "apps/web/src/lib/i18n/locales/fr.json");
+    const content = Buffer.from(readFileSync(file, "utf8").replace("Fran", "Fran\u00e7ais"), "latin1");
+    writeFileSync(file, content);
+    expect(() => setLocaleEnabled(root, "fr", true)).toThrow("holds bytes that are not UTF-8 text");
+    expect(readFileSync(file).equals(content)).toBe(true);
+  });
 });

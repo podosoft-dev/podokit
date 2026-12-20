@@ -433,6 +433,45 @@ describe("a command that is cut off", () => {
   });
 });
 
+describe("a folder where PodoKit has a file", () => {
+  const CSS = "apps/web/src/widget.css";
+  const message = (path: string): string => `Cannot read ${path}: it is a folder here, and PodoKit has a file of that name. Move the folder`;
+
+  it.each([
+    ["a managed file", WIDGET, false],
+    ["a file of the application", CSS, false],
+    ["a file that the lock does not have", WIDGET, true],
+  ])("is named by podo remove, which changes nothing: %s", (_name, path, unrecorded) => {
+    const project = fixture();
+    const { dir } = project;
+    add(project);
+    rmSync(join(dir, path));
+    write(dir, `${path}/mine.ts`, "export const mine = true;\n");
+    if (unrecorded) {
+      const lock = readFilesLock(dir)!;
+      delete lock.files[path];
+      writeFilesLock(dir, lock);
+    }
+    const before = contents(dir);
+    expect(() => remove(project)).toThrow(message(path));
+    expect(contents(dir)).toEqual(before);
+  });
+
+  it("is named by podo add and podo update as well", () => {
+    const project = fixture();
+    const { dir, templatesDir } = project;
+    write(dir, `${WIDGET}/mine.ts`, "export const mine = true;\n");
+    const before = contents(dir);
+    expect(() => add(project)).toThrow(message(WIDGET));
+    expect(contents(dir)).toEqual(before);
+
+    rmSync(join(dir, APP));
+    mkdirSync(join(dir, APP));
+    const next = newerTemplates(project);
+    expect(() => applyUpdate(dir, next, { oldTemplatesDir: templatesDir })).toThrow(message(APP));
+  });
+});
+
 describe("a project that cannot be read", () => {
   const BROKEN = "{ broken";
   const asFolder = (dir: string, path: string): void => {

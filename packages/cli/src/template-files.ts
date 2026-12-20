@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 import type { VfsFile } from "@podosoft/podokit-template-engine";
 import { hashFile, utf8Text, withLineFeeds } from "./file-content";
@@ -9,7 +9,7 @@ import {
   writeManifest,
   type Tier,
 } from "./lockfile";
-import { asOneChange, writeProjectFile } from "./project-files";
+import { asOneChange, readProjectFile, writeProjectFile } from "./project-files";
 import { declaredOwnedGlobs, targetProject, type TargetProject } from "./update";
 import { unifiedDiff } from "./text-diff";
 
@@ -83,7 +83,7 @@ export function templateDiff(
         : unifiedDiff("", templateBytes.toString("utf8"), { fromLabel: "/dev/null", toLabel: `b/${path}` });
       return { path, tier, status: "missing", diff, restorable, binary };
     }
-    const diskBytes = readFileSync(abs);
+    const diskBytes = readProjectFile(projectRoot, path);
     if (hashFile(templateBytes) === hashFile(diskBytes)) {
       return { path, tier, status: "same", diff: "", restorable, binary: false };
     }
