@@ -816,15 +816,15 @@ describe("a project that cannot be read", () => {
   });
 });
 
-describe("a path that leads outside the project", () => {
-  it.each(["", "..", "../a", "a/../../b", "a/../b", "/etc/a", "C:\\a", "..\\a", "\\a"])("is refused: %j", (path) => {
+describe("the path of a file that podo changes", () => {
+  it.each(["", "..", "../a", "a/../../b", "a/../b", "/etc/a", "C:\\a", "..\\a", "\\a"])("is inside the project, and %j is refused", (path) => {
     const { dir } = fixture();
     expect(() => insideProject(dir, path)).toThrow("leads outside the project");
     expect(() => writeProjectFile(dir, path, "x")).toThrow("leads outside the project");
     expect(() => removeProjectFile(dir, path)).toThrow("leads outside the project");
   });
 
-  it("is refused through a link, and one that stays inside is not", () => {
+  it("may go through a link that stays inside the project, and no other", () => {
     const { dir, root } = fixture();
     const outside = join(root, "outside");
     write(outside, "kept.txt", "kept");
@@ -853,7 +853,7 @@ describe("a path that leads outside the project", () => {
     expect(read(dir, "b.txt")).toBe("x");
   });
 
-  it("is not deleted or written by podo update when a lock names it", () => {
+  it("is inside the project also in the lock, or podo update changes nothing", () => {
     const project = fixture();
     const { dir, root } = project;
     write(root, "outside.txt", "kept");
@@ -870,20 +870,20 @@ describe("a path that leads outside the project", () => {
   });
 
   it.each([
-    ["the app of a package.json", { packageOverlays: { "../../outside": { dependencies: { a: "1.0.0" } } } }, {}],
-    ["the target of its wiring", { inject: [{ file: "../outside/index.ts", marker: "// here", text: "wired();" }] }, {}],
+    ["an app", { packageOverlays: { "../../outside": { dependencies: { a: "1.0.0" } } } }, {}],
+    ["a file to wire", { inject: [{ file: "../outside/index.ts", marker: "// here", text: "wired();" }] }, {}],
     ["a file", {}, { "dot-./outside/new.ts": "export {};\n" }],
     ["a file below a folder that is a link", {}, { "linked/new.ts": "export {};\n" }],
-  ])("is not written by podo add when a module names it as %s", (_name, manifest, files) => {
+  ])("is inside the project also for %s of a module, or podo add changes nothing", (_name, manifest, files) => {
     const project = fixture();
     const { dir, root, modulesDir } = project;
     write(root, "outside/package.json", json({ name: "outside" }));
     write(root, "outside/index.ts", "// here\n");
     symlinkSync(join(root, "outside"), join(dir, "linked"));
-    write(modulesDir, "crafted/module.manifest.json", json({ name: "crafted", description: "", targetApp: "api", ...manifest }));
-    for (const [path, content] of Object.entries(files)) write(modulesDir, `crafted/files/${path}`, content as string);
+    write(modulesDir, "other/module.manifest.json", json({ name: "other", description: "", targetApp: "api", ...manifest }));
+    for (const [path, content] of Object.entries(files)) write(modulesDir, `other/files/${path}`, content as string);
     const before = contents(root);
-    expect(() => add(project, "crafted")).toThrow("leads outside the project");
+    expect(() => add(project, "other")).toThrow("leads outside the project");
     expect(contents(root)).toEqual(before);
   });
 });

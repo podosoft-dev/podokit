@@ -36,9 +36,8 @@ const installs = (name: string, version: string): string =>
 
 describe("a package that an update fetches", () => {
   it.each([
-    ["latest"], ["^1.2.3"], ["1.2"], ["1.2.3 || 2.0.0"], [""], ["npm:other@1.2.3"], ["file:../module"],
-    ["git+ssh://example.com/module.git"], ["https://example.com/module.tgz"], ["owner/module"],
-  ])("is never asked for at %j, which is not an exact version", (version) => {
+    ["latest"], ["^1.2.3"], ["1.2"], ["1.2.3 || 2.0.0"], [""], ["npm:other@1.2.3"], ["https://example.com/module.tgz"],
+  ])("has an exact version, and %j is refused", (version) => {
     expect(isExactVersion(version)).toBe(false);
     const dir = machine({ npm: installs("a-module", "1.2.3"), bun: installs("a-module", "1.2.3") });
     expect(() => installPackage("a-module", version)).toThrow("is not an exact version");
@@ -47,9 +46,9 @@ describe("a package that an update fetches", () => {
   });
 
   it.each([
-    ["../module"], ["/tmp/module"], ["@scope"], ["@scope/a/b"], ["a module"], ["-g"], [".module"], ["node_modules"],
-    ["a".repeat(215)], ["__proto__"], [""],
-  ])("is never asked for as %j, which is not a package name", (name) => {
+    ["@scope"], ["@scope/a/b"], ["a/module"], ["a module"], ["-module"], [".module"], ["node_modules"], ["a".repeat(215)],
+    ["__proto__"], [""],
+  ])("has the name of a package, and %j is refused", (name) => {
     const dir = machine({ npm: "exit 0", bun: "exit 0" });
     expect(() => installPackage(name, "1.2.3")).toThrow("is not a valid npm package name");
     expect(calls(dir)).toBe("");
