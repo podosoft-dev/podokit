@@ -295,7 +295,7 @@ describe("an external module whose release cannot be had", () => {
     (_name, isMissing) => {
       const API = "apps/api/package.json";
       const declares = (names: string[]) => ({ dependencies: Object.fromEntries(names.map((name) => [name, "^1.0.0"])) });
-      const dir = project("1.1.0", []);
+      const dir = project("1.1.0", [["logging", "1.1.0"]]);
       publish(dir, "0.1.0", declares(["blog-lib"]));
       addModule({ projectRoot: dir, module: "blog", modulesDir: join(templates["1.1.0"]!, "modules"), fetchTemplates });
       const pkg = JSON.parse(read(dir, API)) as Record<"dependencies" | "scripts", Record<string, string>>;
@@ -313,7 +313,10 @@ describe("an external module whose release cannot be had", () => {
           return { root, cleanup: () => {} };
         },
       });
-      expect(readManifest(dir)!.modules[0]!.ownersBefore).toContain(`${API}: dependencies.owners-lib`);
+      const before = Object.fromEntries(readManifest(dir)!.modules.map((module) => [module.name, module.ownersBefore]));
+      expect(before.blog).toContain(`${API}: dependencies.owners-lib`);
+      // Nothing is in doubt about a module whose version is there.
+      expect(before.logging).toEqual([]);
       removeModule({ projectRoot: dir, module: "blog", modulesDir: join(templates[INSTALLED]!, "modules"), fetchTemplates });
       expect((JSON.parse(read(dir, API)) as typeof pkg).dependencies["owners-lib"]).toBe("^1.0.0");
     },

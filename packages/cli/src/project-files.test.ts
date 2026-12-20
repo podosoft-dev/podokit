@@ -24,7 +24,7 @@ import { addModule, type AddOptions } from "./add";
 import { create } from "./create";
 import { eject } from "./eject";
 import { readFilesLock, walkFiles, writeFilesLock } from "./lockfile";
-import { asOneChange, insideProject, removeProjectFile, unfinishedCommand, writeProjectFile } from "./project-files";
+import { asOneChange, describeUnfinished, insideProject, readProjectFile, removeProjectFile, unfinishedCommand, writeProjectFile } from "./project-files";
 import { applyProviderChange, PROVIDERS_SOURCE, providerSource } from "./provider";
 import { removeModule } from "./remove";
 import { restore } from "./template-files";
@@ -279,11 +279,13 @@ describe("a command that is cut off", () => {
     }
     expect(killedAt(total - 1, false, run)).toBe("killed");
     expect(unfinishedCommand(dir)).toBe(name);
+    expect(describeUnfinished(dir)).toContain(`${name} did not finish`);
     stderr.mockClear();
     run();
     expect(stderr.mock.calls.join("")).toBe(`${name} did not finish the last time. What it had changed was taken back.\n`);
     expect(contents(dir)).toEqual(after);
     expect(unfinishedCommand(dir)).toBeNull();
+    expect(describeUnfinished(dir)).toBe("");
   });
 
   it("takes the rest back when taking back is killed too", () => {
@@ -455,6 +457,12 @@ describe("a folder where PodoKit has a file", () => {
     const before = contents(dir);
     expect(() => remove(project)).toThrow(message(path));
     expect(contents(dir)).toEqual(before);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("is told from a file that may not be read, which is named too", () => {
+    const { dir } = fixture();
+    chmodSync(join(dir, APP), 0o000);
+    expect(() => readProjectFile(dir, APP)).toThrow(`Cannot read ${APP}: EACCES`);
   });
 
   it("is named by podo add and podo update as well", () => {

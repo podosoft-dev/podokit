@@ -108,6 +108,8 @@ describe("mergeJson", () => {
       differences: [],
     });
     expect(mergeJson(json(base), mine, json(base))?.merged).toBe(mine);
+    const commasFirst = '{ "name": "api"\n, "private": true\n}';
+    expect(mergeJson(json({ name: "api" }), commasFirst, json({ name: "api" }))?.merged).toBe(commasFirst);
   });
 
   it("leaves one of two entries with the same name, the one that counts", () => {

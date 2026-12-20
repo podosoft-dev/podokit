@@ -746,6 +746,25 @@ describe("applyUpdate", () => {
     expect(summarize(planUpdate(project, REPO_TEMPLATES)).move).toBe(0);
   });
 
+  it("moves files with their Windows line endings, edited or not", () => {
+    const project = legacyAdminProject();
+    const APP = "apps/web/src/routes/(app)";
+    const ADMIN = "apps/web/src/routes/(admin)";
+    const crlf = (path: string, edit = ""): void => {
+      const text = `${readFileSync(join(project, path), "utf8")}${edit}`;
+      writeFileSync(join(project, path), text.replaceAll("\n", "\r\n"));
+    };
+    crlf(`${APP}/+layout.svelte`, "\n<!-- local shell edit -->\n");
+    crlf(`${APP}/admin/users/+page.svelte`);
+
+    applyUpdate(project, REPO_TEMPLATES);
+    const layout = readFileSync(join(project, ADMIN, "+layout.svelte"), "utf8");
+    expect(layout).toContain("local shell edit");
+    expect(layout).toContain("AdminSidebar");
+    const users = readFileSync(join(project, ADMIN, "admin/users/+page.svelte"), "utf8");
+    for (const text of [layout, users]) expect(text).not.toMatch(/[^\r]\n/);
+  });
+
   it("keeps the edit in a file that moves when an older lock names it as generated", () => {
     const templates = legacyAdminTemplatesCopy();
     const project = join(tmp(), "app");
