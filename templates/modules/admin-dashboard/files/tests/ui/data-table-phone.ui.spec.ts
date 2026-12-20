@@ -214,7 +214,7 @@ test.describe("an empty table on a phone", () => {
           await page.route(/\/api\/admin\/notifier\/(rules|targets|deliveries)/, (route) =>
             route.fulfill({ json: { rules: [], targets: [], deliveries: [] } }));
           await ready(page, "/admin/settings");
-          const tab = page.getByRole("tab", { name: /^(Notifications|알림)$/ });
+          const tab = page.locator('[role="tab"][data-value="notifications"]');
           test.skip((await tab.count()) === 0, "The notifier module is not installed");
           await tab.click();
           const inner = page.getByTestId("notifier-settings").getByRole("tab");
