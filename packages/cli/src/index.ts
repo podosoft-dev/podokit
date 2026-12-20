@@ -21,7 +21,7 @@ import {
   type UpdatePlan,
 } from "./update";
 import { eject } from "./eject";
-import { restore, templateDiff } from "./template-files";
+import { restore, templateDiff, type TemplateFileDiff } from "./template-files";
 import { runDevCommand } from "./dev";
 import {
   addLocale,
@@ -181,6 +181,13 @@ function writeOwnedTemplateNotes(plan: UpdatePlan, templatesDir: string, from?: 
 function writeApiPaths(heading: string, result: ApiPathResult, verb: "add" | "remove"): void {
   const lines = describeApiPaths(result, verb);
   if (lines.length) process.stdout.write(`\n${heading}\n${lines.join("\n")}\n`);
+}
+
+/** What `podo diff` says about a file that the template generates and the project does not have. */
+function describeMissing({ path, tier, restorable, diff }: TemplateFileDiff): string {
+  if (restorable) return `${path} (${tier ?? "managed"}): missing; podo restore ${path} writes the template's version.\n`;
+  const how = diff ? `; podo diff ${path} | git apply writes the template's version` : "";
+  return `${path} (owned): missing. It is yours: get it back from version control${how}.\n${diff}`;
 }
 
 function fail(message: string): never {
@@ -491,7 +498,7 @@ async function main(argv: string[]): Promise<void> {
           if (file.status === "not-generated") {
             process.stdout.write(`${file.path}: PodoKit does not generate this file.\n`);
           } else if (file.status === "missing") {
-            process.stdout.write(`${file.path}${tier}: missing; podo restore ${file.path} writes the template's version.\n`);
+            process.stdout.write(describeMissing(file));
           } else if (file.status === "same") {
             process.stdout.write(`${file.path}${tier}: same as the template.\n`);
           } else if (file.binary) {

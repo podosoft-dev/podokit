@@ -8,7 +8,7 @@ import {
   writeManifest,
   type Tier,
 } from "./lockfile";
-import { declaredOwnedGlobs, targetProject } from "./update";
+import { declaredOwnedGlobs, targetProject, type TargetProject } from "./update";
 import { unifiedDiff } from "./text-diff";
 
 /**
@@ -24,8 +24,13 @@ export interface TemplateFileDiff {
   /** Ownership tier the lock records, or null for a file the lock does not track. */
   tier: Tier | null;
   status: TemplateFileStatus;
-  /** Unified diff from the template to the working file; empty unless it differs. */
+  /**
+   * Unified diff from the template to the working file; empty unless it differs.
+   * For a missing file that cannot be restored, the patch that creates it.
+   */
   diff: string;
+  /** Whether `podo restore` writes the template's version: not for a file the template or a module declares owned. */
+  restorable: boolean;
   /** Whether either side is binary, so no line diff is shown. */
   binary: boolean;
 }
@@ -61,6 +66,7 @@ export function templateDiff(
   paths: string[],
 ): TemplateDiffResult {
   const target = targetProject(projectRoot, templatesDir);
+  const restoredTier = restoredTiers(projectRoot, templatesDir, target);
   const templateVersion = podokitVersion();
   const files = paths.map((input): TemplateFileDiff => {
     const path = projectPath(input);
@@ -68,19 +74,27 @@ export function templateDiff(
     const generated = target.tree.get(path);
     const abs = join(projectRoot, path);
     if (!generated) {
-      return { path, tier, status: "not-generated", diff: "", binary: false };
+      return { path, tier, status: "not-generated", diff: "", restorable: false, binary: false };
     }
-    if (!existsSync(abs)) return { path, tier, status: "missing", diff: "", binary: false };
     const templateBytes = fileBuffer(generated);
+    const restorable = restoredTier(path, templateBytes) !== "owned";
+    if (!existsSync(abs)) {
+      const binary = !isUtf8Text(templateBytes);
+      const diff = restorable || binary
+        ? ""
+        : unifiedDiff("", templateBytes.toString("utf8"), { fromLabel: "/dev/null", toLabel: `b/${path}` });
+      return { path, tier, status: "missing", diff, restorable, binary };
+    }
     const diskBytes = readFileSync(abs);
     if (templateBytes.equals(diskBytes)) {
-      return { path, tier, status: "same", diff: "", binary: false };
+      return { path, tier, status: "same", diff: "", restorable, binary: false };
     }
     const binary = !isUtf8Text(templateBytes) || !isUtf8Text(diskBytes);
     return {
       path,
       tier,
       status: "differs",
+      restorable,
       binary,
       diff: binary
         ? ""
@@ -91,6 +105,24 @@ export function templateDiff(
     };
   });
   return { projectVersion: target.manifest.podokitVersion, templateVersion, files };
+}
+
+/** Whether `podo eject` made a file owned, rather than the template or a module. */
+function isEjected(target: TargetProject, declared: Set<string>, path: string): boolean {
+  return target.manifest.ownedGlobs.includes(path) && !declared.has(path);
+}
+
+/** Classifies a file as `podo restore` does, which hands an ejected one back to PodoKit. */
+function restoredTiers(
+  projectRoot: string,
+  templatesDir: string,
+  target: TargetProject,
+): (path: string, content: Buffer) => Tier {
+  const declared = new Set(declaredOwnedGlobs(projectRoot, templatesDir, target.modules));
+  return (path, content) => {
+    const ownedGlobs = target.manifest.ownedGlobs.filter((glob) => glob !== path || !isEjected(target, declared, path));
+    return classifyTier(path, content, [...declared, ...ownedGlobs], target.managedOverrides);
+  };
 }
 
 export interface RestoreResult {
@@ -119,17 +151,15 @@ export function restore(projectRoot: string, templatesDir: string, paths: string
   }
   const declared = new Set(declaredOwnedGlobs(projectRoot, templatesDir, target.modules));
   const requested = [...new Set(paths.map(projectPath))];
-  const ejected = requested.filter(
-    (path) => target.manifest.ownedGlobs.includes(path) && !declared.has(path),
-  );
+  const ejected = requested.filter((path) => isEjected(target, declared, path));
   const ownedGlobs = target.manifest.ownedGlobs.filter((glob) => !ejected.includes(glob));
-  const classifyGlobs = [...new Set([...declared, ...ownedGlobs])];
+  const restoredTier = restoredTiers(projectRoot, templatesDir, target);
 
   const writes: { path: string; file: VfsFile; tier: Tier }[] = [];
   for (const path of requested) {
     const file = target.tree.get(path);
     if (!file) throw new Error(`PodoKit does not generate ${path}, so there is nothing to restore.`);
-    const tier = classifyTier(path, fileBuffer(file), classifyGlobs, target.managedOverrides);
+    const tier = restoredTier(path, fileBuffer(file));
     if (tier === "owned") {
       throw new Error(
         `${path} is owned by the application through the template or a module, so PodoKit never manages it. ` +
