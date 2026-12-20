@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { TemplateVars } from "@podosoft/podokit-template-engine";
 import {
@@ -7,7 +7,7 @@ import {
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
 import { hashFile } from "./file-content";
-import { readProjectFile, readProjectJson, writeProjectFile } from "./project-files";
+import { leaveOut, readProjectFile, readProjectJson, writeProjectFile } from "./project-files";
 import {
   resolveToolchain,
   toolchainTemplateVars,
@@ -344,15 +344,45 @@ export function isLocalEnvFile(relPath: string): boolean {
   return (name === ".env" || name.startsWith(".env.")) && !name.endsWith(".example");
 }
 
+/** What a path is, or null for a link that leads nowhere. */
+function targetOf(path: string): Stats | null {
+  try {
+    return statSync(path);
+  } catch (error) {
+    if (lstatSync(path).isSymbolicLink()) return null;
+    throw error;
+  }
+}
+
 /** List project files as POSIX-relative paths, skipping generated/vendored dirs
- *  and local environment files. */
+ *  and local environment files. What is no file, such as a link to nowhere, is left out. */
 export function walkFiles(projectRoot: string, prefix = ""): string[] {
+  const parts = prefix ? prefix.split("/") : [];
+  return filesIn(projectRoot, prefix, parts.map((_, depth) => folderId(join(projectRoot, ...parts.slice(0, depth)))));
+}
+
+/** What a folder is, whatever path leads to it. */
+function folderId(path: string): string {
+  const { dev, ino } = statSync(path, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+/** `above` has the folders that led here. A link back to one of them would go round in circles. */
+function filesIn(projectRoot: string, prefix: string, above: string[]): string[] {
+  const here = folderId(join(projectRoot, prefix));
+  if (above.includes(here)) {
+    leaveOut(prefix);
+    return [];
+  }
   const out: string[] = [];
   for (const entry of readdirSync(join(projectRoot, prefix))) {
     if (WALK_IGNORE.has(entry)) continue;
     const rel = prefix ? `${prefix}/${entry}` : entry;
-    if (statSync(join(projectRoot, rel)).isDirectory()) {
-      out.push(...walkFiles(projectRoot, rel));
+    const stats = targetOf(join(projectRoot, rel));
+    if (stats?.isDirectory()) {
+      out.push(...filesIn(projectRoot, rel, [...above, here]));
+    } else if (!stats?.isFile()) {
+      leaveOut(rel);
     } else if (!isLocalEnvFile(rel)) {
       out.push(rel);
     }

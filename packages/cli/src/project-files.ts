@@ -81,6 +81,8 @@ interface Change {
   /** What the command has written to them. It reaches the disk at the end. */
   state: Map<string, Buffer>;
   logging: boolean;
+  /** Paths that are no files. */
+  leftOut: Set<string>;
 }
 
 /** Receives a message for the owner, with a line feed at its end. */
@@ -226,11 +228,15 @@ function changeOnce<T>(projectRoot: string, command: string, run: () => T, notif
     from: stateFiles(projectRoot),
     state: new Map(),
     logging: false,
+    leftOut: new Set(),
   };
   current = change;
   try {
     const result = run();
     finish(change);
+    if (change.leftOut.size) {
+      notify(`${command} left these out. They are links that lead nowhere or in a circle, or no files at all:\n${list([...change.leftOut])}`);
+    }
     return result;
   } catch (error) {
     if (!change.logging) throw error;
@@ -249,6 +255,11 @@ function changeOnce<T>(projectRoot: string, command: string, run: () => T, notif
   } finally {
     current = undefined;
   }
+}
+
+/** Says at the end of the command that it left a path of the project out, because it is no file. */
+export function leaveOut(path: string): void {
+  current?.leftOut.add(path);
 }
 
 /**
@@ -446,7 +457,11 @@ function takeBackUnfinished(projectRoot: string, notify: Notify): ReadonlySet<st
   return changedSince;
 }
 
-const list = (paths: string[]): string => paths.map((path) => `  - ${path}\n`).join("");
+function list(paths: string[]): string {
+  const shown = paths.slice(0, 10);
+  const more = paths.length - shown.length;
+  return shown.map((path) => `  - ${path}\n`).join("") + (more ? `  and ${more} more\n` : "");
+}
 
 /**
  * Keeps the log of a command whose half may or may not be in the project, under
@@ -474,10 +489,8 @@ function setAside(
     );
     return;
   }
-  const shown = left.slice(0, 10);
   throw new Error(
-    `${movedOn(command, others)}Nothing was changed or taken back. These files are as that command left them:\n${list(shown)}` +
-      (left.length > shown.length ? `  and ${left.length - shown.length} more\n` : "") +
+    `${movedOn(command, others)}Nothing was changed or taken back. These files are as that command left them:\n${list(left)}` +
       "If the project is as it should be, for example because git brought the finished change, run this again and delete " +
       `${aside}.\nIf it holds only a part of that command, ${goBack}`,
   );

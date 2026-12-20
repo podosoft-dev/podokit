@@ -727,6 +727,36 @@ describe("a folder where PodoKit has a file", () => {
   });
 });
 
+describe("a link that leads to no file, or another thing that is none", () => {
+  it("is named and left as it is", () => {
+    const project = fixture();
+    const { dir, templatesDir, modulesDir } = project;
+    symlinkSync("missing", join(dir, "apps/api/src/.#app.ts"));
+    execFileSync("mkfifo", [join(dir, "apps/pipe")]);
+    symlinkSync("itself", join(dir, "apps/itself"));
+    symlinkSync("../..", join(dir, "apps/api/project"));
+    const next = newerTemplates(project);
+    const links = ["apps/api/project", "apps/api/src/.#app.ts", "apps/itself", "apps/pipe"];
+    const before = walkFiles(dir);
+    const commands: [string, () => unknown][] = [
+      ["podo add widget", () => add(project)],
+      ["podo provider set cache memory --apply", () => applyProviderChange(dir, "cache", "memory", { modulesDir })],
+      ["podo remove widget", () => remove(project)],
+      ["podo update --apply", () => applyUpdate(dir, next, { oldTemplatesDir: templatesDir })],
+    ];
+    for (const [name, run] of commands) {
+      stderr.mockClear();
+      run();
+      const named = stderr.mock.calls.join("");
+      expect(named).toContain(`${name} left these out. They are links that lead nowhere or in a circle, or no files at all:\n`);
+      expect(named.match(/^ {2}- .*$/gm)!.sort()).toEqual(links.map((path) => `  - ${path}`));
+    }
+    expect(before.filter((path) => /pipe|#|itself|project/.test(path))).toEqual([]);
+    expect(lstatSync(join(dir, "apps/api/src/.#app.ts")).isSymbolicLink()).toBe(true);
+    expect(Object.keys(readFilesLock(dir)!.files).filter((path) => /pipe|#|itself|project/.test(path))).toEqual([]);
+  });
+});
+
 describe("a project that cannot be read", () => {
   const BROKEN = "{ broken";
   const asFolder = (dir: string, path: string): void => {
