@@ -74,9 +74,9 @@ describe("podo remove and the packages of the module", () => {
     expect(files(dir)).toEqual(before);
   });
 
-  it("keeps a line of .env.example that the owner had before the module", () => {
+  it.each([["", "\n"], [", with Windows line endings", "\r\n"]])("keeps a line of .env.example that the owner had before the module%s", (_with, end) => {
     const dir = project();
-    write(dir, ENV, `LOG_LEVEL=info\n\n${read(dir, ENV)}`);
+    write(dir, ENV, `LOG_LEVEL=info\n\n${read(dir, ENV)}`.replaceAll("\n", end));
     const before = files(dir);
     add(dir, "logging");
     expect(kept(dir, "logging")).toEqual({});
@@ -156,8 +156,8 @@ describe("podo remove and the packages of the module", () => {
     expect(apiPackage(dir).scripts["dev:worker"]).toBeUndefined();
   });
 
-  it.each([["", false], [" in a sorted list", true]])("keeps one that an update of the module declares and the owner had already%s", (_where, sorted) => {
-    // The mailer of this older version needs no package of its own.
+  /** A project with the mailer of an older version, which needs no package of its own, and what the new one declares. */
+  function projectWithOlderMailer() {
     const root = mkdtempSync(join(tmpdir(), "podokit-entries-"));
     created.push(root);
     const older = join(root, "templates");
@@ -172,6 +172,11 @@ describe("podo remove and the packages of the module", () => {
     const dir = join(root, "app");
     create({ name: "app", template: "fullstack", templatesDir: older, targetDir: dir });
     addModule({ projectRoot: dir, module: MAILER, modulesDir: join(older, "modules") });
+    return { dir, older, version, line };
+  }
+
+  it.each([["", false], [" in a sorted list", true]])("keeps one that an update of the module declares and the owner had already%s", (_where, sorted) => {
+    const { dir, older, version, line } = projectWithOlderMailer();
     addModule({ projectRoot: dir, module: "logging", modulesDir: join(older, "modules") });
     editPackage(dir, (pkg) => {
       pkg.dependencies[NODEMAILER] = version;
@@ -197,6 +202,25 @@ describe("podo remove and the packages of the module", () => {
     expect(kept(dir)).toEqual({ [`${API} ${NODEMAILER}`]: "you had it before the module" });
     expect(apiPackage(dir).devDependencies[TYPES]).toBeUndefined();
     expect(read(dir, ENV)).toContain(`${line}\n`);
+  });
+
+  it("keeps one that the owner had already when the update cannot read package.json or .env.example", () => {
+    const { dir, older, version, line } = projectWithOlderMailer();
+    editPackage(dir, (pkg) => {
+      pkg.dependencies[NODEMAILER] = version;
+    });
+    const pkg = read(dir, API);
+    write(dir, API, `<<<<<<< current\n${pkg}`);
+    const env = Buffer.concat([readFileSync(join(dir, ENV)), Buffer.from([0x23, 0xc7, 0xd1]), Buffer.from(`\n${line}\n`)]);
+    writeFileSync(join(dir, ENV), env);
+
+    const { kept: left } = applyUpdate(dir, TEMPLATES, { oldTemplatesDir: older });
+    expect(left.map(({ path }) => path)).toEqual([API]);
+    expect(read(dir, API)).toBe(`<<<<<<< current\n${pkg}`);
+    expect(readFileSync(join(dir, ENV))).toEqual(env);
+    expect(readManifest(dir)!.modules[0]!.ownersBefore).toEqual(
+      expect.arrayContaining([`${ENV}: ${line}`, `${API}: dependencies.${NODEMAILER}`]),
+    );
   });
 
   it("does not take a package that an update brings for the owner's", () => {

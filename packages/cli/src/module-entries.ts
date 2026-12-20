@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@podosoft/podokit-template-engine";
 import { modulePackageOverlays, type ModuleManifest } from "./add";
 import { renderProjectTemplate } from "./assemble";
-import { editableText } from "./file-content";
+import { withLineFeeds } from "./file-content";
 import { FILES_LOCK_SCHEMA_VERSION, type LockSnapshot } from "./lockfile";
 import type { StagedProject } from "./owner-edits";
 import { parseProjectJson, readProjectFile } from "./project-files";
@@ -41,9 +41,9 @@ function declaredEntries(module: ModuleManifest): string[] {
   ];
 }
 
-function entriesOf(file: string, content: string): string[] {
+function entriesOf(file: string, content: string | Buffer): string[] {
   return file === ENV_EXAMPLE
-    ? envEntries(content.split("\n"))
+    ? envEntries(withLineFeeds(String(content)).split("\n"))
     : packageEntries(file, parseProjectJson<AppPackage>(file, content));
 }
 
@@ -65,7 +65,17 @@ function generatedEntries({ templatesDir, template, vars, modules }: GeneratedPr
 function treeEntries(tree: VfsTree): string[] {
   return [...tree]
     .filter(([path]) => path === ENV_EXAMPLE || /^apps\/[^/]+\/package\.json$/.test(path))
-    .flatMap(([path, file]) => entriesOf(path, file.content.toString()));
+    .flatMap(([path, file]) => entriesOf(path, file.content));
+}
+
+/** What of a module may be in a file of the project: any of it when the file is not valid JSON. */
+function presentEntries(projectRoot: string, file: string, module: ModuleManifest): string[] {
+  const content = readProjectFile(projectRoot, file);
+  try {
+    return entriesOf(file, content);
+  } catch {
+    return declaredEntries(module).filter((entry) => entry.startsWith(entryName(file, "")));
+  }
 }
 
 /**
@@ -85,8 +95,7 @@ export function ownersEntries(
     [ENV_EXAMPLE, ...[...modulePackageOverlays(module).keys()].map(appPackage)]
       .filter((file) => existsSync(join(projectRoot, file)))
       .flatMap((file) =>
-        entriesOf(file, editableText(file, readProjectFile(projectRoot, file)))
-          .filter((entry) => isInDoubt(file) || !generated.has(entry))
+        presentEntries(projectRoot, file, module).filter((entry) => isInDoubt(file) || !generated.has(entry))
       ),
   );
   return declaredEntries(module).filter((entry) => owners.has(entry));
