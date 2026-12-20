@@ -1,0 +1,230 @@
+import { existsSync, readFileSync } from "node:fs";
+import { extname, join } from "node:path";
+import { hashContent, type JsonObject, type TemplateVars, type VfsTree } from "@podosoft/podokit-template-engine";
+import { modulePackageOverlays, type ModuleManifest } from "./add";
+import { renderProjectTemplate } from "./assemble";
+import { FILES_LOCK_SCHEMA_VERSION, walkFiles, type LockSnapshot } from "./lockfile";
+
+/**
+ * The entries of the files that the template, the modules, and the owner share:
+ * the lines of `.env.example`, and the packages and scripts of an app. Each has a
+ * name, such as `apps/api/package.json: dependencies.pino`.
+ */
+
+const ENV_EXAMPLE = ".env.example";
+const PACKAGES = ["dependencies", "devDependencies"] as const;
+const SECTIONS = [...PACKAGES, "scripts"] as const;
+
+type Section = (typeof SECTIONS)[number];
+type AppPackage = JsonObject & Partial<Record<Section, Record<string, string>>>;
+
+const appPackage = (app: string): string => `apps/${app}/package.json`;
+const entryName = (file: string, entry: string): string => `${file}: ${entry}`;
+
+function packageEntries(file: string, pkg: Partial<Record<Section, Record<string, string>>>): string[] {
+  return SECTIONS.flatMap((section) =>
+    Object.keys(pkg[section] ?? {}).map((name) => entryName(file, `${section}.${name}`))
+  );
+}
+
+function envEntries(lines: string[]): string[] {
+  return lines.map((line) => entryName(ENV_EXAMPLE, line));
+}
+
+function declaredEntries(module: ModuleManifest): string[] {
+  return [
+    ...envEntries(module.env ?? []),
+    ...[...modulePackageOverlays(module)].flatMap(([app, declared]) => packageEntries(appPackage(app), declared)),
+  ];
+}
+
+function entriesOf(file: string, content: string): string[] {
+  return file === ENV_EXAMPLE
+    ? envEntries(content.split("\n"))
+    : packageEntries(file, JSON.parse(content) as AppPackage);
+}
+
+/** A project as its template and modules make it. */
+export interface GeneratedProject {
+  templatesDir: string;
+  template: string;
+  vars: TemplateVars;
+  modules: ModuleManifest[];
+}
+
+function generatedEntries({ templatesDir, template, vars, modules }: GeneratedProject): Set<string> {
+  const tree: VfsTree = existsSync(join(templatesDir, template))
+    ? renderProjectTemplate(templatesDir, template, vars)
+    : new Map();
+  return new Set([
+    ...modules.flatMap(declaredEntries),
+    ...[...tree]
+      .filter(([path]) => path === ENV_EXAMPLE || /^apps\/[^/]+\/package\.json$/.test(path))
+      .flatMap(([path, file]) => entriesOf(path, file.content.toString())),
+  ]);
+}
+
+/**
+ * What a module about to be added declares and the owner has already. `podo add`
+ * records it, because nothing tells the two apart afterwards.
+ */
+export function ownersEntries(projectRoot: string, project: GeneratedProject, module: ModuleManifest): string[] {
+  const generated = generatedEntries(project);
+  const present = new Set(
+    [ENV_EXAMPLE, ...[...modulePackageOverlays(module).keys()].map(appPackage)]
+      .filter((file) => existsSync(join(projectRoot, file)))
+      .flatMap((file) => entriesOf(file, readFileSync(join(projectRoot, file), "utf8"))),
+  );
+  return declaredEntries(module).filter((entry) => present.has(entry) && !generated.has(entry));
+}
+
+/** A package or script that stays although the module that declares it goes. */
+export interface KeptEntry {
+  /** The package.json it is in. */
+  file: string;
+  name: string;
+  reason: string;
+}
+
+export interface PrunedEntries {
+  /** The new content of the files that change. */
+  contents: Map<string, string>;
+  kept: KeptEntry[];
+  /** The hash of what PodoKit generates, for a file that was all PodoKit's and now holds a kept entry. */
+  generated: Map<string, string>;
+}
+
+export interface PruneOptions {
+  projectRoot: string;
+  module: ModuleManifest;
+  /** What `ownersEntries` found when the module was added; undefined before PodoKit recorded it. */
+  ownersBefore: string[] | undefined;
+  /** The project without the module. */
+  rest: GeneratedProject;
+  snapshot: LockSnapshot;
+}
+
+/**
+ * Takes the entries of a module that is being removed out of the shared files. An entry
+ * stays when the rest of the project generates it or the owner had it before, and a package
+ * also when the owner's code names it or nobody can tell whose it is. Call this after the
+ * files of the module are gone.
+ */
+export function pruneEntries(options: PruneOptions): PrunedEntries {
+  const { projectRoot, module } = options;
+  const generated = generatedEntries(options.rest);
+  const before = new Set(options.ownersBefore);
+  const result: PrunedEntries = { contents: new Map(), kept: [], generated: new Map() };
+
+  for (const [app, declared] of modulePackageOverlays(module)) {
+    const file = appPackage(app);
+    if (!existsSync(join(projectRoot, file))) continue;
+    const pkg = JSON.parse(readFileSync(join(projectRoot, file), "utf8")) as AppPackage;
+    const unedited = isGenerated(options, file);
+    const going: [Section, string][] = [];
+    const staying: [Section, string][] = [];
+    const decide = (section: Section, otherReason: (name: string) => string | undefined): void => {
+      for (const [name, wanted] of Object.entries(declared[section] ?? {})) {
+        const value = pkg[section]?.[name];
+        const entry = entryName(file, `${section}.${name}`);
+        if (value === undefined || generated.has(entry)) continue;
+        const reason = before.has(entry)
+          ? "you had it before the module"
+          : value !== wanted && !unedited
+            ? `it is "${value}", where the module has "${wanted}"`
+            : otherReason(name);
+        (reason ? staying : going).push([section, name]);
+        if (reason) result.kept.push({ file, name, reason });
+      }
+    };
+    decide("scripts", () => undefined);
+    const usedBy = ownersUse(options, app, without(pkg, going).scripts ?? {});
+    for (const section of PACKAGES) {
+      decide(section, (name) => {
+        const user = usedBy(name);
+        if (user) return `${user} uses it`;
+        // Types follow their package, unless the owner had that one without them.
+        const typed = staying.find(([from, other]) =>
+          name === `@types/${other}` && !before.has(entryName(file, `${from}.${other}`))
+        );
+        if (typed) return `${typed[1]} stays`;
+        if (options.ownersBefore || unedited) return undefined;
+        return "it is not known whether you had it before the module, which an earlier PodoKit added";
+      });
+    }
+    if (going.length) result.contents.set(file, packageText(without(pkg, going)));
+    if (staying.length && unedited) {
+      result.generated.set(file, hashContent(packageText(without(pkg, [...going, ...staying]))));
+    }
+  }
+
+  const envFile = join(projectRoot, ENV_EXAMPLE);
+  const lines = new Set((module.env ?? []).filter((line) => {
+    const entry = entryName(ENV_EXAMPLE, line);
+    return !generated.has(entry) && !before.has(entry);
+  }));
+  if (lines.size && existsSync(envFile)) {
+    result.contents.set(ENV_EXAMPLE, withoutLines(readFileSync(envFile, "utf8"), lines));
+  }
+  return result;
+}
+
+function packageText(pkg: AppPackage): string {
+  return `${JSON.stringify(pkg, null, 2)}\n`;
+}
+
+function without(pkg: AppPackage, entries: [Section, string][]): AppPackage {
+  const next: AppPackage = { ...pkg };
+  for (const [section, name] of entries) {
+    const { [name]: _, ...others } = next[section]!;
+    if (Object.keys(others).length) next[section] = others;
+    else delete next[section];
+  }
+  return next;
+}
+
+/** Takes out blocks of lines, each with the blank line that `podo add` wrote in front of it. */
+function withoutLines(content: string, drop: Set<string>): string {
+  const lines = content.split("\n");
+  const kept: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!drop.has(lines[index]!)) {
+      kept.push(lines[index]!);
+      continue;
+    }
+    while (index + 1 < lines.length && drop.has(lines[index + 1]!)) index += 1;
+    // Text of the owner right below the block keeps its distance to the text above.
+    if (kept.at(-1) === "" && !lines[index + 1]) kept.pop();
+  }
+  return kept.join("\n");
+}
+
+/** Whether a file holds only what PodoKit generated, as far as the lock can be relied on. */
+function isGenerated({ snapshot }: PruneOptions, path: string): boolean {
+  return snapshot.previous.schemaVersion >= FILES_LOCK_SCHEMA_VERSION && snapshot.clean.has(path);
+}
+
+const CODE = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".svelte", ".css"]);
+
+/**
+ * Finds where the owner's part of an app names a package: in a file that PodoKit did
+ * not generate, or in a script. Generated files do not count, because the template and
+ * the modules declare the packages they import.
+ */
+function ownersUse(
+  options: PruneOptions,
+  app: string,
+  scripts: Record<string, string>,
+): (name: string) => string | undefined {
+  const sources = new Map<string, string>();
+  for (const path of walkFiles(options.projectRoot, `apps/${app}`)) {
+    if (!CODE.has(extname(path)) || isGenerated(options, path)) continue;
+    sources.set(path, readFileSync(join(options.projectRoot, path), "utf8"));
+  }
+  return (name) => {
+    const quoted = new RegExp(`(["'\`])${name.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&")}(?:/[^"'\`\\n]*)?\\1`);
+    for (const [path, source] of sources) if (quoted.test(source)) return path;
+    const script = Object.keys(scripts).find((key) => scripts[key]!.split(/[^\w@./-]+/).includes(name));
+    return script && `the script "${script}"`;
+  };
+}

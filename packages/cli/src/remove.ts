@@ -9,13 +9,7 @@ import {
   type VfsFile,
   type VfsTree,
 } from "@podosoft/podokit-template-engine";
-import {
-  modulePackageOverlays,
-  readModuleManifest,
-  resolveModuleDir,
-  unresolvedModuleMessage,
-  type ModuleManifest,
-} from "./add";
+import { readModuleManifest, resolveModuleDir, unresolvedModuleMessage } from "./add";
 import {
   DEFAULT_OWNED_GLOBS,
   FILES_LOCK_SCHEMA_VERSION,
@@ -28,8 +22,9 @@ import {
   writeManifest,
   type LockSnapshot,
 } from "./lockfile";
-import { assembleProject, renderProjectTemplate } from "./assemble";
+import { assembleProject } from "./assemble";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
+import { pruneEntries, type KeptEntry } from "./module-entries";
 import { editsDoNotMerge, generatedFiles, type EditOptions } from "./owner-edits";
 
 export interface RemoveOptions extends EditOptions {
@@ -52,6 +47,8 @@ export interface RemoveResult {
   handedBack: string[];
   /** The `handedBack` files that the owner had edited; the edits are still in them. */
   merged: string[];
+  /** Packages and scripts that the module declares and that stay. */
+  keptEntries: KeptEntry[];
   /** Injection targets whose wiring was removed. */
   unwired: string[];
   /** Direct API paths removed from `.podokit/dev.json` and deployment profiles. */
@@ -105,8 +102,8 @@ function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot
  * installed module generates too back to them, with the user's edits merged in;
  * when that is not possible, nothing is written. Prunes
  * the package.json deps/scripts and .env.example lines it introduced that neither
- * the project's template nor another installed module still needs, then drops it
- * from the manifest and recomputes the lock. Does not cascade: a module still
+ * the project's template, another installed module, nor the owner needs, then drops
+ * it from the manifest and recomputes the lock. Does not cascade: a module still
  * required by another installed module is refused rather than force-removed.
  */
 export function removeModule(options: RemoveOptions): RemoveResult {
@@ -234,13 +231,22 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   }
   for (const [path, content] of handedBack) writeFileSync(join(projectRoot, path), content);
 
-  // 3) prune package.json deps/scripts this module added that nothing else needs.
-  const packages = pruneAppPackage(projectRoot, targetManifest, others, templatePackages(templatesDir, manifest.template, vars));
+  // 3) prune the package.json deps/scripts and .env.example lines that nothing else needs.
+  const pruned = pruneEntries({
+    projectRoot,
+    module: targetManifest,
+    ownersBefore: installedModule?.ownersBefore,
+    rest: {
+      templatesDir,
+      template: manifest.template,
+      vars,
+      modules: others.map((other) => other.manifest),
+    },
+    snapshot: lockSnapshot,
+  });
+  for (const [path, content] of pruned.contents) writeFileSync(join(projectRoot, path), content);
 
-  // 4) prune .env.example lines this module added that no other needs.
-  pruneEnvExample(projectRoot, targetManifest, others);
-
-  // 5) remove the direct API paths this module contributed that no other declares.
+  // 4) remove the direct API paths this module contributed that no other declares.
   const sharedApiPaths = new Set(
     others.flatMap((other) => [
       ...(other.manifest.apiPaths ?? []),
@@ -254,7 +260,7 @@ export function removeModule(options: RemoveOptions): RemoveResult {
       .map((path) => ({ module, path })),
   );
 
-  // 6) drop from the manifest (re-number order) and record what was written.
+  // 5) drop from the manifest (re-number order) and record what was written.
   manifest.modules = manifest.modules
     .filter((m) => m.name !== module)
     .map((m, i) => ({ ...m, order: i }));
@@ -279,9 +285,9 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   writeFilesLock(
     projectRoot,
     nextFilesLock(projectRoot, manifest, lockSnapshot, {
-      touched: [...unwired, ...packages, ".env.example"],
+      touched: [...unwired, ...pruned.contents.keys()],
       replaced: [...handedBack.keys()].filter((path) => !merged.has(path)),
-      merged,
+      merged: [...merged, ...pruned.generated],
       dropped: [...files.keys()].filter((path) => !rest.has(path) && !existsSync(join(projectRoot, path))),
     }),
   );
@@ -293,6 +299,7 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     keptShared,
     handedBack: [...handedBack.keys()],
     merged: [...merged.keys()],
+    keptEntries: pruned.kept,
     unwired,
     apiPaths,
   };
@@ -310,92 +317,4 @@ function pruneEmptyDirs(projectRoot: string, relDir: string): void {
     }
     dir = dirname(dir);
   }
-}
-
-type PackageSection = "dependencies" | "devDependencies" | "scripts";
-
-/** Reads what the project's template puts into the package.json of an app, such as a dependency a module declares too. */
-function templatePackages(
-  templatesDir: string,
-  template: string,
-  vars: TemplateVars,
-): (app: string, section: PackageSection) => string[] {
-  if (!existsSync(join(templatesDir, template))) return () => [];
-  const tree = renderProjectTemplate(templatesDir, template, vars);
-  return (app, section) => {
-    const file = tree.get(join("apps", app, "package.json"));
-    if (!file) return [];
-    const pkg = JSON.parse(file.content.toString()) as Partial<Record<PackageSection, Record<string, string>>>;
-    return Object.keys(pkg[section] ?? {});
-  };
-}
-
-function pruneAppPackage(
-  projectRoot: string,
-  target: ModuleManifest,
-  others: { manifest: ModuleManifest }[],
-  ofTemplate: (app: string, section: PackageSection) => string[],
-): string[] {
-  const written: string[] = [];
-  for (const [app, declaration] of modulePackageOverlays(target)) {
-    const appPkgPath = join(projectRoot, "apps", app, "package.json");
-    if (!existsSync(appPkgPath)) continue;
-    const keep = (section: PackageSection): Set<string> =>
-      new Set([
-        ...ofTemplate(app, section),
-        ...others.flatMap((other) =>
-          Object.keys(modulePackageOverlays(other.manifest).get(app)?.[section] ?? {}),
-        ),
-      ]);
-    const pkg = readJson(appPkgPath);
-    let changed = false;
-    for (const section of ["dependencies", "devDependencies", "scripts"] as const) {
-      const declared = declaration[section];
-      const current = pkg[section] as Record<string, string> | undefined;
-      if (!declared || !current) continue;
-      const shared = keep(section);
-      for (const name of Object.keys(declared)) {
-        if (shared.has(name)) continue;
-        if (name in current) {
-          delete current[name];
-          changed = true;
-        }
-      }
-      if (current && Object.keys(current).length === 0) delete pkg[section];
-    }
-    if (!changed) continue;
-    writeFileSync(appPkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-    written.push(`apps/${app}/package.json`);
-  }
-  return written;
-}
-
-function pruneEnvExample(
-  projectRoot: string,
-  target: ModuleManifest,
-  others: { manifest: ModuleManifest }[],
-): void {
-  if (!target.env?.length) return;
-  const file = join(projectRoot, ".env.example");
-  if (!existsSync(file)) return;
-  const shared = new Set(others.flatMap((o) => o.manifest.env ?? []));
-  const drop = new Set(target.env.filter((line) => !shared.has(line)));
-  if (!drop.size) return;
-  writeFileSync(file, withoutLines(readFileSync(file, "utf8"), drop));
-}
-
-/** Takes out blocks of lines, each with the blank line that `podo add` wrote in front of it. */
-function withoutLines(content: string, drop: Set<string>): string {
-  const lines = content.split("\n");
-  const kept: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    if (!drop.has(lines[index]!)) {
-      kept.push(lines[index]!);
-      continue;
-    }
-    while (index + 1 < lines.length && drop.has(lines[index + 1]!)) index += 1;
-    // Text of the owner right below the block keeps its distance to the text above.
-    if (kept.at(-1) === "" && !lines[index + 1]) kept.pop();
-  }
-  return kept.join("\n");
 }

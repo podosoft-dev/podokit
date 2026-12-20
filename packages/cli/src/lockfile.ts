@@ -55,6 +55,12 @@ export interface ManifestModule {
   appliedMigrations?: string[];
   /** Direct API paths of the module already merged into the app's gateway configuration. */
   appliedApiPaths?: string[];
+  /**
+   * What the module declares and the owner had before it, such as
+   * `apps/api/package.json: dependencies.pino`. `podo remove` leaves it there.
+   * Absent when PodoKit 1.16.1 or earlier added the module: then it is not known.
+   */
+  ownersBefore?: string[];
 }
 
 export interface ManifestModuleInput {
@@ -63,6 +69,7 @@ export interface ManifestModuleInput {
   moduleVersion?: string;
   appliedMigrations?: string[];
   appliedApiPaths?: string[];
+  ownersBefore?: string[];
 }
 
 export interface PodokitManifest {
@@ -599,6 +606,7 @@ export function recordModules(
       moduleVersion: module.moduleVersion,
       appliedMigrations: module.appliedMigrations,
       ...(module.appliedApiPaths?.length ? { appliedApiPaths: module.appliedApiPaths } : {}),
+      ownersBefore: module.ownersBefore,
     });
   }
   const ordered = [...manifest.modules].sort((a, b) => a.order - b.order);

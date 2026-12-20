@@ -2798,7 +2798,13 @@ It is deliberately conservative:
   that version back. Your edits are merged into it; when they change the same lines,
   nothing is removed and the files are named, with the same two ways on as for
   [`podo add`](#files-you-edited-or-added-yourself). The deps and env lines that
-  another module still declares stay.
+  the template or another module still declares stay.
+- **Your packages stay.** A package that the module declares is kept, and named with
+  the reason, when you had it in `package.json` before the module, when you changed its
+  version, or when a file or a script of yours in that app names it. `podo add` records
+  what you had before as `ownersBefore` in `.podokit/manifest.json`. PodoKit 1.16.1 and
+  earlier did not, so a package of a module they added also stays when you have edited
+  that `package.json`. Take it out with `bun remove` if nothing needs it.
 - **Edited owned files stay owned.** Module-owned globs are removed with the
   module unless another module or a preserved edited file still needs them.
 - **Shared direct API paths stay.** The module's

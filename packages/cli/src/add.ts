@@ -29,6 +29,7 @@ import {
 } from "./lockfile";
 import { parseApiPaths } from "./api-paths";
 import { addApiPaths, type ApiPathResult } from "./module-api-paths";
+import { ownersEntries } from "./module-entries";
 import {
   editsDoNotMerge,
   generatedFiles,
@@ -748,16 +749,16 @@ export function addModule(options: AddOptions): AddResult {
     placement,
   );
   assertNothingLost(options.module, met);
+  const records = [...applied.added, applied.module]
+    .map((name) => resolveModule(name, options.modulesDir, options.projectRoot))
+    .filter((module): module is ResolvedModule => module !== null)
+    .map((module) => moduleRecord(module, options));
   if (!options.dryRun) project.commit();
   if (!options.dryRun && options.adopt && applied.adopted.length) {
     releaseOwnedPaths(options.projectRoot, applied.adopted);
   }
   // Record the module (and any auto-added requirements), fold in the modules'
   // declared ownedGlobs, and refresh the lock.
-  const records = [...applied.added, applied.module]
-    .map((name) => resolveModule(name, options.modulesDir, options.projectRoot))
-    .filter((module): module is ResolvedModule => module !== null)
-    .map(moduleRecord);
   const result: AddResult = {
     ...applied,
     merged: [...met.merged.keys()],
@@ -940,14 +941,33 @@ function applyModule(
   };
 }
 
-function moduleRecord(module: ResolvedModule): ManifestModuleInput {
-  const manifest = readModuleManifest(module.dir);
+/** What the project records about a module. Read it before the module is written. */
+function moduleRecord(module: ResolvedModule, { projectRoot, modulesDir }: AddOptions): ManifestModuleInput {
+  const project = readProjectManifest(projectRoot);
+  const vars: TemplateVars = {
+    projectName: projectName(projectRoot),
+    ...(project ? manifestTemplateVars(project) : {}),
+  };
+  const manifest = readModuleManifest(module.dir, vars);
   return {
     name: module.name,
     packageName: module.packageName,
     moduleVersion: module.moduleVersion,
     appliedMigrations: (manifest.migrations ?? []).map((migration) => migration.id),
     ...(manifest.apiPaths?.length ? { appliedApiPaths: manifest.apiPaths } : {}),
+    ...(project
+      ? {
+          ownersBefore: ownersEntries(projectRoot, {
+            templatesDir: dirname(modulesDir),
+            template: project.template,
+            vars,
+            modules: project.modules
+              .map((entry) => resolveModuleDir(entry.packageName ?? entry.name, modulesDir, projectRoot))
+              .filter((dir) => dir !== null)
+              .map((dir) => readModuleManifest(dir, vars)),
+          }, manifest),
+        }
+      : {}),
   };
 }
 

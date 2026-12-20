@@ -471,6 +471,12 @@ async function main(argv: string[]): Promise<void> {
             "\n",
         );
       }
+      if (result.keptEntries.length) {
+        process.stdout.write(
+          "\nKept in package.json (take them out yourself if nothing needs them):\n" +
+            result.keptEntries.map((entry) => `  ${entry.file}: ${entry.name} (${entry.reason})\n`).join(""),
+        );
+      }
       writeApiPaths("Direct API paths:", result.apiPaths, "remove");
     } catch (err) {
       fail((err as Error).message);
