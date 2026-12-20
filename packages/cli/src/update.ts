@@ -818,8 +818,12 @@ function withMergeBase(
   templatesDir: string,
   options: ApplyOptions,
   checked: CheckedPlan,
+  alsoFor: string[] = [],
 ): CheckedPlan {
-  const paths = checked.plan.changes.filter((change) => change.action === "merge").map((change) => change.path);
+  const paths = [
+    ...checked.plan.changes.filter((change) => change.action === "merge").map((change) => change.path),
+    ...alsoFor,
+  ];
   if (!paths.length || checked.oldTree) return checked;
   const { manifest } = targetProject(projectRoot, templatesDir, options.targetAnswers);
   const recorded = recordedProject(projectRoot, templatesDir, { manifest, lock: checked.lock }, options, paths);
@@ -1094,9 +1098,22 @@ function updatedFilesLock(
 }
 
 /**
+ * Each package.json that the owner brought to what this version generates before the
+ * update did. There is nothing to merge, but only the old tree tells which of its
+ * packages the owner had before a module declared them.
+ */
+function packagesAheadOfUpdate(projectRoot: string, { modules }: PodokitManifest, { plan, lock }: CheckedPlan): string[] {
+  if (!modules.some((module) => module.ownersBefore)) return [];
+  return plan.changes
+    .filter(({ path, action }) => action === "up-to-date" && /^apps\/[^/]+\/package\.json$/.test(path))
+    .map((change) => change.path)
+    .filter((path) => lock.files[path] && recordedTemplateHash(lock.files[path]) !== hashFile(readProjectFile(projectRoot, path)));
+}
+
+/**
  * Adds to each module what its new version declares for the first time and the owner
  * has already, as `podo add` records it. Only an edited package.json can hold such a
- * package, and merging that one needs the old tree. A module without a record stays
+ * package, and for that one `update` gets the old tree. A module without a record stays
  * without: for it nobody knows what the owner had. Where the installed version of a
  * module stands in for its own, the old tree does not tell what the new one adds.
  */
@@ -1152,12 +1169,9 @@ function update(projectRoot: string, templatesDir: string, options: ApplyOptions
         "Install at least the recorded version (for example bun install), then run podo update again.",
     );
   }
-  const checked = withMergeBase(
-    projectRoot,
-    templatesDir,
-    options,
-    planChecked(projectRoot, templatesDir, options, unchecked),
-  );
+  const plannedOnce = planChecked(projectRoot, templatesDir, options, unchecked);
+  const ahead = packagesAheadOfUpdate(projectRoot, manifest, plannedOnce);
+  const checked = withMergeBase(projectRoot, templatesDir, options, plannedOnce, ahead);
   const { plan, lock: previousLock, oldTree, falseRecords, doubts, unavailableModules } = checked;
   const { modules } = targetModules(
     projectRoot,

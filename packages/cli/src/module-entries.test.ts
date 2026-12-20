@@ -238,6 +238,19 @@ describe("podo remove and the packages of the module", () => {
     expect(read(dir, ENV)).toContain(`${line}\n`);
   });
 
+  it("keeps one that the owner had when package.json is what the update would write", () => {
+    const { dir, older } = projectWithOlderMailer();
+    const next = project([MAILER]);
+    write(dir, API, read(next, API));
+    const result = applyUpdate(dir, TEMPLATES, { oldTemplatesDir: older });
+    expect([...result.written, ...result.merged, ...result.conflicts]).not.toContain(API);
+    expect(readManifest(dir)!.modules[0]!.ownersBefore).toContain(`${API}: dependencies.${NODEMAILER}`);
+    expect(kept(dir)).toMatchObject({
+      [`${API} ${NODEMAILER}`]: "you had it before the module",
+      [`${API} ${TYPES}`]: "you had it before the module",
+    });
+  });
+
   it("keeps one that the owner had already when the update cannot read package.json or .env.example", () => {
     const { dir, older, version, line } = projectWithOlderMailer();
     editPackage(dir, (pkg) => {
