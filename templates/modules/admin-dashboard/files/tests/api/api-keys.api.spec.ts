@@ -212,8 +212,15 @@ test.describe("personal API keys", () => {
       expect(await keyNames(client)).toEqual(["in-own"]);
       expect(await keyNames(owner)).toEqual(["anywhere", "in-own"]);
 
-      // In its own organization the key does what its user may do.
-      expect((await client.post("/api/account/org-member", { data: { organizationId: own, userId: guestId, role: "member" } })).status()).toBe(201);
+      const denials = paths.memberAddDenials;
+      const addMember = { data: { organizationId: own, userId: guestId, role: "member" } };
+      const added = await client.post("/api/account/org-member", addMember);
+      if (denials) {
+        expect(await refusal(added)).toStrictEqual({ status: 403, code: "API_KEY_FORBIDDEN", reason: denials.organization });
+        expect((await owner.post("/api/account/org-member", addMember)).status()).toBe(201);
+      } else {
+        expect(added.status()).toBe(201);
+      }
       const ownFull = await client.get("/api/auth/organization/get-full-organization");
       if (closedToKeys) expect(await refusal(ownFull)).toMatchObject(refusedByRouter);
       else expect(ownFull.status()).toBe(200);
@@ -229,8 +236,16 @@ test.describe("personal API keys", () => {
         expect([...new Set(teams.map(({ organizationId }) => organizationId))]).toEqual([own]);
         const [ownTeam, otherTeam] = teamIds as [string, string];
         expect(await refusal(await client.get(`/api/account/team-members?organizationId=${other}&teamId=${otherTeam}`))).toEqual(refused);
-        expect(await refusal(await client.post("/api/account/team-member", { data: { teamId: otherTeam, userId: guestId } }))).toEqual(refused);
-        expect((await client.post("/api/account/team-member", { data: { teamId: ownTeam, userId: guestId } })).status()).toBe(201);
+        const teamDenial = denials ? { status: 403, code: "API_KEY_FORBIDDEN", reason: denials.team } : refused;
+        expect(await refusal(await client.post("/api/account/team-member", { data: { teamId: otherTeam, userId: guestId } }))).toStrictEqual(teamDenial);
+        const addToTeam = { data: { teamId: ownTeam, userId: guestId } };
+        const joined = await client.post("/api/account/team-member", addToTeam);
+        if (denials) {
+          expect(await refusal(joined)).toStrictEqual(teamDenial);
+          expect((await owner.post("/api/account/team-member", addToTeam)).status()).toBe(201);
+        } else {
+          expect(joined.status()).toBe(201);
+        }
       }
 
       // A key made before any organization was active is judged by its user's role everywhere.

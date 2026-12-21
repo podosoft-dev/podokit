@@ -35,10 +35,18 @@ export interface AppPaths {
    * `API_KEY_FORBIDDEN` instead of checking what they return.
    */
   authRouterOpenToKeys: boolean;
+  /**
+   * By default a write key can add a member within its organization.
+   * If the account routes require a signed-in person instead, give the
+   * expected rejection reasons here. Use undefined for an omitted reason.
+   * The specs also check that the owner can make the same request.
+   */
+  memberAddDenials: { organization: string | undefined; team: string | undefined } | null;
 }
 
 const defaults: Omit<AppPaths, "themeToggle"> = {
   authRouterOpenToKeys: true,
+  memberAddDenials: null,
   home: "/",
   homeReady: (page) => page.getByRole("heading", { level: 1 }),
   indexable: ["/"],
