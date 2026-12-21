@@ -108,6 +108,25 @@ describe("applyUpdate toolchain", () => {
   });
 });
 
+describe("a managed file that the owner deleted", () => {
+  it("is written again and named, until the owner ejects it first", () => {
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: REPO_TEMPLATES, targetDir: dir });
+    const path = "apps/api/Dockerfile";
+    rmSync(join(dir, path));
+    const change = previewUpdate(dir, REPO_TEMPLATES).plan.changes.find((entry) => entry.path === path)!;
+    expect(change.action).toBe("add");
+    expect(change.note).toMatch(/^you deleted or moved it, /);
+
+    expect(applyUpdate(dir, REPO_TEMPLATES).writtenAgain).toEqual([path]);
+    expect(applyUpdate(dir, REPO_TEMPLATES).writtenAgain).toEqual([]);
+    eject(dir, [path]);
+    rmSync(join(dir, path));
+    expect(applyUpdate(dir, REPO_TEMPLATES)).toMatchObject({ written: [], writtenAgain: [] });
+    expect(existsSync(join(dir, path))).toBe(false);
+  });
+});
+
 describe("planUpdate (dry-run)", () => {
   it("reports everything up to date for a same-version project", () => {
     const dir = join(tmp(), "app");
@@ -453,7 +472,10 @@ describe("applyUpdate", () => {
     const lock = readFilesLock(dir)!;
     for (const [path, entry] of Object.entries(computeFilesLock(dir, manifest.ownedGlobs, managedOverrides).files)) {
       const previous = lock.files[path];
-      if (previous) previous.tier = entry.tier;
+      if (!previous) continue;
+      previous.tier = entry.tier;
+      // As podo create records an owned file.
+      if (entry.tier === "owned") previous.templateHash ??= previous.outHash;
     }
     writeFilesLock(dir, lock);
   }
@@ -729,7 +751,7 @@ describe("applyUpdate", () => {
       managedOverrides: string[];
     };
     expect(manifest.schemaVersion).toBe(4);
-    expect(readFilesLock(project)?.schemaVersion).toBe(4);
+    expect(readFilesLock(project)?.schemaVersion).toBe(5);
     expect(
       manifest.modules.find((module) => module.name === "admin-dashboard")
         ?.appliedMigrations,
@@ -741,6 +763,42 @@ describe("applyUpdate", () => {
       "apps/web/src/routes/(app)/admin/users/+page.server.ts",
     );
     expect(summarize(planUpdate(project, REPO_TEMPLATES)).move).toBe(0);
+  });
+
+  it("moves files with their Windows line endings, edited or not", () => {
+    const project = legacyAdminProject();
+    const APP = "apps/web/src/routes/(app)";
+    const ADMIN = "apps/web/src/routes/(admin)";
+    const crlf = (path: string, edit = ""): void => {
+      const text = `${readFileSync(join(project, path), "utf8")}${edit}`;
+      writeFileSync(join(project, path), text.replaceAll("\n", "\r\n"));
+    };
+    crlf(`${APP}/+layout.svelte`, "\n<!-- local shell edit -->\n");
+    crlf(`${APP}/admin/users/+page.svelte`);
+
+    applyUpdate(project, REPO_TEMPLATES);
+    const layout = readFileSync(join(project, ADMIN, "+layout.svelte"), "utf8");
+    expect(layout).toContain("local shell edit");
+    expect(layout).toContain("AdminSidebar");
+    const users = readFileSync(join(project, ADMIN, "admin/users/+page.svelte"), "utf8");
+    for (const text of [layout, users]) expect(text).not.toMatch(/[^\r]\n/);
+  });
+
+  it("keeps the edit in a file that moves when an older lock names it as generated", () => {
+    const templates = legacyAdminTemplatesCopy();
+    const project = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: templates, targetDir: project });
+    addModule({ projectRoot: project, module: "admin-dashboard", modulesDir: join(templates, "modules") });
+    const layout = "apps/web/src/routes/(app)/+layout.svelte";
+    writeFileSync(join(project, layout), `${readFileSync(join(project, layout), "utf8")}\n<!-- local shell edit -->\n`);
+    const lock = readFilesLock(project)!;
+    lock.files[layout] = { tier: "managed", outHash: hashContent(readFileSync(join(project, layout))) };
+    writeFilesLock(project, { ...lock, schemaVersion: 4 });
+
+    // Only the files that the migration moves, so that nothing else asks for the check.
+    const onlyPaths = ["apps/web/src/routes/(admin)/admin/**"];
+    applyUpdate(project, REPO_TEMPLATES, { oldTemplatesDir: templates, onlyPaths });
+    expect(readFileSync(join(project, "apps/web/src/routes/(admin)/+layout.svelte"), "utf8")).toContain("local shell edit");
   });
 
   it("aborts the admin route migration when a destination exists", () => {
@@ -1027,7 +1085,10 @@ describe("applyUpdate", () => {
     const manifest = readManifest(dir)!;
     writeManifest(dir, { ...manifest, ownedGlobs: [...manifest.ownedGlobs, routeSkill] });
     writeFileSync(join(dir, routeSkill), "# Kept by the app\n");
-    expect(readFilesLock(dir)?.files[updateSkill]?.tier).toBe("owned");
+    const recorded = readFilesLock(dir)!;
+    expect(recorded.files[updateSkill]?.tier).toBe("owned");
+    delete recorded.files[routeSkill]!.templateHash;
+    writeFilesLock(dir, recorded);
 
     const plan = planUpdate(dir, REPO_TEMPLATES);
     const action = (path: string): string | undefined =>
@@ -1078,6 +1139,46 @@ describe("applyUpdate", () => {
     applyUpdate(dir, REPO_TEMPLATES);
     expect(readFileSync(join(dir, skill), "utf8")).toBe(edited);
     expect(readFilesLock(dir)?.files[skill]?.tier).toBe("managed");
+  });
+
+  it("merges into an owned file that a newer version manages when the lock does not name its template", () => {
+    const oldTemplates = oldTemplatesCopy();
+    const skill = ".agents/skills/podokit-deploy/SKILL.md";
+    const oldSkill = join(oldTemplates, "fullstack/dot-agents/skills/podokit-deploy/SKILL.md");
+    writeFileSync(oldSkill, readFileSync(oldSkill, "utf8").replace(/^# .*$/m, "# An earlier title"));
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: oldTemplates, targetDir: dir });
+    withoutDefaultManagedOverrides(dir);
+    const edited = `${readFileSync(join(dir, skill), "utf8")}\nLocal note.\n`;
+    writeFileSync(join(dir, skill), edited);
+    // The outHash of an owned file is the working copy's and no proof that PodoKit wrote it.
+    const lock = readFilesLock(dir)!;
+    lock.files[skill] = { tier: "owned", outHash: hashContent(edited) };
+    writeFilesLock(dir, lock);
+
+    const result = applyUpdate(dir, REPO_TEMPLATES, { oldTemplatesDir: oldTemplates });
+    expect(result.merged).toEqual([skill]);
+    expect(readFileSync(join(dir, skill), "utf8")).toContain("Local note.");
+    expect(readFileSync(join(dir, skill), "utf8")).not.toContain("An earlier title");
+  });
+
+  it("does not overwrite an ejected edit that an older lock names as the template's", () => {
+    const oldTemplates = oldTemplatesCopy();
+    const skill = ".agents/skills/podokit-deploy/SKILL.md";
+    const oldSkill = join(oldTemplates, "fullstack/dot-agents/skills/podokit-deploy/SKILL.md");
+    writeFileSync(oldSkill, readFileSync(oldSkill, "utf8").replace(/^# .*$/m, "# An earlier title"));
+    const dir = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: oldTemplates, targetDir: dir });
+    withoutDefaultManagedOverrides(dir);
+    const edited = `${readFileSync(join(dir, skill), "utf8")}\nLocal note.\n`;
+    writeFileSync(join(dir, skill), edited);
+    const lock = readFilesLock(dir)!;
+    lock.files[skill] = { tier: "owned", outHash: hashContent(edited), templateHash: hashContent(edited) };
+    writeFilesLock(dir, { ...lock, schemaVersion: 4 });
+
+    const result = applyUpdate(dir, REPO_TEMPLATES, { oldTemplatesDir: oldTemplates });
+    expect([result.merged, result.written]).toEqual([[skill], []]);
+    expect(readFileSync(join(dir, skill), "utf8")).toContain("Local note.");
   });
 
   it("promotes pristine module route loaders from owned to managed", () => {
@@ -1477,8 +1578,7 @@ describe("update preview labels", () => {
   });
 
   it("previews a merge conflict without --from, from the recorded version's templates", () => {
-    // An app adds a dependency on the line above one the template raises, as an
-    // app adding @types/archiver did when the template raised @types/bun.
+    // An app sets another version of a package that the template raises.
     const PACKAGE = "apps/api/package.json";
     const oldTemplates = templatesCopy("old-templates");
     const newTemplates = templatesCopy("new-templates");
@@ -1491,8 +1591,9 @@ describe("update preview labels", () => {
     const appPackage = join(dir, PACKAGE);
     writeFileSync(
       appPackage,
-      readFileSync(appPackage, "utf8").replace('    "@types/bun"', '    "@types/archiver": "^6.0.3",\n    "@types/bun"'),
+      readFileSync(appPackage, "utf8").replace(bun, '"@types/archiver": "^6.0.3",\n    "@types/bun": "1.2.0"'),
     );
+    const edited = readFileSync(appPackage, "utf8");
     const fetchTemplates = (version: string): PreviousTemplates => {
       expect(version).toBe("1.5.0");
       return { dir: oldTemplates, cleanup: () => undefined };
@@ -1503,14 +1604,63 @@ describe("update preview labels", () => {
 
     const preview = previewUpdate(dir, newTemplates, { fetchTemplates });
     expect(preview.mergesUnchecked).toBeUndefined();
+    const raised = JSON.parse(`{${readFileSync(join(newTemplates, "fullstack", PACKAGE), "utf8").match(bun)![0]}}`) as object;
+    const difference = `devDependencies.@types/bun: you have "1.2.0", the template has "${Object.values(raised)[0]}"`;
     expect(preview.plan.changes.find((change) => change.path === PACKAGE)).toMatchObject({
       action: "conflict",
-      note: "edited locally and the template changed; the merge leaves conflict markers to resolve",
+      note: `edited locally and the template changed the same entries; yours stay: ${difference}`,
     });
     expect(summarize(preview.plan).conflict).toBe(1);
 
     const result = applyUpdate(dir, newTemplates, { fetchTemplates });
     expect(result.conflicts).toEqual([PACKAGE]);
+    expect(result.differences).toEqual({ [PACKAGE]: [difference] });
+    expect(readFileSync(appPackage, "utf8")).toBe(edited);
+    // The template's value has been seen, so the next update leaves the owner's alone.
+    expect(previewUpdate(dir, newTemplates).plan.changes.find((change) => change.path === PACKAGE)?.action).toBe("keep");
+  });
+
+  it("keeps a package.json that is not valid JSON until it can be merged", () => {
+    const PACKAGE = "apps/api/package.json";
+    const { dir, oldTemplates, newTemplates } = scenario();
+    const template = join(newTemplates, "fullstack", PACKAGE);
+    const pkg = JSON.parse(readFileSync(template, "utf8")) as { scripts: Record<string, string> };
+    pkg.scripts.added = "true";
+    writeFileSync(template, `${JSON.stringify(pkg, null, 2)}\n`);
+    const file = join(dir, PACKAGE);
+    const whole = readFileSync(file, "utf8");
+    writeFileSync(file, `<<<<<<< current\n${whole}`);
+
+    const { kept } = applyUpdate(dir, newTemplates, { oldTemplatesDir: oldTemplates });
+    expect(kept.find(({ path }) => path === PACKAGE)?.reason).toMatch(/it is not valid JSON, so nothing was merged.*--from <dir>/);
+    expect(readFileSync(file, "utf8")).toBe(`<<<<<<< current\n${whole}`);
+
+    writeFileSync(file, whole.replace('"scripts": {', '"scripts": {\n    "mine": "true",'));
+    expect(applyUpdate(dir, newTemplates, { oldTemplatesDir: oldTemplates }).merged).toContain(PACKAGE);
+    expect((JSON.parse(readFileSync(file, "utf8")) as typeof pkg).scripts).toMatchObject({ mine: "true", added: "true" });
+  });
+
+  it("says that nothing was merged when the merge base already is the new template", () => {
+    // A project generated by another build with this CLI's version number: the
+    // installed templates are the merge base and the new version at once.
+    const { dir, oldTemplates, newTemplates } = scenario();
+    const edited = readFileSync(join(dir, MAIN), "utf8");
+
+    const preview = previewUpdate(dir, newTemplates);
+    const reason = preview.plan.changes.find((change) => change.path === MAIN)?.note;
+    expect(reason).toMatch(/nothing was merged; compare it with podo diff apps\/api\/src\/main\.ts, or pass .* --from <dir>$/);
+    expect(summarize(preview.plan)).toMatchObject({ merge: 0, conflict: 0 });
+
+    const result = applyUpdate(dir, newTemplates);
+    expect(result.merged).toEqual([]);
+    expect(result.kept).toContainEqual({ path: MAIN, reason });
+    expect(result.kept.length).toBe(summarize(preview.plan).keep);
+    expect(readFileSync(join(dir, MAIN), "utf8")).toBe(edited);
+
+    // The change is still there to merge once its previous templates are given.
+    expect(applyUpdate(dir, newTemplates, { oldTemplatesDir: oldTemplates }).merged).toEqual([MAIN]);
+    expect(readFileSync(join(dir, MAIN), "utf8")).toContain("// app header");
+    expect(readFileSync(join(dir, MAIN), "utf8")).toContain("// upstream footer");
   });
 
   it("says when the preview could not check its merges", () => {

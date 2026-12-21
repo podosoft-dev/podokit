@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
+import { relative } from "node:path";
 import type { ProviderSelections } from "@podosoft/podokit-runtime";
 import { readManifest } from "./lockfile";
 import {
@@ -18,7 +19,6 @@ import {
   parseRequiredKeys,
   parseRuntimeConfig,
   parseVerification,
-  profileDirectory,
   profilePath,
   requiredNumber,
   requiredRecord,
@@ -29,6 +29,7 @@ import {
   STABLE_SEMVER_TAG_PATTERN,
 } from "./deploy-schema";
 import { installedApiPaths, parseApiPaths } from "./api-paths";
+import { writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
 
 /**
@@ -683,8 +684,7 @@ export function initializeComposeProfile(
   };
 
   const validated = parseComposeProfile(draft);
-  mkdirSync(profileDirectory(projectRoot), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(validated, null, 2)}\n`, { flag: "wx" });
+  writeProjectFile(projectRoot, relative(projectRoot, path), `${JSON.stringify(validated, null, 2)}\n`);
   return { name, path, profile: validated };
 }
 

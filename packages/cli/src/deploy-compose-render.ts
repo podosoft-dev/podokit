@@ -18,6 +18,7 @@ import {
   shutdownDrainSeconds,
 } from "./deploy-schema";
 import { readManifest } from "./lockfile";
+import { insideProject } from "./project-files";
 import {
   resolveToolchain,
   toolchainMigrationCommand,
@@ -665,7 +666,7 @@ export function renderComposeDeployment(
   const images = resolvedImages ?? defaultComposeImages(profile, release);
   const proxyTimeouts = readAppProxyTimeouts(projectRoot);
   const effectiveStateDigest = stateDigest ?? rolloutStateDigest(profile, {}, proxyTimeouts);
-  const root = join(resolve(projectRoot), ".podokit", "runtime", "deploy", profileName);
+  const root = insideProject(resolve(projectRoot), `.podokit/runtime/deploy/${profileName}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
   const toolchain = readManifest(projectRoot)?.toolchain ?? resolveToolchain();

@@ -105,7 +105,7 @@ The API container applies pending migrations itself before every start:
 listens. Compose Watch restarts the API container whenever a file under
 `apps/api/src` changes, so a migration that arrives with a pull or a rebase
 reaches the development database before a request needs it, and so does a module
-you just added. The log names what ran (`Applied 1 migrations: ...`) and how long
+you just added. The log names what ran (`Applied 1 migration: ...`) and how long
 it took; when the auth schema itself is pending, Better Auth first reports a
 schema mismatch as the API loads, and the following lines show it created; with nothing pending it adds about 0.7 s to a restart. A failing
 migration does not stop the API: the error stays in `podo dev logs api`,
@@ -442,10 +442,10 @@ primitives by hand, whether the table is on a page or inside a dialog/modal, and
 even when the row count is small enough that pagination rarely shows. The users
 page is the reference implementation.
 
-The pagination lives **inside the table footer** (`<Table.Footer>` / `tfoot`) —
-`DataTable` renders `TablePagination` in a footer cell so the pager is bounded by
-the table top-to-bottom. Never place a pagination control in a sibling element
-below the table. Pass `perPage={0}` if a table genuinely needs no footer.
+The pagination lives **inside the table's frame**: `DataTable` renders
+`TablePagination` as the last line of the bordered box, below the part that scrolls
+sideways, so the page buttons stay in view on a phone. Never place a pagination control
+of your own below the table. Pass `perPage={0}` if a table genuinely needs no footer.
 
 Sortable headers are the default: give every data column `sortable: true` (only
 action/status-style columns stay non-sortable), and supply a `value` accessor for
@@ -497,8 +497,8 @@ still applies the same class when a snippet wants it. Below `md` cells wrap, so 
 table never scrolls sideways on a phone; repeat the values a phone hides inside
 the row or its menu (docs/design.md, "Lists"). Existing one-argument row snippets remain valid when no
 responsive column behavior is needed. Give each table an `ariaLabel` when a
-page or dialog can contain more than one table; tests should scope pagination
-and row assertions to that table.
+page or dialog can contain more than one table; tests should scope row assertions to
+that table, and pagination to the `[data-slot="data-table"]` frame around it.
 
 Give every data column an `icon`, a Lucide component drawn before the label the
 way Notion marks a property's type: 14 pixels and muted, the size of the sort
@@ -562,8 +562,8 @@ Two modes:
   pages load (`#lib/audit-log.ts` keeps the cursor for each page), and only the
   column the cursor follows (time) can sort.
 
-Pagination is handled inside the table's `tfoot` via `TablePagination`; don't add
-a separate pager outside the table.
+`DataTable` draws the pagination itself, via `TablePagination`; don't add a separate
+pager outside the table.
 
 ## Mobile safe areas
 

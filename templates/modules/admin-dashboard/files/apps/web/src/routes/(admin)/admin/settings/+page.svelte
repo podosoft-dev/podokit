@@ -1,5 +1,6 @@
 <script lang="ts">
   import PageHeader from "#lib/components/page-header.svelte";
+  import InfoHint, { focusPastHint } from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
   import PaletteIcon from "@lucide/svelte/icons/palette";
@@ -267,10 +268,10 @@
     flagCard("oidcProvider", i18n.t.settings.oidcProvider, i18n.t.settings.oidcProviderDesc),
   ]);
   const sections = $derived([
-    { icon: LogInIcon, title: i18n.t.settings.signInTitle, subtitle: i18n.t.settings.signInSubtitle, items: signInMethods },
-    { icon: MailIcon, title: i18n.t.settings.emailTitle, subtitle: i18n.t.settings.emailSubtitle, items: emailSettings },
-    { icon: ShieldIcon, title: i18n.t.settings.securityTitle, subtitle: i18n.t.settings.securitySubtitle, items: security },
-    { icon: PuzzleIcon, title: i18n.t.settings.advancedTitle, subtitle: i18n.t.settings.advancedSubtitle, items: advanced },
+    { icon: LogInIcon, title: i18n.t.settings.signInTitle, items: signInMethods },
+    { icon: MailIcon, title: i18n.t.settings.emailTitle, items: emailSettings },
+    { icon: ShieldIcon, title: i18n.t.settings.securityTitle, items: security },
+    { icon: PuzzleIcon, title: i18n.t.settings.advancedTitle, items: advanced },
   ]);
 </script>
 
@@ -302,7 +303,7 @@
 
 <div class="flex flex-col gap-6">
   <Tabs.Root value="general">
-    <PageHeader title={i18n.t.settings.title} description={i18n.t.settings.subtitle}>
+    <PageHeader title={i18n.t.settings.title}>
       {#snippet tabs()}
     <Tabs.List class="h-auto max-w-full flex-wrap justify-start">
       <Tabs.Trigger value="general"><LabelIcon icon={SlidersHorizontalIcon} />{i18n.t.general.tab}</Tabs.Trigger>
@@ -326,10 +327,7 @@
     <Tabs.Content value="auth" class="mt-6 flex flex-col gap-6">
       {#each sections as section (section.title)}
         <section class="flex flex-col gap-3">
-          <div>
-            <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={section.icon} size="section" />{section.title}</h2>
-            <p class="text-muted-foreground text-sm">{section.subtitle}</p>
-          </div>
+          <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={section.icon} size="section" />{section.title}</h2>
           <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {#each section.items as item (item.key)}
               {@render card(item)}
@@ -349,10 +347,13 @@
 
 <!-- Social login: manage every provider (list ⇄ add/edit form) in one dialog -->
 <Dialog.Root open={openDialog === "social"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
-  <Dialog.Content>
+  <Dialog.Content onOpenAutoFocus={focusPastHint}>
     <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Link2} /> {i18n.t.settings.socialTitle}</Dialog.Title>
-      <Dialog.Description>{socialView === "list" ? i18n.t.settings.socialSubtitle : i18n.t.settings.socialDialogDesc}</Dialog.Description>
+      <div class="flex min-w-0 items-center gap-1">
+        <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Link2} /> {i18n.t.settings.socialTitle}</Dialog.Title>
+        {#if socialView === "list"}<InfoHint label={i18n.t.settings.socialTitle} text={i18n.t.settings.socialSubtitle} />{/if}
+      </div>
+      {#if socialView !== "list"}<Dialog.Description>{i18n.t.settings.socialDialogDesc}</Dialog.Description>{/if}
     </Dialog.Header>
 
     {#if socialView === "list"}
@@ -411,10 +412,12 @@
 
 <!-- Sliding session expiration — enforced by better-auth and mirrored by the browser timer. -->
 <Dialog.Root open={openDialog === "sessionIdle"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
-  <Dialog.Content>
+  <Dialog.Content onOpenAutoFocus={focusPastHint}>
     <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Timer} /> {i18n.t.settings.autoLogout}</Dialog.Title>
-      <Dialog.Description>{i18n.t.settings.autoLogoutDialogDesc}</Dialog.Description>
+      <div class="flex min-w-0 items-center gap-1">
+        <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Timer} /> {i18n.t.settings.autoLogout}</Dialog.Title>
+        <InfoHint label={i18n.t.settings.autoLogout} text={i18n.t.settings.autoLogoutDialogDesc} />
+      </div>
     </Dialog.Header>
     <div class="flex flex-col gap-2">
       <Label for="session-idle-timeout">{i18n.t.settings.autoLogoutField}</Label>
@@ -437,10 +440,12 @@
 
 <!-- SMTP (email delivery) dialog — reached from the email-verification card -->
 <Dialog.Root open={openDialog === "smtp"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
-  <Dialog.Content>
+  <Dialog.Content onOpenAutoFocus={focusPastHint}>
     <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Mail} /> {i18n.t.settings.smtpTitle}</Dialog.Title>
-      <Dialog.Description>{i18n.t.settings.smtpSubtitle}</Dialog.Description>
+      <div class="flex min-w-0 items-center gap-1">
+        <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Mail} /> {i18n.t.settings.smtpTitle}</Dialog.Title>
+        <InfoHint label={i18n.t.settings.smtpTitle} text={i18n.t.settings.smtpSubtitle} />
+      </div>
     </Dialog.Header>
     <div class="flex flex-col gap-3">
       <label class="flex items-center justify-between gap-3 text-sm font-medium">{i18n.t.settings.smtpEnabled}<Switch aria-label={i18n.t.settings.smtpEnabled} bind:checked={smtp.enabled} /></label>

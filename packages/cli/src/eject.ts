@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { mergeOwnedGlobs, readFilesLock, readManifest, writeFilesLock, writeManifest } from "./lockfile";
 import { NotAProjectError } from "./inspect";
+import { asOneChange } from "./project-files";
 
 /**
  * Take ownership of PodoKit-managed files: flip their lock tier to `owned` so
@@ -15,6 +16,10 @@ export interface EjectResult {
 }
 
 export function eject(projectRoot: string, paths: string[]): EjectResult {
+  return asOneChange(projectRoot, `podo eject ${paths.join(" ")}`, () => ejectPaths(projectRoot, paths));
+}
+
+function ejectPaths(projectRoot: string, paths: string[]): EjectResult {
   const lock = readFilesLock(projectRoot);
   if (!lock) throw new NotAProjectError();
   const result: EjectResult = { ejected: [], unknown: [] };
@@ -32,10 +37,10 @@ export function eject(projectRoot: string, paths: string[]): EjectResult {
     }
   }
   if (result.ejected.length) {
-    writeFilesLock(projectRoot, lock);
     // Persist ejected paths into the manifest's ownedGlobs so they stay owned
     // across the next add/update, which rebuilds every tier from ownedGlobs.
     const manifest = readManifest(projectRoot);
+    writeFilesLock(projectRoot, lock);
     if (manifest) {
       manifest.ownedGlobs = mergeOwnedGlobs(manifest.ownedGlobs, result.ejected);
       writeManifest(projectRoot, manifest);

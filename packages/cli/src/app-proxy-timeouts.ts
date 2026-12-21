@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readFilesLock } from "./lockfile";
 
 /**
  * The application's own `/api` proxy deadlines, read for deployment.
@@ -167,10 +168,48 @@ export function parseAppProxyTimeouts(source: string): AppProxyTimeout[] {
   return entries;
 }
 
-/** Reads the application's deadlines; an app without the module has none. */
+const WEB_SERVER_DIRECTORY = "apps/web/src/lib/server";
+
+/**
+ * Whether the project has the web module: the SvelteKit server that proxies
+ * `/api`, found by its server directory on disk or by the files PodoKit locked
+ * there. A project that only records the web server's files, without the
+ * source, has it too: its deployment still runs that server.
+ */
+function hasWebModule(projectRoot: string): boolean {
+  if (existsSync(join(projectRoot, WEB_SERVER_DIRECTORY))) return true;
+  return Object.keys(readFilesLock(projectRoot)?.files ?? {}).some((path) => path.startsWith(`${WEB_SERVER_DIRECTORY}/`));
+}
+
+/**
+ * Whether the project's web server was generated before the file existed, by
+ * PodoKit 1.4.2 or older: its `/api` proxy is there and does not load the file.
+ */
+function webServerHasNoDeadlines(projectRoot: string): boolean {
+  const proxy = join(projectRoot, WEB_SERVER_DIRECTORY, "backend-proxy.ts");
+  return existsSync(proxy) && !/["']\.\/proxy-timeouts(?:\.[jt]s)?["']/.test(readFileSync(proxy, "utf8"));
+}
+
+/**
+ * Reads the application's deadlines. A project without the web module has none,
+ * and neither has one whose web server does not know them yet. When the server
+ * loads the file and it is missing, the deadlines are unknown, and answering
+ * "none" would render idle timeouts of 35 seconds that a route with a longer wait
+ * makes the web server refuse to start with: that is an error.
+ */
 export function readAppProxyTimeouts(projectRoot: string): AppProxyTimeouts {
   const path = join(projectRoot, APP_PROXY_TIMEOUTS_PATH);
-  if (!existsSync(path)) return NO_APP_PROXY_TIMEOUTS;
+  if (!existsSync(path)) {
+    if (!hasWebModule(projectRoot) || webServerHasNoDeadlines(projectRoot)) return NO_APP_PROXY_TIMEOUTS;
+    return {
+      error:
+        `${APP_PROXY_TIMEOUTS_PATH} is missing, so the application's /api proxy deadlines are unknown and the idle timeouts ` +
+        "cannot be derived from them. Run the command in the project's own folder with its source, restore the file " +
+        `(the application owns it; podo diff ${APP_PROXY_TIMEOUTS_PATH} shows the template's version, and podo update adds it ` +
+        "to a project that was generated before the file existed), or set " +
+        "CONNECTION_IDLE_TIMEOUT and API_IDLE_TIMEOUT in runtimeConfig yourself.",
+    };
+  }
   try {
     return { entries: parseAppProxyTimeouts(readFileSync(path, "utf8")) };
   } catch (error) {

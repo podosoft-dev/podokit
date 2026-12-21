@@ -117,9 +117,9 @@ export function insertAtMarker(content: string, marker: string, text: string): s
 
 /**
  * Remove the first line or contiguous line block equal to `text` (each line
- * trimmed), the inverse of {@link insertAtMarker}. No-op if the block is absent
- * (idempotent). Used by `podo remove` and by update when recomputing a region
- * from scratch.
+ * trimmed), with the blank lines that `text` ends in: the inverse of
+ * {@link insertAtMarker}. No-op if the block is absent (idempotent). Used by
+ * `podo remove` and by update when recomputing a region from scratch.
  */
 export function removeAtMarker(content: string, text: string): string {
   const needle = text
@@ -131,7 +131,11 @@ export function removeAtMarker(content: string, text: string): string {
     needle.every((line, offset) => lines[start + offset]?.trim() === line),
   );
   if (index === -1) return content;
-  lines.splice(index, needle.length);
+  const blankLines = text.slice(text.trimEnd().length).split("\n").length - 1;
+  let end = index + needle.length;
+  const last = Math.min(end + blankLines, lines.length - 1);
+  while (end < last && lines[end]!.trim() === "") end += 1;
+  lines.splice(index, end - index);
   return lines.join("\n");
 }
 

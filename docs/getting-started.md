@@ -40,7 +40,8 @@ Local cache, events, files, and jobs are designed for one API process.
 services. Cache, object storage, events, and jobs become available when a feature
 needs them or you apply their provider. Only the database has a creation flag:
 `--database postgres|sqlite`. The CLI does not prompt for all infrastructure
-choices, and there are no `--cache` or `--storage` creation flags.
+choices, and there are no `--cache` or `--storage` creation flags. Every `podo`
+command stops at an option it does not have before it writes anything.
 
 ## Default server setup
 

@@ -1,14 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import type { VfsTree } from "@podosoft/podokit-template-engine";
 import {
@@ -16,7 +6,9 @@ import {
   resolveModule,
   type ModuleMigration,
 } from "./add";
-import type { FilesLock, ManifestModule, Tier } from "./lockfile";
+import { hashFile, keepLineEndings, utf8Text, withLineFeeds } from "./file-content";
+import { recordedTemplateHash, type FilesLock, type ManifestModule, type Tier } from "./lockfile";
+import { readProjectFile, removeEmptyFolders, removeProjectFile, writeProjectFile } from "./project-files";
 
 export interface PendingModuleMigration {
   module: string;
@@ -97,7 +89,12 @@ function transformedContent(
   for (const { module, migration } of pending) {
     for (const replacement of migration.replacements ?? []) {
       if (replacement.path !== path) continue;
-      text ??= content.toString("utf8");
+      const source = utf8Text(content);
+      if (source === null) {
+        conflicts.push(`${module}:${migration.id} cannot change ${replacement.path}, which is not UTF-8 text`);
+        continue;
+      }
+      text ??= withLineFeeds(source);
       const currentCount = occurrences(text, replacement.from);
       if (currentCount === replacement.expected) {
         text = text.split(replacement.from).join(replacement.to);
@@ -111,7 +108,7 @@ function transformedContent(
       );
     }
   }
-  return text === null ? content : Buffer.from(text);
+  return text === null ? content : Buffer.from(keepLineEndings(text, content) as string);
 }
 
 function matchesPathOrChild(path: string, prefix: string): boolean {
@@ -206,12 +203,12 @@ export function planModuleMigrations(
   }
 
   const moves: PlannedPathMove[] = candidates.map((candidate) => {
-    const sourceContent = readFileSync(join(projectRoot, candidate.from));
+    const sourceContent = readProjectFile(projectRoot, candidate.from);
     const locked = lock.files[candidate.from];
     const targetContent = treeBuffer(targetTree, candidate.to);
     const content =
-      locked && locked.outHash === hashBuffer(sourceContent) && targetContent
-        ? targetContent
+      targetContent && hashFile(sourceContent) === recordedTemplateHash(locked)
+        ? Buffer.from(keepLineEndings(targetContent, sourceContent) as string)
         : transformedContent(candidate.to, sourceContent, pending, conflicts);
     return { ...candidate, content };
   });
@@ -223,7 +220,7 @@ export function planModuleMigrations(
       if (!existsSync(target)) continue;
       transformedContent(
         replacement.path,
-        readFileSync(target),
+        readProjectFile(projectRoot, replacement.path),
         [{ module, migration }],
         conflicts,
       );
@@ -231,22 +228,6 @@ export function planModuleMigrations(
   }
 
   return { pending, moves, conflicts: [...new Set(conflicts)] };
-}
-
-function hashBuffer(content: Buffer): string {
-  return `sha256:${createHash("sha256").update(content).digest("hex")}`;
-}
-
-function pruneEmptyDirectories(projectRoot: string, relative: string): void {
-  let current = relative;
-  while (current && current !== "." && current !== "/") {
-    try {
-      rmdirSync(join(projectRoot, current));
-    } catch {
-      return;
-    }
-    current = dirname(current);
-  }
 }
 
 export function applyModuleMigrations(
@@ -267,7 +248,7 @@ export function applyModuleMigrations(
         replacement.path,
         transformedContent(
           replacement.path,
-          readFileSync(target),
+          readProjectFile(projectRoot, replacement.path),
           [{ module, migration }],
           [],
         ),
@@ -276,16 +257,15 @@ export function applyModuleMigrations(
   }
 
   for (const move of plan.moves) {
-    mkdirSync(dirname(join(projectRoot, move.to)), { recursive: true });
-    writeFileSync(join(projectRoot, move.to), replacementByPath.get(move.to) ?? move.content);
-    rmSync(join(projectRoot, move.from));
-    pruneEmptyDirectories(projectRoot, dirname(move.from));
+    writeProjectFile(projectRoot, move.to, replacementByPath.get(move.to) ?? move.content);
+    removeProjectFile(projectRoot, move.from);
+    removeEmptyFolders(projectRoot, dirname(move.from));
     moved.push({ from: move.from, to: move.to });
   }
 
   for (const [path, content] of replacementByPath) {
     if (plan.moves.some((move) => move.to === path)) continue;
-    writeFileSync(join(projectRoot, path), content);
+    writeProjectFile(projectRoot, path, content);
   }
   return moved;
 }

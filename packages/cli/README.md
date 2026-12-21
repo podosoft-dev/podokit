@@ -80,7 +80,7 @@ on restart; files and the database-backed local jobs persist.
 | Command | Purpose |
 | --- | --- |
 | `podo create <name>` | Create a Bun project from `fullstack`, `todo`, or `base`. |
-| `podo add <module>` | Add a composable feature module. |
+| `podo add <module>` | Add a composable feature module; your edits are merged, or nothing is written. |
 | `podo remove <module>` | Remove a module conservatively. |
 | `podo provider list` | Show active database, cache, object storage, event, and job providers. |
 | `podo provider set <capability> <provider> [--apply]` | Preview or apply one provider change. |

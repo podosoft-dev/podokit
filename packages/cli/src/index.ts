@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { parseArgs, type ParsedArgs } from "./args";
 import { create, assertValidName } from "./create";
 import { resolveCreateOptions, type Ask } from "./prompt";
 import { templateListText } from "./templates";
@@ -8,25 +9,22 @@ import { addModule, listModules } from "./add";
 import { removeModule } from "./remove";
 import { status, diff, doctor } from "./inspect";
 import {
-  addedModuleReason,
-  describeDowngrades,
+  describeFalseRecords,
   describeRetiredDeploymentKeys,
+  describeUnavailableModules,
   applyUpdate,
   previewUpdate,
   retiredDeploymentKeys,
-  summarize,
-  upstreamChanges,
-  type UpdatePlan,
 } from "./update";
+import { describeUpdatePreview } from "./update-report";
 import { eject } from "./eject";
-import { restore, templateDiff } from "./template-files";
+import { restore, templateDiff, type TemplateFileDiff } from "./template-files";
 import { runDevCommand } from "./dev";
 import {
   addLocale,
   listLocales,
   setLocaleEnabled,
   validateLocale,
-  type LocaleDirection,
 } from "./locale";
 import {
   applyDeployment,
@@ -44,7 +42,6 @@ import {
 } from "./deploy-profile";
 import { renderDeployment } from "./deploy-render";
 import {
-  DEPLOY_DRIVERS,
   loadComposeProfile,
   readDeploymentDriver,
   type DeployDriver,
@@ -64,7 +61,10 @@ import {
 } from "./deploy-compose";
 import { revertComposeSync, syncComposeDeployment } from "./deploy-compose-sync";
 import { applyProviderChange, listProviders, planProviderChange } from "./provider";
+import { describeUnfinished } from "./project-files";
 import { describeApiPaths, type ApiPathResult } from "./module-api-paths";
+import { podokitVersion } from "./lockfile";
+import { ignoreClosedPipe } from "./quiet-pipe";
 
 const HELP = `podo — PodoKit project generator
 
@@ -100,10 +100,15 @@ Options:
   --cluster-fingerprint <sha256:...>  Expected cluster fingerprint (auto-detected if omitted)
   --host <hostname>        Public hostname for profile initialization
   --json                   Emit machine-readable JSON when supported
+  --from <dir>   Previous version's templates, for the merges of podo update
   --adopt        Adopt colliding paths explicitly declared managed by a module
   --no-ai        Skip AI agent guidance (AGENTS.md, CLAUDE.md, editor rules)
   -y, --yes      Skip prompts and accept defaults
   -h, --help     Show this help
+  --version      Show the version of this CLI
+
+A command stops at an option it does not have, before it writes anything. Every
+word after podo dev <action> goes to docker compose.
 
 Templates:
 ${templateListText()}
@@ -147,158 +152,16 @@ code its image tag does not describe until the next apply recreates the containe
 It never runs migrations and refuses when runtime dependencies have changed.
 `;
 
-interface ParsedArgs {
-  command?: string;
-  name?: string;
-  template?: string;
-  dir?: string;
-  pm?: string;
-  runtime?: string;
-  database?: string;
-  from?: string;
-  apply: boolean;
-  adopt: boolean;
-  yes: boolean;
-  help: boolean;
-  ai: boolean;
-  positionals: string[];
-  localeName?: string;
-  localeDirection?: LocaleDirection;
-  profile?: string;
-  release?: string;
-  confirm?: string;
-  revision?: number;
-  context?: string;
-  clusterFingerprint?: string;
-  endpointFingerprint?: string;
-  driver?: DeployDriver;
-  secretsDir?: string;
-  host?: string;
-  json: boolean;
-  build: boolean;
-  clean: boolean;
-  revert: boolean;
-}
-
-export function parseArgs(argv: string[]): ParsedArgs {
-  const parsed: ParsedArgs = {
-    help: false,
-    yes: false,
-    apply: false,
-    adopt: false,
-    ai: true,
-    json: false,
-    build: false,
-    clean: false,
-    revert: false,
-    positionals: [],
-  };
-  const positionals: string[] = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "-h" || arg === "--help") {
-      parsed.help = true;
-    } else if (arg === "-y" || arg === "--yes") {
-      parsed.yes = true;
-    } else if (arg === "--no-ai") {
-      parsed.ai = false;
-    } else if (arg === "--apply") {
-      parsed.apply = true;
-    } else if (arg === "--adopt") {
-      parsed.adopt = true;
-    } else if (arg === "--template") {
-      parsed.template = argv[++i];
-    } else if (arg === "--dir") {
-      parsed.dir = argv[++i];
-    } else if (arg === "--from") {
-      parsed.from = argv[++i];
-    } else if (arg === "--pm") {
-      parsed.pm = argv[++i];
-    } else if (arg === "--runtime") {
-      parsed.runtime = argv[++i];
-    } else if (arg === "--database") {
-      parsed.database = argv[++i];
-    } else if (arg === "--name") {
-      parsed.localeName = argv[++i];
-    } else if (arg === "--direction") {
-      const direction = argv[++i];
-      if (direction !== "ltr" && direction !== "rtl") {
-        throw new Error('--direction must be either "ltr" or "rtl".');
-      }
-      parsed.localeDirection = direction;
-    } else if (arg === "--profile") {
-      parsed.profile = argv[++i];
-    } else if (arg === "--release") {
-      parsed.release = argv[++i];
-    } else if (arg === "--confirm") {
-      parsed.confirm = argv[++i];
-    } else if (arg === "--revision") {
-      const revision = Number(argv[++i]);
-      if (!Number.isInteger(revision) || revision < 1) {
-        throw new Error("--revision must be a positive integer.");
-      }
-      parsed.revision = revision;
-    } else if (arg === "--context") {
-      parsed.context = argv[++i];
-    } else if (arg === "--cluster-fingerprint") {
-      parsed.clusterFingerprint = argv[++i];
-    } else if (arg === "--endpoint-fingerprint") {
-      parsed.endpointFingerprint = argv[++i];
-    } else if (arg === "--driver") {
-      const driver = argv[++i];
-      if (driver !== "kubernetes-helm" && driver !== "docker-compose") {
-        throw new Error(`--driver must be one of: ${DEPLOY_DRIVERS.join(", ")}.`);
-      }
-      parsed.driver = driver;
-    } else if (arg === "--secrets-dir") {
-      parsed.secretsDir = argv[++i];
-    } else if (arg === "--host") {
-      parsed.host = argv[++i];
-    } else if (arg === "--json") {
-      parsed.json = true;
-    } else if (arg === "--build") {
-      parsed.build = true;
-    } else if (arg === "--clean") {
-      parsed.clean = true;
-    } else if (arg === "--revert") {
-      parsed.revert = true;
-    } else if (arg !== undefined && !arg.startsWith("-")) {
-      positionals.push(arg);
-    }
-  }
-  parsed.command = positionals[0];
-  parsed.name = positionals[1];
-  parsed.positionals = positionals;
-  return parsed;
-}
-
-/** Explain owned files whose template changed, with the upstream diff when the previous templates are given. */
-function writeOwnedTemplateNotes(plan: UpdatePlan, templatesDir: string, from?: string): void {
-  if (plan.changes.some((change) => change.action === "review")) {
-    if (from) {
-      process.stdout.write("\nTemplate changes to files you own (not applied):\n");
-      for (const change of upstreamChanges(process.cwd(), templatesDir, plan, from)) {
-        process.stdout.write(change.diff || `${change.path}: new in this version's template.\n`);
-      }
-    } else {
-      process.stdout.write(
-        "\nreview: the template changed for a file you own. podo update never writes it; " +
-          "podo diff <path> compares it with the new template, and --from <previous templates> shows what changed upstream.\n",
-      );
-    }
-  }
-  if (plan.ownedWithoutTemplate.length) {
-    process.stdout.write(
-      `\n${plan.ownedWithoutTemplate.length} owned file(s) marked "differs from this version's template" come from a lock ` +
-        "that does not record their template, so podo cannot tell a template change from your own edit. podo diff <path> " +
-        "shows the difference; applying this update records the template so the next update reports only real template changes.\n",
-    );
-  }
-}
-
 function writeApiPaths(heading: string, result: ApiPathResult, verb: "add" | "remove"): void {
   const lines = describeApiPaths(result, verb);
   if (lines.length) process.stdout.write(`\n${heading}\n${lines.join("\n")}\n`);
+}
+
+/** What `podo diff` says about a file that the template generates and the project does not have. */
+function describeMissing({ path, tier, restorable, diff }: TemplateFileDiff): string {
+  if (restorable) return `${path} (${tier ?? "managed"}): missing; podo restore ${path} writes the template's version.\n`;
+  const how = diff ? `; podo diff ${path} | git apply writes the template's version` : "";
+  return `${path} (owned): missing. It is yours: get it back from version control${how}.\n${diff}`;
 }
 
 function fail(message: string): never {
@@ -313,7 +176,7 @@ function fail(message: string): never {
  */
 async function runComposeDeploy(
   action: string,
-  args: ReturnType<typeof parseArgs>,
+  args: ParsedArgs,
   profileName: string,
 ): Promise<void> {
   const cwd = process.cwd();
@@ -441,13 +304,26 @@ async function runComposeDeploy(
 }
 
 async function main(argv: string[]): Promise<void> {
-  const args = parseArgs(argv);
+  let args: ParsedArgs;
+  try {
+    args = parseArgs(argv);
+  } catch (err) {
+    fail((err as Error).message);
+  }
 
+  if (args.version) {
+    process.stdout.write(`${podokitVersion()}\n`);
+    return;
+  }
   if (args.help || !args.command) {
     process.stdout.write(args.help && args.command === "deploy" ? DEPLOY_HELP : HELP);
     return;
   }
   const modulesDir = join(__dirname, "templates", "modules");
+
+  if (!args.apply && !["add", "remove", "eject", "restore"].includes(args.command)) {
+    process.stderr.write(describeUnfinished(process.cwd()));
+  }
 
   if (args.command === "provider") {
     const action = args.positionals[1] ?? "list";
@@ -514,9 +390,19 @@ async function main(argv: string[]): Promise<void> {
           `\nPreserved app-owned presentation file(s):\n${result.preserved.map((file) => `  ${file}`).join("\n")}\n`,
         );
       }
+      if (result.merged.length) {
+        process.stdout.write(
+          "\nThe module replaces these files, and your edits are merged into its version; check them:\n" +
+            `${result.merged.map((file) => `  ${file}`).join("\n")}\n`,
+        );
+      }
+      if (result.keptValues.length) {
+        process.stdout.write(`\nKept as you set it:\n${result.keptValues.map((value) => `  ${value}`).join("\n")}\n`);
+      }
       if (result.adopted.length) {
         process.stdout.write(
-          `\nAdopted as module-managed file(s):\n${result.adopted.map((file) => `  ${file}`).join("\n")}\n`,
+          "\nAdopted as module-managed file(s); the module's version replaced what they held:\n" +
+            `${result.adopted.map((file) => `  ${file}`).join("\n")}\n`,
         );
       }
       writeApiPaths(
@@ -546,7 +432,15 @@ async function main(argv: string[]): Promise<void> {
       );
       if (result.keptShared.length) {
         process.stdout.write(
-          `\nKept (shared with another module): ${result.keptShared.join(", ")}\n`,
+          `\nKept (the template or another module has them too): ${result.keptShared.join(", ")}\n`,
+        );
+      }
+      if (result.handedBack.length) {
+        process.stdout.write(
+          "\nBack to the version without the module:\n" +
+            result.handedBack
+              .map((file) => `  ${file}${result.merged.includes(file) ? " (your edits are merged into it; check it)" : ""}\n`)
+              .join(""),
         );
       }
       if (result.keptEdited.length) {
@@ -554,6 +448,12 @@ async function main(argv: string[]): Promise<void> {
           `\nKept (you edited these — delete manually if you want them gone):\n` +
             result.keptEdited.map((f) => `  ${f}`).join("\n") +
             "\n",
+        );
+      }
+      if (result.keptEntries.length) {
+        process.stdout.write(
+          "\nKept in package.json (take them out yourself if nothing needs them):\n" +
+            result.keptEntries.map((entry) => `  ${entry.file}: ${entry.name} (${entry.reason})\n`).join(""),
         );
       }
       writeApiPaths("Direct API paths:", result.apiPaths, "remove");
@@ -600,7 +500,7 @@ async function main(argv: string[]): Promise<void> {
           if (file.status === "not-generated") {
             process.stdout.write(`${file.path}: PodoKit does not generate this file.\n`);
           } else if (file.status === "missing") {
-            process.stdout.write(`${file.path}${tier}: missing; podo restore ${file.path} writes the template's version.\n`);
+            process.stdout.write(describeMissing(file));
           } else if (file.status === "same") {
             process.stdout.write(`${file.path}${tier}: same as the template.\n`);
           } else if (file.binary) {
@@ -649,7 +549,7 @@ async function main(argv: string[]): Promise<void> {
 
   if (args.command === "dev") {
     try {
-      await runDevCommand(process.cwd(), args.name, argv.slice(2));
+      await runDevCommand(process.cwd(), args.name, args.devArgs);
     } catch (err) {
       fail((err as Error).message);
     }
@@ -857,12 +757,24 @@ async function main(argv: string[]): Promise<void> {
             `${result.kept.length} kept.\n`,
         );
         writeApiPaths("Direct API paths:", result.apiPaths, "add");
+        process.stdout.write(describeFalseRecords(result.falseRecords));
+        process.stdout.write(describeUnavailableModules(result.unavailableModules));
         const retiredKeys = describeRetiredDeploymentKeys(retiredDeploymentKeys(process.cwd()));
         if (retiredKeys) process.stdout.write(`\n${retiredKeys}`);
+        if (result.writtenAgain.length) {
+          process.stdout.write(
+            "\nThese files are back. You had deleted or moved them, and PodoKit manages them. " +
+              "To keep one away, run podo eject <path> and delete it after that:\n" +
+              result.writtenAgain.map((path) => `  ${path}`).join("\n") +
+              "\n",
+          );
+        }
         if (result.conflicts.length) {
           process.stdout.write(
             "\nResolve the following, then commit:\n" +
-              result.conflicts.map((f) => `  ${f}`).join("\n") +
+              result.conflicts
+                .flatMap((path) => [`  ${path}`, ...(result.differences[path] ?? []).map((line) => `    ${line}`)])
+                .join("\n") +
               "\n",
           );
         }
@@ -883,51 +795,8 @@ async function main(argv: string[]): Promise<void> {
         }
         return;
       }
-      const { plan, mergesUnchecked } = previewUpdate(process.cwd(), templatesDir, { oldTemplatesDir: args.from });
-      const counts = summarize(plan);
-      const shown = plan.changes.filter((c) => c.action !== "up-to-date" && c.action !== "skip");
-      process.stdout.write(
-        `podo update ${plan.fromVersion} -> ${plan.toVersion}  (template: ${plan.template}; modules: ${plan.modules.join(", ") || "none"})\n\n`,
-      );
-      if (plan.moduleDowngrades.length) {
-        process.stdout.write(
-          "WARN older external modules are installed than this project applied:\n" +
-            `${describeDowngrades(plan.moduleDowngrades)}\n` +
-            "--apply refuses until you install the recorded versions; the plan below would downgrade them.\n\n",
-        );
-      }
-      if (plan.addedModules.length) {
-        process.stdout.write(
-          "Modules to add:\n" +
-            plan.addedModules.map((module) => `  ${module.name}  (${addedModuleReason(module)})`).join("\n") +
-            "\n\n",
-        );
-      }
-      const apiPathLines = describeApiPaths(plan.apiPaths, "add");
-      if (apiPathLines.length) {
-        process.stdout.write(`Direct API paths to add:\n${apiPathLines.join("\n")}\n\n`);
-      }
-      if (!shown.length && !plan.apiPaths.changed.length) {
-        process.stdout.write("Everything is up to date.\n");
-      } else {
-        for (const c of shown) {
-          const path = c.fromPath ? `${c.fromPath} -> ${c.path}` : c.path;
-          process.stdout.write(`  ${c.action.padEnd(9)} ${path}  (${c.note})\n`);
-        }
-        process.stdout.write(
-          `${shown.length ? "\n" : ""}${counts.update} update, ${counts.add} add, ${counts.move} move, ` +
-            `${counts.remove} remove, ${counts.merge} merge, ${counts.conflict} conflict, ` +
-            `${counts.keep} keep, ${counts.review} review. ` +
-            `Dry-run — nothing was written. Re-run with --apply to write.\n` +
-            (mergesUnchecked
-              ? `WARN the ${counts.merge} merge(s) were not checked, so --apply may still leave conflict markers in them: ` +
-                `${mergesUnchecked}\nPass the ${plan.fromVersion} templates with --from <dir> to check them.\n`
-              : ""),
-        );
-      }
-      writeOwnedTemplateNotes(plan, templatesDir, args.from);
-      const retiredKeys = describeRetiredDeploymentKeys(retiredDeploymentKeys(process.cwd()));
-      if (retiredKeys) process.stdout.write(`\n${retiredKeys}`);
+      const preview = previewUpdate(process.cwd(), templatesDir, { oldTemplatesDir: args.from });
+      process.stdout.write(describeUpdatePreview(process.cwd(), preview));
     } catch (err) {
       fail((err as Error).message);
     }
@@ -1024,4 +893,5 @@ async function main(argv: string[]): Promise<void> {
   }
 }
 
+ignoreClosedPipe(process.stdout, process.stderr);
 void main(process.argv.slice(2));

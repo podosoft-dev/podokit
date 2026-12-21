@@ -359,11 +359,19 @@ async function main() {
   });
 
   step("migrate auth and app tables from compiled output");
-  const migration = spawnSync("bun", ["run", "--cwd", "apps/api", "migrate:all"], { cwd: target, env: pgEnv, encoding: "utf8" });
-  process.stdout.write(migration.stdout ?? "");
-  process.stderr.write(migration.stderr ?? "");
-  if (migration.status !== 0) throw new Error(`migrate:all exited with status ${migration.status}`);
-  assertCleanMigrationOutput(`${migration.stdout}${migration.stderr}`);
+  // Two at once, as overlapping deployments start them: one has to wait for the other.
+  const migrations = await Promise.all([1, 2].map(() => new Promise((resolve, reject) => {
+    const child = spawn("bun", ["run", "--cwd", "apps/api", "migrate:all"], { cwd: target, env: pgEnv });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { output += chunk; });
+    child.once("error", reject);
+    child.once("close", (status) => resolve({ status, output }));
+  })));
+  for (const migration of migrations) process.stdout.write(migration.output);
+  for (const { status, output } of migrations) {
+    if (status !== 0) throw new Error(`migrate:all exited with status ${status}`);
+    assertCleanMigrationOutput(output);
+  }
 
   // The suite signs in as this administrator. Sign-up cannot create it: the API
   // refuses an unverified sign-up with an ADMIN_EMAILS address.

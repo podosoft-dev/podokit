@@ -1,11 +1,5 @@
-import {
-  existsSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   isProviderCapability,
   isProviderName,
@@ -14,19 +8,26 @@ import {
   type ProviderCapability,
   type ProviderSelections,
 } from "@podosoft/podokit-runtime";
-import { addModule, listModules, readModuleManifest, resolveModule } from "./add";
+import { hashFile } from "./file-content";
 import {
-  computeDrift,
-  computeFilesLock,
-  filesLockPath,
-  keepTemplateHashes,
-  manifestPath,
+  addModule,
+  listModules,
+  readModuleManifest,
+  resolveModule,
+  unresolvedModuleMessage,
+  unsupportedProvider,
+} from "./add";
+import {
+  nextFilesLock,
   providerTemplateVars,
   readFilesLock,
   readManifest,
+  snapshotLock,
   writeFilesLock,
   writeManifest,
 } from "./lockfile";
+import { generatedFiles, type EditOptions } from "./owner-edits";
+import { asOneChange, readProjectFile, writeProjectFile } from "./project-files";
 
 export const PROVIDERS_SOURCE = "apps/api/src/config/providers.ts";
 
@@ -46,7 +47,7 @@ export interface ProviderChangePlan {
   warnings: string[];
 }
 
-export interface ApplyProviderChangeOptions {
+export interface ApplyProviderChangeOptions extends EditOptions {
   modulesDir?: string;
   podokitVersion?: string;
 }
@@ -105,15 +106,20 @@ export function planProviderChange(
   capabilityInput: string,
   provider: string,
   modulesDir?: string,
+  options: EditOptions = {},
 ): ProviderChangePlan {
   const capability = assertProvider(capabilityInput, provider);
   const manifest = requireManifest(projectRoot);
   const from = manifest.providers[capability];
   const changed = from !== provider;
+  if (changed && modulesDir) {
+    assertModulesSupport(projectRoot, modulesDir, manifest.modules, capability, provider);
+  }
   const sourcePath = join(projectRoot, PROVIDERS_SOURCE);
   const files = changed || !existsSync(sourcePath)
     ? [PROVIDERS_SOURCE, ".podokit/manifest.json", ".podokit/files.lock"]
     : [];
+  if (files.length) assertSourceUnedited(projectRoot, manifest.providers, modulesDir, options);
   const implementation = modulesDir
     ? providerImplementationModule(projectRoot, modulesDir, capability, provider)
     : undefined;
@@ -121,6 +127,10 @@ export function planProviderChange(
     && !manifest.modules.some((module) => module.name === implementation)
     ? [implementation]
     : [];
+  // A module that cannot be added has to stop the preview as well.
+  for (const module of modulesToAdd) {
+    if (modulesDir) addModule({ ...options, projectRoot, module, modulesDir, dryRun: true });
+  }
   return {
     capability,
     from,
@@ -138,6 +148,52 @@ export function planProviderChange(
         : []),
     ],
   };
+}
+
+/**
+ * Refuse to write providers.ts over edits of the owner. `podo eject` does not
+ * change that: the file would still be written, only without a record of the edits.
+ */
+function assertSourceUnedited(
+  projectRoot: string,
+  providers: ProviderSelections,
+  modulesDir: string | undefined,
+  options: EditOptions,
+): void {
+  const source = join(projectRoot, PROVIDERS_SOURCE);
+  const entry = readFilesLock(projectRoot)?.files[PROVIDERS_SOURCE];
+  if (existsSync(source)) {
+    if (hashFile(readProjectFile(projectRoot, PROVIDERS_SOURCE)) === hashFile(providerSource(providers))) return;
+    if (entry && modulesDir && !generatedFiles(projectRoot, dirname(modulesDir), options).isEdited(PROVIDERS_SOURCE)) return;
+  } else if (!entry) {
+    return;
+  }
+  throw new Error(
+    `${PROVIDERS_SOURCE} has local edits${entry?.tier === "owned" ? " and is owned by the application" : ""}, ` +
+      "and podo provider set writes the whole file. Nothing was changed. " +
+      `Run podo restore ${PROVIDERS_SOURCE} first; podo diff ${PROVIDERS_SOURCE} shows what that takes out.`,
+  );
+}
+
+/** Refuse a provider that an installed module does not work with. */
+function assertModulesSupport(
+  projectRoot: string,
+  modulesDir: string,
+  modules: { name: string; packageName?: string }[],
+  capability: ProviderCapability,
+  provider: string,
+): void {
+  for (const module of modules) {
+    const resolved = resolveModule(module.packageName ?? module.name, modulesDir, projectRoot);
+    if (!resolved) throw new Error(unresolvedModuleMessage(module, projectRoot));
+    const supported = unsupportedProvider(readModuleManifest(resolved.dir), capability, provider);
+    if (!supported) continue;
+    throw new Error(
+      `The installed module "${module.name}" does not work with the ${capability} provider "${provider}"; ` +
+        `it supports ${supported.join(" or ")} only. Nothing was changed. ` +
+        `To switch, remove the module first: podo remove ${module.name}.`,
+    );
+  }
 }
 
 function providerImplementationModule(
@@ -159,19 +215,23 @@ function providerImplementationModule(
 
 export function applyProviderChange(
   projectRoot: string,
-  capabilityInput: string,
+  capability: string,
   provider: string,
   options: ApplyProviderChangeOptions = {},
 ): ProviderChangePlan {
-  const plan = planProviderChange(projectRoot, capabilityInput, provider, options.modulesDir);
-  if (!plan.changed && plan.files.length === 0 && plan.modulesToAdd.length === 0) return plan;
+  return asOneChange(projectRoot, `podo provider set ${capability} ${provider} --apply`, () =>
+    changeProvider(projectRoot, capability, provider, options)
+  );
+}
 
-  const drift = computeDrift(projectRoot);
-  if (drift.drifted.includes(PROVIDERS_SOURCE) || drift.missing.includes(PROVIDERS_SOURCE)) {
-    throw new Error(
-      `${PROVIDERS_SOURCE} has local edits. Resolve them or run podo eject before changing providers.`,
-    );
-  }
+function changeProvider(
+  projectRoot: string,
+  capabilityInput: string,
+  provider: string,
+  options: ApplyProviderChangeOptions,
+): ProviderChangePlan {
+  const plan = planProviderChange(projectRoot, capabilityInput, provider, options.modulesDir, options);
+  if (!plan.changed && plan.files.length === 0 && plan.modulesToAdd.length === 0) return plan;
 
   for (const module of plan.modulesToAdd) {
     if (!options.modulesDir) throw new Error("A modules directory is required to add provider implementations.");
@@ -180,41 +240,20 @@ export function applyProviderChange(
       module,
       modulesDir: options.modulesDir,
       podokitVersion: options.podokitVersion,
+      fetchTemplates: options.fetchTemplates,
+      fetchModule: options.fetchModule,
     });
   }
 
   const manifest = requireManifest(projectRoot);
-  const sourcePath = join(projectRoot, PROVIDERS_SOURCE);
-  const manifestFile = manifestPath(projectRoot);
-  const lockFile = filesLockPath(projectRoot);
-  const snapshots = new Map<string, string | null>([
-    [sourcePath, existsSync(sourcePath) ? readFileSync(sourcePath, "utf8") : null],
-    [manifestFile, readFileSync(manifestFile, "utf8")],
-    [lockFile, existsSync(lockFile) ? readFileSync(lockFile, "utf8") : null],
-  ]);
-  const previousLock = readFilesLock(projectRoot);
-  const temporary = `${sourcePath}.podokit-provider-${process.pid}`;
-
-  try {
-    manifest.providers[plan.capability] = plan.to as never;
-    manifest.answers = { ...manifest.answers, ...providerTemplateVars(manifest.providers) };
-    writeFileSync(temporary, providerSource(manifest.providers), { mode: 0o600 });
-    renameSync(temporary, sourcePath);
-    writeManifest(projectRoot, manifest);
-    writeFilesLock(
-      projectRoot,
-      keepTemplateHashes(
-        computeFilesLock(projectRoot, manifest.ownedGlobs, manifest.managedOverrides ?? []),
-        previousLock,
-      ),
-    );
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    for (const [path, content] of snapshots) {
-      if (content === null) rmSync(path, { force: true });
-      else writeFileSync(path, content);
-    }
-    throw error;
-  }
+  const lockSnapshot = snapshotLock(projectRoot);
+  manifest.providers[plan.capability] = plan.to as never;
+  manifest.answers = { ...manifest.answers, ...providerTemplateVars(manifest.providers) };
+  writeProjectFile(projectRoot, PROVIDERS_SOURCE, providerSource(manifest.providers));
+  writeManifest(projectRoot, manifest);
+  writeFilesLock(
+    projectRoot,
+    nextFilesLock(projectRoot, manifest, lockSnapshot, { replaced: [PROVIDERS_SOURCE] }),
+  );
   return plan;
 }

@@ -8,6 +8,8 @@
     "audit-log",
     "file-upload"
   ],
+  "requiresCapabilities": ["object-storage"],
+  "supportedProviders": { "database": ["postgres"] },
   "requiredProjectFiles": [
     "apps/web/src/lib/components/ui/textarea/index.ts",
     "apps/web/src/lib/components/ui/textarea/textarea.svelte",

@@ -12,6 +12,7 @@ import { API_PATH_PREFIX, apiPathBase } from "./api-paths";
 import { readAppProxyTimeouts, type AppProxyTimeouts } from "./app-proxy-timeouts";
 import { idleTimeoutConfig, proxyTrustConfig, shutdownDrainSeconds } from "./deploy-schema";
 import { readManifest } from "./lockfile";
+import { insideProject } from "./project-files";
 import {
   resolveToolchain,
   toolchainMigrationCommand,
@@ -1011,7 +1012,7 @@ export function renderDeployment(
         ? profile.dependencies.objectStorage.clientImage
         : null,
   };
-  const root = join(resolve(projectRoot), ".podokit", "runtime", "deploy", profileName);
+  const root = insideProject(resolve(projectRoot), `.podokit/runtime/deploy/${profileName}`);
   rmSync(root, { recursive: true, force: true });
   const dependencyChart = join(root, "dependencies");
   const applicationChart = join(root, "application");

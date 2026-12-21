@@ -47,6 +47,6 @@
     "saveFailed": "Failed to save.",
     "saved": "Saved.",
     "deleted": "Deleted.",
-    "total": "{count} posts"
+    "total": "Posts: {count}"
   }
 }

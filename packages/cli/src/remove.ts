@@ -1,33 +1,34 @@
-import { existsSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   renderTemplate,
-  renderTokens,
   removeAtMarker,
-  hashContent,
   type JsonObject,
   type TemplateVars,
+  type VfsFile,
+  type VfsTree,
 } from "@podosoft/podokit-template-engine";
+import { readModuleManifest, resolveModuleDir, unresolvedModuleMessage } from "./add";
 import {
-  modulePackageOverlays,
-  resolveModuleDir,
-  unresolvedModuleMessage,
-  type ModuleManifest,
-} from "./add";
-import {
-  computeFilesLock,
-  keepTemplateHashes,
   DEFAULT_OWNED_GLOBS,
+  isRecordTrue,
   manifestTemplateVars,
   matchGlob,
-  readFilesLock,
+  nextFilesLock,
   readManifest,
+  snapshotLock,
   writeFilesLock,
   writeManifest,
+  type LockSnapshot,
 } from "./lockfile";
+import { assembleProject } from "./assemble";
+import { hashFile } from "./file-content";
 import { removeApiPaths, type ApiPathResult } from "./module-api-paths";
+import { pruneEntries, type KeptEntry } from "./module-entries";
+import { editsDoNotMerge, generatedFiles, stageProject, type EditOptions } from "./owner-edits";
+import { asOneChange, readProjectFile, readProjectJson } from "./project-files";
 
-export interface RemoveOptions {
+export interface RemoveOptions extends EditOptions {
   projectRoot: string;
   module: string;
   modulesDir: string;
@@ -41,45 +42,70 @@ export interface RemoveResult {
   removed: string[];
   /** Module files kept because the user edited them (delete manually if desired). */
   keptEdited: string[];
-  /** Module files kept because another installed module also ships them. */
+  /** Module files left as they are because the template or another installed module has them too. */
   keptShared: string[];
+  /** Module files that got the version of the template or another module back. */
+  handedBack: string[];
+  /** The `handedBack` files that the owner had edited; the edits are still in them. */
+  merged: string[];
+  /** Packages and scripts that the module declares and that stay. */
+  keptEntries: KeptEntry[];
   /** Injection targets whose wiring was removed. */
   unwired: string[];
   /** Direct API paths removed from `.podokit/dev.json` and deployment profiles. */
   apiPaths: ApiPathResult;
 }
 
-function readModuleManifest(moduleDir: string, vars?: TemplateVars): ModuleManifest {
-  const source = readFileSync(join(moduleDir, "module.manifest.json"), "utf8");
-  return JSON.parse(vars ? renderTokens(source, vars) : source) as ModuleManifest;
-}
-
-function readJson(path: string): JsonObject {
-  return JSON.parse(readFileSync(path, "utf8")) as JsonObject;
-}
-
 function projectName(projectRoot: string): string {
-  const pkg = readJson(join(projectRoot, "package.json"));
+  const pkg = readProjectJson<JsonObject>(projectRoot, "package.json");
   return typeof pkg.name === "string" ? pkg.name : "app";
 }
 
-/** Output paths a module writes into a project (dot- convention applied). */
-function moduleFilePaths(moduleDir: string, vars: TemplateVars): string[] {
+/** The files a module writes into a project (dot- convention applied). */
+function moduleFiles(moduleDir: string, vars: TemplateVars): VfsTree {
   const filesDir = join(moduleDir, "files");
-  if (!existsSync(filesDir)) return [];
-  return [...renderTemplate(filesDir, vars).keys()];
+  return existsSync(filesDir) ? renderTemplate(filesDir, vars) : new Map();
+}
+
+/** Whether a file of the project holds what the module ships. */
+function isOnDisk(projectRoot: string, path: string, file: VfsFile): boolean {
+  return hashFile(readProjectFile(projectRoot, path)) === hashFile(file.content);
+}
+
+/**
+ * A lock of PodoKit 1.16.1 or earlier can name an edited file as generated, and
+ * this command would delete it. Such a file differs from the module's own, but
+ * so does an unedited one of another version, so stop and let `podo update` tell.
+ * The same goes for a file that `podo eject` made owned after such a record.
+ */
+function assertEditsKnown(module: string, files: VfsTree, snapshot: LockSnapshot, projectRoot: string): void {
+  const doubtful = [...files].filter(([path, file]) =>
+    snapshot.clean.has(path) && !isRecordTrue(snapshot.previous, path) && !isOnDisk(projectRoot, path, file)
+  );
+  if (!doubtful.length) return;
+  throw new Error(
+    `Cannot tell whether you edited these files of "${module}", because PodoKit 1.16.1 or earlier wrote the lock:\n` +
+      `${doubtful.map(([path]) => `  - ${path}`).join("\n")}\n` +
+      "Nothing was removed. Run podo update --apply first: it finds the files you edited.",
+  );
 }
 
 /**
  * Remove a previously-added module from a generated project: the inverse of
  * `podo add`. Un-wires the module's marker injections, deletes its overlay files
- * (keeping any the user edited or another installed module also ships), prunes
- * the package.json deps/scripts and .env.example lines it introduced that no
- * other installed module still needs, then drops it from the manifest and
- * recomputes the lock. Does not cascade: a module still required by another
- * installed module is refused rather than force-removed.
+ * (keeping any the user edited), and hands the files that the template or another
+ * installed module generates too back to them, with the user's edits merged in;
+ * when that is not possible, nothing is written. Prunes
+ * the package.json deps/scripts and .env.example lines it introduced that neither
+ * the project's template, another installed module, nor the owner needs, then drops
+ * it from the manifest and recomputes the lock. Does not cascade: a module still
+ * required by another installed module is refused rather than force-removed.
  */
 export function removeModule(options: RemoveOptions): RemoveResult {
+  return asOneChange(options.projectRoot, `podo remove ${options.module}`, () => remove(options));
+}
+
+function remove(options: RemoveOptions): RemoveResult {
   const { projectRoot, module, modulesDir } = options;
   const manifest = readManifest(projectRoot);
   if (!manifest) {
@@ -129,50 +155,97 @@ export function removeModule(options: RemoveOptions): RemoveResult {
     );
   }
 
-  const sharedFiles = new Set(others.flatMap((o) => moduleFilePaths(o.dir, vars)));
-  const lock = readFilesLock(projectRoot);
+  const files = moduleFiles(moduleDir, vars);
+  const templatesDir = dirname(modulesDir);
+  // What the project generates without the module.
+  const rest: VfsTree = existsSync(join(templatesDir, manifest.template))
+    ? assembleProject({
+        templatesDir,
+        template: manifest.template,
+        answers: vars,
+        modules: others.map((other) => other.record),
+        projectRoot,
+      })
+    : new Map(others.flatMap((other) => [...moduleFiles(other.dir, vars)]));
+  const lockSnapshot = snapshotLock(projectRoot);
+  const holdsRest = (path: string): boolean => {
+    const next = rest.get(path);
+    return next !== undefined && existsSync(join(projectRoot, path)) && isOnDisk(projectRoot, path, next);
+  };
+  assertEditsKnown(module, new Map([...files].filter(([path]) => !holdsRest(path))), lockSnapshot, projectRoot);
+
+  // Decide about every file before the first write, so that a refusal changes nothing.
+  const generated = generatedFiles(projectRoot, templatesDir, options);
+  const removed: string[] = [];
+  const keptEdited: string[] = [];
+  const keptShared: string[] = [];
+  const handedBack = new Map<string, string | Buffer>();
+  const merged = new Map<string, string>();
+  const unmerged: string[] = [];
+  for (const [path, file] of files) {
+    if (!existsSync(join(projectRoot, path))) continue;
+    const next = rest.get(path);
+    const untouched = lockSnapshot.clean.has(path) || isOnDisk(projectRoot, path, file);
+    if (!next) {
+      (untouched ? removed : keptEdited).push(path);
+    } else if (holdsRest(path)) {
+      keptShared.push(path);
+    } else if (untouched) {
+      handedBack.set(path, next.content);
+    } else if (lockSnapshot.previous.files[path]?.tier === "owned") {
+      keptShared.push(path);
+    } else {
+      const content = generated.merge(path, next);
+      if (content === null) {
+        unmerged.push(path);
+      } else {
+        handedBack.set(path, content);
+        merged.set(path, hashFile(next.content));
+      }
+    }
+  }
+  if (unmerged.length) {
+    throw new Error(
+      `Cannot remove module "${module}". Nothing was written.\n${editsDoNotMerge(unmerged, `podo remove ${module}`)}`.trimEnd(),
+    );
+  }
 
   // 1) un-wire marker injections (idempotent; skips optional/absent).
+  const project = stageProject(projectRoot);
   const unwired: string[] = [];
   for (const injection of targetManifest.inject ?? []) {
-    const target = join(projectRoot, injection.file);
-    if (!existsSync(target)) continue;
-    const content = readFileSync(target, "utf8");
+    if (!project.exists(injection.file)) continue;
+    const content = project.text(injection.file);
     const next = removeAtMarker(content, injection.text);
     if (next !== content) {
-      writeFileSync(target, next);
+      project.write(injection.file, next);
       unwired.push(injection.file);
     }
   }
 
-  // 2) delete overlay files, preserving edited and shared ones.
-  const removed: string[] = [];
-  const keptEdited: string[] = [];
-  const keptShared: string[] = [];
-  for (const rel of moduleFilePaths(moduleDir, vars)) {
-    const abs = join(projectRoot, rel);
-    if (!existsSync(abs)) continue;
-    if (sharedFiles.has(rel)) {
-      keptShared.push(rel);
-      continue;
-    }
-    const locked = lock?.files[rel];
-    if (locked && hashContent(readFileSync(abs)) !== locked.outHash) {
-      keptEdited.push(rel);
-      continue;
-    }
-    rmSync(abs);
-    pruneEmptyDirs(projectRoot, dirname(rel));
-    removed.push(rel);
-  }
+  // 2) delete the module's files and hand the shared ones back.
+  for (const path of removed) project.remove(path);
+  for (const [path, content] of handedBack) project.write(path, content);
 
-  // 3) prune package.json deps/scripts this module added that no other needs.
-  pruneAppPackage(projectRoot, targetManifest, others);
+  // 3) prune the package.json deps/scripts and .env.example lines that nothing else needs.
+  const pruned = pruneEntries({
+    project,
+    module: targetManifest,
+    ownersBefore: installedModule?.ownersBefore,
+    rest: {
+      templatesDir,
+      template: manifest.template,
+      vars,
+      modules: others.map((other) => other.manifest),
+    },
+    snapshot: lockSnapshot,
+  });
+  for (const [path, content] of pruned.contents) project.write(path, content);
 
-  // 4) prune .env.example lines this module added that no other needs.
-  pruneEnvExample(projectRoot, targetManifest, others);
+  // Everything is read and decided.
+  project.commit();
 
-  // 5) remove the direct API paths this module contributed that no other declares.
+  // 4) remove the direct API paths this module contributed that no other declares.
   const sharedApiPaths = new Set(
     others.flatMap((other) => [
       ...(other.manifest.apiPaths ?? []),
@@ -186,7 +259,7 @@ export function removeModule(options: RemoveOptions): RemoveResult {
       .map((path) => ({ module, path })),
   );
 
-  // 6) drop from the manifest (re-number order) and recompute the lock.
+  // 5) drop from the manifest (re-number order) and record what was written.
   manifest.modules = manifest.modules
     .filter((m) => m.name !== module)
     .map((m, i) => ({ ...m, order: i }));
@@ -210,77 +283,23 @@ export function removeModule(options: RemoveOptions): RemoveResult {
   writeManifest(projectRoot, manifest);
   writeFilesLock(
     projectRoot,
-    keepTemplateHashes(
-      computeFilesLock(projectRoot, manifest.ownedGlobs, manifest.managedOverrides),
-      lock,
-      [...unwired, ".env.example"],
-    ),
+    nextFilesLock(projectRoot, manifest, lockSnapshot, {
+      touched: [...unwired, ...pruned.contents.keys()],
+      replaced: [...handedBack.keys()].filter((path) => !merged.has(path)),
+      merged: [...merged, ...pruned.generated],
+      dropped: [...files.keys()].filter((path) => !rest.has(path) && !existsSync(join(projectRoot, path))),
+    }),
   );
 
-  return { module, removed, keptEdited, keptShared, unwired, apiPaths };
-}
-
-/** Remove now-empty directories left behind by a deleted file, up to the root. */
-function pruneEmptyDirs(projectRoot: string, relDir: string): void {
-  let dir = relDir;
-  while (dir && dir !== "." && dir !== "/") {
-    const abs = join(projectRoot, dir);
-    try {
-      rmdirSync(abs); // removes only an empty directory; throws otherwise
-    } catch {
-      return; // not empty (or gone) — stop climbing
-    }
-    dir = dirname(dir);
-  }
-}
-
-function pruneAppPackage(
-  projectRoot: string,
-  target: ModuleManifest,
-  others: { manifest: ModuleManifest }[],
-): void {
-  for (const [app, declaration] of modulePackageOverlays(target)) {
-    const appPkgPath = join(projectRoot, "apps", app, "package.json");
-    if (!existsSync(appPkgPath)) continue;
-    const keep = (section: "dependencies" | "devDependencies" | "scripts"): Set<string> =>
-      new Set(
-        others.flatMap((other) =>
-          Object.keys(modulePackageOverlays(other.manifest).get(app)?.[section] ?? {}),
-        ),
-      );
-    const pkg = readJson(appPkgPath);
-    let changed = false;
-    for (const section of ["dependencies", "devDependencies", "scripts"] as const) {
-      const declared = declaration[section];
-      const current = pkg[section] as Record<string, string> | undefined;
-      if (!declared || !current) continue;
-      const shared = keep(section);
-      for (const name of Object.keys(declared)) {
-        if (shared.has(name)) continue;
-        if (name in current) {
-          delete current[name];
-          changed = true;
-        }
-      }
-      if (current && Object.keys(current).length === 0) delete pkg[section];
-    }
-    if (changed) writeFileSync(appPkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-  }
-}
-
-function pruneEnvExample(
-  projectRoot: string,
-  target: ModuleManifest,
-  others: { manifest: ModuleManifest }[],
-): void {
-  if (!target.env?.length) return;
-  const file = join(projectRoot, ".env.example");
-  if (!existsSync(file)) return;
-  const shared = new Set(others.flatMap((o) => o.manifest.env ?? []));
-  const drop = new Set(target.env.filter((line) => !shared.has(line)));
-  if (!drop.size) return;
-  const kept = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => !drop.has(line));
-  writeFileSync(file, kept.join("\n"));
+  return {
+    module,
+    removed,
+    keptEdited,
+    keptShared,
+    handedBack: [...handedBack.keys()],
+    merged: [...merged.keys()],
+    keptEntries: pruned.kept,
+    unwired,
+    apiPaths,
+  };
 }

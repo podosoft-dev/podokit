@@ -29,6 +29,8 @@ export interface AssembleOptions {
   modules: (string | ManifestModule)[];
   /** Generated project whose node_modules may contain external modules. */
   projectRoot?: string;
+  /** Where each module comes from when that is not `templatesDir` or `projectRoot`. */
+  moduleDir?: (module: ManifestModule) => string;
 }
 
 function textOf(tree: VfsTree, path: string): string {
@@ -79,6 +81,18 @@ function applyModuleToTree(tree: VfsTree, moduleDir: string, vars: TemplateVars)
   }
 }
 
+/** The paths of a project that a module writes or changes a part of. */
+export function modulePaths(moduleDir: string, vars: TemplateVars): Set<string> {
+  const manifest = readModuleManifest(moduleDir, vars);
+  const filesDir = join(moduleDir, "files");
+  return new Set([
+    ...(existsSync(filesDir) ? renderTemplate(filesDir, vars).keys() : []),
+    ...[...modulePackageOverlays(manifest).keys()].map((app) => `apps/${app}/package.json`),
+    ...(manifest.env?.length ? [".env.example"] : []),
+    ...(manifest.inject ?? []).map((injection) => injection.file),
+  ]);
+}
+
 function preserveExternalPackageDependency(
   tree: VfsTree,
   projectRoot: string,
@@ -108,6 +122,15 @@ function preserveExternalPackageDependency(
   }
 }
 
+function moduleDirOf(mod: string | ManifestModule, options: AssembleOptions): string {
+  if (typeof mod !== "string" && options.moduleDir) return options.moduleDir(mod);
+  const module: { name: string; packageName?: string } = typeof mod === "string" ? { name: mod } : mod;
+  const projectRoot = options.projectRoot ?? options.templatesDir;
+  const resolved = resolveModule(module.packageName ?? module.name, join(options.templatesDir, "modules"), projectRoot);
+  if (!resolved) throw new Error(unresolvedModuleMessage(module, projectRoot));
+  return resolved.dir;
+}
+
 /** Assemble the project tree for a template + ordered modules, in memory. */
 export function assembleProject(options: AssembleOptions): VfsTree {
   const tree = renderProjectTemplate(
@@ -117,21 +140,7 @@ export function assembleProject(options: AssembleOptions): VfsTree {
     options.projectRoot,
   );
   for (const mod of options.modules) {
-    const name = typeof mod === "string" ? mod : (mod.packageName ?? mod.name);
-    const resolved = resolveModule(
-      name,
-      join(options.templatesDir, "modules"),
-      options.projectRoot ?? options.templatesDir,
-    );
-    if (!resolved) {
-      throw new Error(
-        unresolvedModuleMessage(
-          typeof mod === "string" ? { name: mod } : mod,
-          options.projectRoot ?? options.templatesDir,
-        ),
-      );
-    }
-    applyModuleToTree(tree, resolved.dir, options.answers);
+    applyModuleToTree(tree, moduleDirOf(mod, options), options.answers);
     if (typeof mod !== "string" && mod.packageName && options.projectRoot) {
       preserveExternalPackageDependency(tree, options.projectRoot, mod.packageName);
     }

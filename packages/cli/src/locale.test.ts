@@ -84,6 +84,22 @@ describe("locale automation", () => {
     expect(() => validateLocale(root, "ko")).toThrow("must preserve placeholders name");
   });
 
+  it("accepts a plural form on either side when both show the same values", () => {
+    const root = temporaryProject();
+    write(root, "apps/web/src/lib/i18n/catalogs/admin-dashboard/en.json", {
+      teams: { total: "{count, plural, =1 {# team} other {# teams}}", seen: "{count} seen in {place}" },
+    });
+    addLocale(root, "ko", { name: "한국어" });
+    const catalog = "apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json";
+    write(root, catalog, {
+      teams: { total: "팀 {count}개", seen: "{count, plural, =1 {{place}에서 하나} other {{place}에서 #개}}" },
+    });
+    expect(validateLocale(root, "ko").missing).not.toContain("teams.total");
+
+    write(root, catalog, { teams: { total: "팀 여러 개", seen: "{count} {place}" } });
+    expect(() => validateLocale(root, "ko")).toThrow("ko:teams.total must preserve placeholders count");
+  });
+
   it("validates nested array entries and their placeholders", () => {
     const root = temporaryProject();
     write(root, "apps/web/src/lib/i18n/catalogs/core/en.json", {
@@ -111,5 +127,15 @@ describe("locale automation", () => {
   it("keeps the English fallback active", () => {
     const root = temporaryProject();
     expect(() => setLocaleEnabled(root, "en", false)).toThrow("cannot be deactivated");
+  });
+
+  it("does not write a definition that is not UTF-8 text", () => {
+    const root = temporaryProject();
+    addLocale(root, "fr", { name: "Fran" });
+    const file = join(root, "apps/web/src/lib/i18n/locales/fr.json");
+    const content = Buffer.from(readFileSync(file, "utf8").replace("Fran", "Fran\u00e7ais"), "latin1");
+    writeFileSync(file, content);
+    expect(() => setLocaleEnabled(root, "fr", true)).toThrow("holds bytes that are not UTF-8 text");
+    expect(readFileSync(file).equals(content)).toBe(true);
   });
 });

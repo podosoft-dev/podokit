@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import { readManifest } from "./lockfile";
 import {
   MigrationProfile,
@@ -27,6 +27,7 @@ import {
   STABLE_SEMVER_TAG_PATTERN,
 } from "./deploy-schema";
 import { installedApiPaths, parseApiPaths } from "./api-paths";
+import { writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
 
 export { profileDirectory, profilePath } from "./deploy-schema";
@@ -606,8 +607,7 @@ export function initializeDeploymentProfile(
     },
   };
   const validated = parseDeploymentProfile(defaultProfile);
-  mkdirSync(profileDirectory(projectRoot), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(validated, null, 2)}\n`, { flag: "wx" });
+  writeProjectFile(projectRoot, relative(projectRoot, path), `${JSON.stringify(validated, null, 2)}\n`);
   return { name, path, profile: validated };
 }
 

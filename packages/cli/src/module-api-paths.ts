@@ -1,10 +1,12 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { mergeApiPaths, parseApiPaths } from "./api-paths";
 import { parseComposeProfile } from "./deploy-compose-profile";
 import { parseDeploymentProfile } from "./deploy-profile";
 import { isRecord } from "./deploy-schema";
+import { editableText } from "./file-content";
 import type { ManifestModule } from "./lockfile";
+import { readProjectFile, writeProjectFile } from "./project-files";
 import { parseExactWebSocketPaths } from "./websocket-paths";
 
 /**
@@ -72,8 +74,7 @@ function configFiles(projectRoot: string): string[] {
 }
 
 function readDisk(projectRoot: string, file: string): string | null {
-  const path = join(projectRoot, file);
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
+  return existsSync(join(projectRoot, file)) ? editableText(file, readProjectFile(projectRoot, file)) : null;
 }
 
 function parseDocument(file: string, text: string): ConfigDocument {
@@ -128,8 +129,9 @@ function currentPaths(file: string, holder: Record<string, unknown>): string[] {
 }
 
 function writeDocument(projectRoot: string, file: string, document: ConfigDocument): void {
-  writeFileSync(
-    join(projectRoot, file),
+  writeProjectFile(
+    projectRoot,
+    file,
     `${JSON.stringify(document.root, null, document.indent)}${document.newline}`,
   );
 }

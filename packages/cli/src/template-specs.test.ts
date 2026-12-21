@@ -20,10 +20,11 @@ function specFiles(dir: string): string[] {
 }
 
 describe("managed e2e specs", () => {
+  const moduleSpecs = readdirSync(MODULE_PACKAGES)
+    .filter((name) => name.startsWith("podokit-module-"))
+    .flatMap((name) => specFiles(join(MODULE_PACKAGES, name, "files")));
+
   it("name the seeded accounts only through the account helpers", () => {
-    const moduleSpecs = readdirSync(MODULE_PACKAGES)
-      .filter((name) => name.startsWith("podokit-module-"))
-      .flatMap((name) => specFiles(join(MODULE_PACKAGES, name, "files")));
     // A default address, or an E2E_* variable read beside the helpers, skips the
     // application's app-accounts.ts.
     const offenders = [...specFiles(REPO_TEMPLATES), ...moduleSpecs]
@@ -35,6 +36,16 @@ describe("managed e2e specs", () => {
           .filter(({ line }) => /(admin|user)@example\.com|\bE2E_(ADMIN|USER)_(EMAIL|PASSWORD)\b/.test(line))
           .map(({ at }) => at),
       );
+    expect(offenders).toEqual([]);
+  });
+
+  it("find nothing by its Korean name", () => {
+    // An application that keeps Korean out of its public code has to list every
+    // managed file that has some. These are about the Korean text itself.
+    const about = /\/(i18n|date-locale|organizations)\.ui\.spec\.ts$|\/notifier\.api\.spec\.ts$/;
+    const offenders = [...specFiles(REPO_TEMPLATES), ...moduleSpecs]
+      .filter((path) => !about.test(path) && /[\uac00-\ud7a3]/.test(readFileSync(path, "utf8")))
+      .map((path) => relative(REPO_ROOT, path));
     expect(offenders).toEqual([]);
   });
 

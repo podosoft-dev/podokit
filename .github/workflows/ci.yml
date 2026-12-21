@@ -41,6 +41,13 @@ jobs:
           bun-version: 1.4.4
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      # The app below gets packages from its modules that a plain one does not have.
+      - name: Type-check a generated app without modules
+        run: |
+          app_dir="$(mktemp -d)"
+          node scripts/dev-app.mjs "$app_dir" --no-build
+          cd "$app_dir"
+          bun run lint
       - name: Verify a Bun-only generated app
         run: |
           app_dir="$(mktemp -d)"
@@ -63,6 +70,8 @@ jobs:
               > apps/web/src/lib/admin/app-nav.ts
             echo '{ "reports": { "nav": "Reports" } }' > apps/web/src/lib/i18n/catalogs/app/en.json
             echo '{ "reports": { "nav": "보고서" } }' > apps/web/src/lib/i18n/catalogs/app/ko.json
+            # The TypeORM sample of docs/providers.md must type-check and pass its test.
+            node "$GITHUB_WORKSPACE/scripts/typeorm-sample.mjs" .
             bun run lint
             bun run test
             bun run build

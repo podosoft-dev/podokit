@@ -189,6 +189,22 @@ describe("removeModule", () => {
     expect(readManifest(project).modules.map((m) => m.name)).not.toContain("sse");
   });
 
+  it("keeps the dependencies that the template declares as well", () => {
+    const project = generate();
+    const api = join(project, "apps/api/package.json");
+    const before = JSON.parse(readFileSync(api, "utf8"));
+    expect(before.dependencies.pg).toBeDefined();
+    expect(before.devDependencies["@types/pg"]).toBeDefined();
+    addModule({ projectRoot: project, module: "auth", modulesDir: BUNDLED });
+    expect(JSON.parse(readFileSync(api, "utf8")).dependencies["better-auth"]).toBeDefined();
+
+    removeModule({ projectRoot: project, module: "auth", modulesDir: BUNDLED });
+    removeModule({ projectRoot: project, module: "mailer", modulesDir: BUNDLED });
+    const after = JSON.parse(readFileSync(api, "utf8"));
+    expect(after.dependencies).toEqual(before.dependencies);
+    expect(after.devDependencies).toEqual(before.devDependencies);
+  });
+
   it("round-trips turnstile and takes its variable out of the owned web env file", () => {
     const project = generate();
     const before = readFileSync(join(project, "apps/web/src/env.ts"), "utf8");

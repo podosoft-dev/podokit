@@ -3,6 +3,7 @@
   "name": "analytics",
   "description": "Provider-neutral web analytics with GA4 collection, advanced consent mode, encrypted administrator configuration, aggregate reports, and realtime visitors.",
   "requires": ["admin-dashboard", "audit-log"],
+  "supportedProviders": { "database": ["postgres"] },
   "requiredProjectFiles": [
     "apps/web/src/lib/components/ui/textarea/index.ts",
     "apps/web/src/lib/components/ui/textarea/textarea.svelte",

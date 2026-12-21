@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -59,6 +60,28 @@ describe("templateDiff", () => {
       ["notes.md", null, "not-generated"],
     ]);
     expect(files[2]?.diff).toMatch(/^\+<h1>Mine<\/h1>$/m);
+  });
+
+  it("gives a patch for a missing file that podo restore refuses", () => {
+    const dir = project();
+    const page = "apps/web/src/routes/+page.svelte";
+    const content = readFileSync(join(dir, page), "utf8");
+    eject(dir, [MAIN]);
+    for (const path of [page, SMOKE, MAIN]) rmSync(join(dir, path));
+
+    const files = templateDiff(dir, REPO_TEMPLATES, [page, SMOKE, MAIN]).files;
+    expect(files.map((file) => [file.path, file.status, file.restorable])).toEqual([
+      [page, "missing", false],
+      [SMOKE, "missing", true],
+      [MAIN, "missing", true],
+    ]);
+    expect(files.slice(1).map((file) => file.diff)).toEqual(["", ""]);
+    expect(() => restore(dir, REPO_TEMPLATES, [page])).toThrow(/owned by the application/);
+    expect(restore(dir, REPO_TEMPLATES, [SMOKE, MAIN]).restored).toEqual([SMOKE, MAIN]);
+
+    // With the line that podo diff prints in front of it.
+    execFileSync("git", ["apply"], { cwd: dir, input: `${page} (owned): missing.\n${files[0]?.diff}` });
+    expect(readFileSync(join(dir, page), "utf8")).toBe(content);
   });
 
   it("refuses a path outside the project", () => {

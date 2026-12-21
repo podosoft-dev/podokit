@@ -29,6 +29,12 @@ and run API scripts as `bun run --cwd apps/api <script>`.
   overlay depends on newer generated baseline paths or source contracts; the CLI
   checks them before mutation and asks you to run
   `podo update --apply` when the project is stale,
+- may declare `supportedProviders` when it works with some
+  [providers](#provider-capabilities) only, such as `{ "database": ["postgres"] }`;
+  `podo add` refuses it in a project that selected another one, and
+  `podo provider set` refuses to switch away while it is installed, both before
+  writing anything; the app itself refuses one that a
+  [variable](providers.md#select-a-provider-at-startup) selects,
 - may declare `apiPaths`, prefixes under `/api/` that its routes need sent
   straight to the API (see [Module direct API paths](#module-direct-api-paths)),
   and
@@ -79,6 +85,38 @@ upgrading the package, `podo update` resolves it from the generated project's
 `node_modules` and previews its managed-file changes. Public presentation routes
 can remain app-owned while reusable API and `#lib` paths continue to update.
 
+### Files you edited or added yourself
+
+Some files exist before a module is added and change with it. `admin-dashboard`
+replaces five managed files of the template: `apps/web/src/hooks.server.ts` and its
+test, `apps/web/src/app.d.ts`, `site-runtime.svelte`, and
+`tests/playwright.config.ts`. `podo add` decides about every file before it writes
+the first one:
+
+| What the module meets | What `podo add` does |
+|---|---|
+| A managed file you did not edit | replaces it |
+| A managed file you edited | merges the edit into the module's version, as `podo update` does, and names the file so that you can check it |
+| An edit on the same lines as the module's changes | adds nothing, and names the file |
+| A `package.json` version or script you changed, where the module asks for the template's | keeps yours, and names it |
+| A `package.json` value that you and the module set differently | adds nothing, and names both values |
+| An [owned](updating.md#project-metadata) file, such as `apps/web/src/routes/+page.svelte` | keeps yours, and names it |
+| A file of your own that PodoKit never generated | adds nothing, and names the file; see `--adopt` below |
+| A file without the marker comment that the wiring goes to | adds nothing, and names the file and the marker |
+
+When an edit does not merge, there are two ways on. Take it out with
+`podo restore <path>`, add the module, and make the edit again in the new version. Or
+keep your version with `podo eject <path>`, add the module, and copy over what
+`podo diff <path>` then shows. The same holds for a module that
+`podo provider set` adds; its preview stops with the same message.
+
+A merge needs the content that PodoKit generated. In a project that an earlier
+version generated or last updated, `podo add` installs that version from npm for it
+when a file you edited, or one that an
+[older lock](updating.md#a-lock-from-podokit-1161-or-earlier) leaves in doubt, is
+among those the module writes. A module that a newer CLI added is compared with that
+version. Offline, run `podo update --apply --from <dir>` first.
+
 If an application already has the same feature and the package declares explicit
 `managedGlobs`, use `--adopt` to hand only those paths back to the module. Existing
 owned presentation paths are preserved:
@@ -87,6 +125,14 @@ owned presentation paths are preserved:
 podo add blog --adopt
 ```
 
+The module's version replaces the files of your own and the owned files at those paths, and
+`podo add` lists them. Commit first if you may want to look at yours again. A managed file
+that you edited is no file to adopt: as without `--adopt`, the edit is merged into the
+module's version, or `podo add` writes nothing and names the file.
+
+A `podo add` that fails or is killed half way can be run again; see
+[When a command is cut off](updating.md#when-a-command-is-cut-off).
+
 ### `blog` (external package)
 
 Authenticated Markdown publishing with image attachments, paginated public posts,
@@ -94,7 +140,8 @@ flat comments, author ownership, and admin management. Posts start as private
 drafts. Authors manage drafts and published posts at `/blog/mine`, use **Show post**
 to control public visibility, and can edit or delete only their own posts and
 comments; admins can manage all content. Hiding and showing an existing post keeps
-its first publication time and public list position.
+its first publication time and public list position. It needs the `postgres`
+database provider; `podo add blog` refuses a project on SQLite.
 
 ```bash
 bun add --dev @podosoft/podokit-module-blog
@@ -114,10 +161,11 @@ shares a safe GFM renderer with `BlogEditor`, keeping preview and published body
 markup and typography consistent while the surrounding article layout stays
 application-owned.
 
-`BlogEditor` uploads PNG, JPEG, GIF, WebP, and AVIF files up to 5 MB to object
-storage, then inserts a Markdown image at the current cursor. The resulting
-`/api/blog/images/:id` URL is public, stable, and cacheable, unlike a presigned
-file-upload URL. SVG is excluded from inline blog uploads.
+`BlogEditor` uploads PNG, JPEG, GIF, WebP, and AVIF files up to 5 MB to the
+project's `object-storage` provider, `s3` or `local`, then inserts a Markdown
+image at the current cursor. The resulting `/api/blog/images/:id` URL is public,
+stable, and cacheable, unlike a presigned file-upload URL. SVG is excluded from
+inline blog uploads.
 The editor also uploads and previews one cover image for each post.
 
 ### `analytics` (external package)
@@ -126,7 +174,8 @@ Provider-neutral, privacy-aware web analytics with Google Analytics 4 as the
 first provider. The module adds anonymous page and application event collection,
 advanced Consent Mode v2, encrypted administrator configuration, aggregate
 traffic and key-event reports, and a realtime 30-minute visitor view. It never
-stores raw visitor events in the application database.
+stores raw visitor events in the application database. It needs the `postgres`
+database provider; `podo add analytics` refuses a project on SQLite.
 
 ```bash
 bun add --dev @podosoft/podokit-module-analytics
@@ -243,6 +292,26 @@ bun run --cwd apps/api migrate:all
 The command selects `src/migrate.ts` during development and `dist/migrate.js`
 inside a built image, exits non-zero on failure, and is suitable for a Kubernetes
 migration Job before a rolling deployment.
+
+Commands that run at the same time, such as those of two overlapping deployments,
+take turns: a later one prints `Waiting for another migration command on this
+database to end`, starts when the first has ended, and then finds only what is still
+to do. On PostgreSQL the whole run holds an advisory lock on a connection of its own,
+which the server drops when the command's process dies. When only that connection is
+lost, the command says so, finishes its step, and takes the lock again before the next
+one. On SQLite each step takes the write lock and waits up to a minute for it. The
+TypeORM CLI (`bun run typeorm`) and the commands of PodoKit 1.16.1 and earlier do not
+take part.
+
+On PostgreSQL a command waits without a limit. To see which connection it waits for:
+
+```sql
+SELECT pid, backend_start, client_addr, state FROM pg_locks JOIN pg_stat_activity USING (pid)
+WHERE locktype = 'advisory' AND classid = 1886350955 AND objid = 2 AND granted;
+```
+
+`SELECT pg_terminate_backend(<pid>)` gives the lock to the next command. Use it only
+when the command that holds it is gone or hangs: it does not stop that command.
 
 - **Secure by default**: all module endpoints (jobs, storage, files, cache, …) are protected once `auth` is added.
 - **Configure it in the admin Settings page, not env.** Social OAuth providers, SMTP, the
@@ -368,9 +437,9 @@ migration Job before a rolling deployment.
   as soon as the API writes to the same file. An action that fails halfway therefore keeps what
   it stored until then. For example, a sign-up cut short after its user was stored leaves an
   account without a password, which a password reset can still set. With PostgreSQL such an action
-  is rolled back as a whole. SQLite also allows one writer at a time, so do not wait for anything
-  but the database inside an application transaction (`sql.begin`): a sign-up meanwhile is still
-  refused, with `SQLITE_BUSY` in the API's log.
+  is rolled back as a whole. A step that meets another connection's open transaction waits for it,
+  for up to five seconds, while session lookups and the rest of the API go on (see
+  [SQLite writes one at a time](providers.md#sqlite-writes-one-at-a-time)).
 - **Bearer tokens (API/mobile clients)**: always on. Sign-in returns the session token in
   a `set-auth-token` response header; send it back as `Authorization: Bearer <token>` to
   authenticate without a cookie. Useful for native apps and server-to-server calls.
@@ -636,9 +705,14 @@ await notify({
   each to the job queue (`notifier.deliver`): up to five attempts with
   exponential backoff from 5 seconds, retrying only timeouts, 429, and 5xx. A
   message is cleared from the row once it is sent or has failed; the log keeps
-  the title, status, attempts, and last error for 30 days. Without a jobs
-  module, a delivery is attempted once, at once. `notify()` throws only for an
-  invalid request.
+  the title, status, attempts, and last error for 30 days. When the database
+  refuses to store that a message was sent, only that is tried again, not the
+  message; a process that stops before it is stored sends the message once more.
+  The deliveries of one `notify()` are stored together and queued after that. It
+  throws for an invalid request, and when the database refuses them: none is stored
+  then, and calling it again reaches no target twice. A delivery left without a job,
+  because the process stopped in between or its job failed for good, is queued again
+  after half an hour. Without a jobs module, a delivery is attempted once, at once.
 - **Long messages.** A message over 4000 characters is cut by `notify()`, and a
   channel cuts further to its service's limit. The title and the links stay whole;
   only the message is shortened, at a whole character, and it ends with a sentence
@@ -860,8 +934,27 @@ process that stopped (a restart, a crash, or a deploy) has no heartbeat for 60
 seconds and is then queued again, as BullMQ does with stalled jobs. That run
 counts as an attempt and one more run is allowed, so a job whose process stops
 again fails with "The process running this job stopped before the job
-finished" instead of looping. Keep handlers idempotent: a job interrupted part
-way runs again from the start.
+finished" instead of looping.
+
+Expect every job to run at least once, not at most once. How a job ended is stored
+after its handler returns, and a refused write is tried again for as long as the
+process lives, so a finished job does not run again because the database was away.
+A process that stops between the two leaves no record, and the job runs again from
+the start, also one with `attempts: 1`. Keep handlers idempotent, and give a request
+that must not be repeated a key its receiver knows, such as the job's id.
+
+A failed job keeps its error's message, up to 2000 characters, without the NUL
+characters that PostgreSQL refuses. When the database still refuses the text after
+three tries, the job fails with "The job failed with an error text that the database
+does not accept". A job claimed while the API shuts down, whose handler did not
+start, goes back to the queue and does not lose an attempt.
+
+`process()` resolves to a function that removes the handler. Jobs of that name then
+wait in the queue for a new handler or the next process, as with BullMQ. While the app
+starts, a job whose handler is not registered yet waits too, and the jobs of handlers
+that are registered run. Once every start hook has finished, a job whose name never had
+a handler in the process fails with "No handler is registered for job ...", so register
+handlers in `configure`, in a plugin or in `services.onStart()`, not later.
 
 Handlers registered without a `concurrency` share one slot, so they run one job
 at a time between them; a handler registered with
@@ -2700,7 +2793,8 @@ after its own and before the danger zone; `notifier` adds *Notifications* there.
 `podo remove <module>` is the inverse of `podo add`: it un-wires the module's
 marker injections, deletes the files it added, prunes the `package.json`
 dependencies/scripts and `.env.example` lines it introduced, and drops it from
-`.podokit/manifest.json` (recomputing the lock).
+`.podokit/manifest.json` and the lock. Files that you share with the module, such as
+`.env.example` and `AGENTS.md`, are then as they were before it, with your own text.
 
 It is deliberately conservative:
 
@@ -2709,8 +2803,18 @@ It is deliberately conservative:
   modules it once pulled in; remove those explicitly if you no longer want them.)
 - **Your edits are kept.** A module file you have edited is left in place and
   reported, rather than deleted — remove it by hand if you want it gone.
-- **Shared files are kept.** A file another installed module also ships (and the
-  deps/env another module still declares) is preserved.
+- **Shared files are handed back.** A file that the template or another installed
+  module has too, such as `apps/web/src/hooks.server.ts` with `admin-dashboard`, gets
+  that version back. Your edits are merged into it; when they change the same lines,
+  nothing is removed and the files are named, with the same two ways on as for
+  [`podo add`](#files-you-edited-or-added-yourself). The deps and env lines that
+  the template or another module still declares stay.
+- **Your packages stay.** A package that the module declares is kept, and named with
+  the reason, when you had it in `package.json` before the module, when you changed its
+  version, or when a file or a script of yours in that app names it. `podo add` records
+  what you had before as `ownersBefore` in `.podokit/manifest.json`. PodoKit 1.16.1 and
+  earlier did not, so a package of a module they added also stays when you have edited
+  that `package.json`. Take it out with `bun remove` if nothing needs it.
 - **Edited owned files stay owned.** Module-owned globs are removed with the
   module unless another module or a preserved edited file still needs them.
 - **Shared direct API paths stay.** The module's

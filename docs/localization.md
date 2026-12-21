@@ -53,6 +53,18 @@ inactive. `validate` compares the composed locale with English, reports coverage
 checks JSON value types, and requires all `{placeholder}` names to match. Partial
 catalogs may be activated; missing keys use fallback messages at runtime.
 
+A count takes ICU's plural form, so a list of one does not say "1 teams":
+
+```json
+{ "total": "{count, plural, =1 {# team} other {# teams}}" }
+```
+
+`fmt(i18n.t.teams.total, { count })` picks the text and puts the number in the place of
+`#`. `=1` is for that number alone; a language with more forms names its plural
+categories instead (`one`, `few`, `many`), and `other` is for the rest. `validate` takes
+it for the same placeholder as `{count}`, which a language without plurals keeps using.
+No other ICU form is supported.
+
 Use `podo locale deactivate <code>` to remove a language from the switch without
 deleting its translations. English cannot be deactivated.
 

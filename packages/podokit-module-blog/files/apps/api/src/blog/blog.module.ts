@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Elysia, t } from "elysia";
+import { OBJECT_STORAGE } from "@podosoft/podokit-runtime";
 import { AppException } from "../common/app-exception";
 import { AUDIT } from "../audit/audit.module";
 import { AUTH } from "../auth/auth.module";
@@ -12,7 +13,6 @@ import {
   type ServiceKey,
 } from "../core/services";
 import { RATE_LIMITER } from "../rate-limit/rate-limit.module";
-import { STORAGE } from "../storage/storage.module";
 import { BlogImageService } from "./blog-image.service";
 import { BlogService } from "./blog.service";
 import type { BlogActor, BlogPage, CreateBlogPost, UpdateBlogPost } from "./blog.types";
@@ -75,7 +75,7 @@ function actorFrom(session: AuthSession): BlogActor {
   };
 }
 
-function responseBody(buffer: Buffer): ArrayBuffer {
+function responseBody(buffer: Uint8Array): ArrayBuffer {
   return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
 }
 
@@ -306,7 +306,7 @@ export const blogModule: PodokitModule = {
   name: "blog",
   configure: (_env, services): void => {
     services.register(BLOG, new BlogService(services.resolve(DATABASE).sql));
-    services.register(BLOG_IMAGES, new BlogImageService(services.resolve(STORAGE)));
+    services.register(BLOG_IMAGES, new BlogImageService(services.resolve(OBJECT_STORAGE)));
     const policy = services.resolve(ACCESS_POLICY);
     policy.register("GET", "/blog", "public");
     policy.register("GET", "/blog/images/:id", "public");

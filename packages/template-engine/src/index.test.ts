@@ -112,6 +112,15 @@ describe("removeAtMarker", () => {
     );
     expect(removeAtMarker(injected, 'import A from "./a";\nimport B from "./b";')).toBe(withMarker);
   });
+  it("removes the blank line that a text ends in, and no other", () => {
+    const withMarker = ["<!-- begin -->", "", "<!-- podokit:end:agents -->", ""].join("\n");
+    const injected = insertAtMarker(withMarker, "podokit:end:agents", "### a\n- one\n");
+    expect(injected).toBe("<!-- begin -->\n\n### a\n- one\n\n<!-- podokit:end:agents -->\n");
+    expect(removeAtMarker(injected, "### a\n- one\n")).toBe(withMarker);
+    // The owner took the blank line out, and later everything below the text.
+    expect(removeAtMarker("### a\n- one\nMine\n", "### a\n- one\n")).toBe("Mine\n");
+    expect(removeAtMarker("Mine\n### a\n- one\n", "### a\n- one\n")).toBe("Mine\n");
+  });
 });
 
 describe("fenced regions", () => {

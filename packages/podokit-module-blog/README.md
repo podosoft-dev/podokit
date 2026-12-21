@@ -14,6 +14,9 @@ bun install
 bun run --cwd apps/api migrate:all
 ```
 
+The module needs PostgreSQL: its migration and queries do not run on SQLite, so
+`podo add blog` refuses a project whose database provider is `sqlite`.
+
 The module uses the shadcn-svelte `textarea` from the application's
 `apps/web/src/lib/components/ui/` set. Projects generated before PodoKit shipped
 that component get it from `podo update --apply`; `podo add blog` stops with a
@@ -68,7 +71,7 @@ presentation before and after publishing. Application-owned article routes shoul
 render the body with `BlogProse`, passing both `markdown` and the post `title`.
 
 Signed-in authors can select **Add image** in `BlogEditor`. PNG, JPEG, GIF, WebP,
-and AVIF files up to 5 MB are stored in object storage and inserted at the current
-cursor as Markdown. Blog images use the stable public path `/api/blog/images/:id`;
+and AVIF files up to 5 MB are stored with the project's `object-storage` provider (`s3` or
+`local`) and inserted at the current cursor as Markdown. Blog images use the stable public path `/api/blog/images/:id`;
 they do not use expiring presigned URLs. SVG uploads are intentionally unsupported.
 The same upload flow supports a cover image, with an immediate editor preview.

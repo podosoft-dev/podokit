@@ -248,6 +248,97 @@ describe("provider capability requirements", () => {
     expect(() => addModule({ projectRoot: project, module: "invalid-provider", modulesDir }))
       .toThrow("declares invalid provider");
   });
+
+  it.each([{ database: ["mysql"] }, { storage: ["s3"] }, { database: [] }, { database: "postgres" }])(
+    "rejects the supportedProviders declaration %j",
+    (supportedProviders) => {
+      const project = generate("fullstack");
+      const modulesDir = join(tmp(), "modules");
+      writeFile(
+        join(modulesDir, "picky", "module.manifest.json"),
+        JSON.stringify({ name: "picky", description: "test", targetApp: "api", supportedProviders }),
+      );
+      expect(() => addModule({ projectRoot: project, module: "picky", modulesDir }))
+        .toThrow("declares invalid supportedProviders");
+    },
+  );
+});
+
+describe("modules that work with one database only", () => {
+  /** Every file of a project but its installed packages, with its content. */
+  function contents(root: string): Record<string, string> {
+    return Object.fromEntries(
+      readdirSync(root, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && !entry.parentPath.startsWith(join(root, "node_modules")))
+        .map((entry) => {
+          const path = join(entry.parentPath, entry.name);
+          return [path, readFileSync(path, "base64")];
+        }),
+    );
+  }
+
+  function sqliteProject(module: string): string {
+    const project = join(tmp(), "app");
+    create({ name: "app", template: "fullstack", templatesDir: REPO_TEMPLATES, targetDir: project, database: "sqlite" });
+    installPackage(project, module);
+    return project;
+  }
+
+  function installPackage(project: string, module: string): void {
+    const name = `podokit-module-${module}`;
+    cpSync(resolve(process.cwd(), "..", name), join(project, "node_modules", "@podosoft", name), { recursive: true });
+  }
+
+  // Their migrations and queries are PostgreSQL's, and migrate:all failed on SQLite.
+  it.each(["blog", "analytics"])("refuses %s on SQLite before writing anything", (module) => {
+    const project = sqliteProject(module);
+    const before = contents(project);
+
+    expect(() => addModule({ projectRoot: project, module, modulesDir: MODULES })).toThrow(
+      new RegExp(`"${module}" does not work with this project's database provider "sqlite"; it supports postgres only\\. Nothing was added\\.`),
+    );
+    // Not through a module that requires it either.
+    const modulesDir = join(tmp(), "modules");
+    cpSync(MODULES, modulesDir, { recursive: true });
+    writeFile(
+      join(modulesDir, "outer", "module.manifest.json"),
+      JSON.stringify({ name: "outer", description: "test", targetApp: "api", requires: [module] }),
+    );
+    expect(() => addModule({ projectRoot: project, module: "outer", modulesDir })).toThrow(`"${module}" does not work`);
+    expect(contents(project)).toEqual(before);
+  });
+
+  // The app refuses the provider by itself, because DATABASE_PROVIDER can select SQLite later.
+  it("tells the app which providers an installed module supports", () => {
+    const file = "apps/api/src/config/module-providers.ts";
+    const project = generate("fullstack");
+    const before = readFileSync(join(project, file), "utf8");
+    installPackage(project, "analytics");
+    addModule({ projectRoot: project, module: "analytics", modulesDir: MODULES });
+    expect(readFileSync(join(project, file), "utf8")).toContain(
+      '  // podokit:begin:module-providers\n  "analytics": { "database": ["postgres"] },\n  // podokit:end:module-providers\n',
+    );
+    expect(planUpdate(project, REPO_TEMPLATES).changes.find((change) => change.path === file)?.action).toBe("up-to-date");
+    removeModule({ projectRoot: project, module: "analytics", modulesDir: MODULES });
+    expect(readFileSync(join(project, file), "utf8")).toBe(before);
+
+    // A project from before that file gets it, with the line, from podo update.
+    rmSync(join(project, file));
+    expect(() => addModule({ projectRoot: project, module: "analytics", modulesDir: MODULES })).not.toThrow();
+  });
+
+  it("refuses to switch to SQLite while one is installed, and allows the other capabilities", () => {
+    const project = generate("fullstack");
+    installPackage(project, "analytics");
+    addModule({ projectRoot: project, module: "analytics", modulesDir: MODULES });
+    const before = contents(project);
+
+    expect(() => applyProviderChange(project, "database", "sqlite", { modulesDir: MODULES })).toThrow(
+      /installed module "analytics" does not work with the database provider "sqlite"; it supports postgres only\. Nothing was changed\..*podo remove analytics/,
+    );
+    expect(contents(project)).toEqual(before);
+    expect(applyProviderChange(project, "cache", "memory", { modulesDir: MODULES }).changed).toBe(true);
+  });
 });
 
 describe("module-declared ownedGlobs", () => {
@@ -854,7 +945,7 @@ describe("addModule (auth / better-auth)", () => {
 
     expect(() =>
       addModule({ projectRoot: project, module: "rate-limit", modulesDir: MODULES }),
-    ).toThrow("already exists outside PodoKit ownership");
+    ).toThrow("already exist outside PodoKit ownership");
 
     const adoptedProject = generate("fullstack");
     writeFile(join(adoptedProject, redisPath), "export const legacyRedis = true;\n");

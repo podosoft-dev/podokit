@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { USER, adminState, anonState, type Account } from "../helpers/accounts";
 import { ready } from "../helpers/hydration";
@@ -7,6 +9,20 @@ const PNG_PIXEL = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
 );
+
+const CATALOGS = join(__dirname, "../../apps/web/src/lib/i18n/catalogs");
+const catalogs = readdirSync(CATALOGS, { recursive: true, encoding: "utf8" })
+  .filter((file) => file.endsWith(".json"))
+  .map((file) => JSON.parse(readFileSync(join(CATALOGS, file), "utf8")) as unknown);
+
+/** The message `key` as a whole, in any language of the app and with the app's own wording. */
+function word(key: string): RegExp {
+  const texts = catalogs
+    .map((messages) => key.split(".").reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], messages))
+    .filter((text) => typeof text === "string");
+  expect(texts, key).not.toEqual([]);
+  return new RegExp(`^\\s*(?:${texts.join("|")})\\s*$`);
+}
 
 test("blog list renders pagination-ready content @smoke", async ({ page }) => {
   await ready(page, "/blog");
@@ -44,7 +60,7 @@ test.describe("signed-in blog author", () => {
     const label = page.getByRole("menu").locator('[data-slot="dropdown-menu-label"]');
     await expect(label.getByText(activeAccount.name, { exact: true })).toBeVisible();
     await expect(label.getByText(activeAccount.email, { exact: true })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: /account|계정/i })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: word("nav.account") })).toBeVisible();
   });
 
   // The image pickers are visually hidden file inputs opened by buttons; they
@@ -81,14 +97,14 @@ test.describe("signed-in blog author", () => {
     await ready(page, "/blog/write");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const visibility = page.getByRole("switch", {
-      name: /show post|게시글 표시/i,
+      name: word("blog.showPost"),
     });
     await expect(visibility).not.toBeChecked();
-    await page.getByLabel(/title|제목/i).fill(title);
-    const bodyInput = page.getByLabel(/body|본문/i);
+    await page.getByLabel(word("blog.postTitle")).fill(title);
+    const bodyInput = page.getByLabel(word("blog.body"));
     await bodyInput.fill(body);
     await expect(
-      page.getByRole("button", { name: /add image|이미지 추가/i }),
+      page.getByRole("button", { name: word("blog.addImage") }),
     ).toBeVisible();
     await page.locator("#blog-image").setInputFiles({
       name: "preview-pixel.png",
@@ -104,7 +120,7 @@ test.describe("signed-in blog author", () => {
       buffer: PNG_PIXEL,
     });
     await expect(page.locator('img[src*="/api/blog/images/"]').first()).toBeVisible();
-    await page.getByRole("tab", { name: /preview|미리보기/i }).click();
+    await page.getByRole("tab", { name: word("blog.preview") }).click();
     const preview = page.locator("[data-blog-preview] [data-blog-prose]");
     await expect(
       preview.getByRole("heading", { name: "Section" }),
@@ -122,7 +138,7 @@ test.describe("signed-in blog author", () => {
     await visibility.click();
     await expect(visibility).toBeChecked();
 
-    const save = page.getByRole("button", { name: /save|저장/i });
+    const save = page.getByRole("button", { name: word("blog.save") });
     let publishedSlug = "";
     await expect(async () => {
       const created = page.waitForResponse(
@@ -141,10 +157,10 @@ test.describe("signed-in blog author", () => {
     await expect(published).toBeVisible();
     expect(await published.innerHTML()).toBe(previewHtml);
 
-    await page.getByRole("button", { name: /delete|삭제/i }).click();
+    await page.getByRole("button", { name: word("blog.delete") }).click();
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: /delete|삭제/i })
+      .getByRole("button", { name: word("blog.delete") })
       .click();
     await expect(page).toHaveURL(/\/blog$/);
   });
@@ -155,15 +171,15 @@ test.describe("signed-in blog author", () => {
     const marker = Date.now();
     const title = `Draft visibility ${marker}`;
     await ready(page, "/blog/write");
-    await page.getByLabel(/title|제목/i).fill(title);
-    await page.getByLabel(/body|본문/i).fill("Draft lifecycle body");
+    await page.getByLabel(word("blog.postTitle")).fill(title);
+    await page.getByLabel(word("blog.body")).fill("Draft lifecycle body");
 
     const created = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/blog" &&
         response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: /save|저장/i }).click();
+    await page.getByRole("button", { name: word("blog.save") }).click();
     const createdResponse = await created;
     expect(createdResponse.ok()).toBeTruthy();
     const post = (await createdResponse.json()) as {
@@ -179,11 +195,11 @@ test.describe("signed-in blog author", () => {
 
     await ready(page, "/blog/mine");
     const row = page.getByRole("row").filter({ hasText: title });
-    await expect(row.getByText(/^(draft|초안)$/i)).toBeVisible();
-    await row.getByRole("link", { name: /edit|수정/i }).click();
+    await expect(row.getByText(word("blog.draft"))).toBeVisible();
+    await row.getByRole("link", { name: word("blog.edit") }).click();
 
     const visibility = page.getByRole("switch", {
-      name: /show post|게시글 표시/i,
+      name: word("blog.showPost"),
     });
     await visibility.click();
     const firstPublish = page.waitForResponse(
@@ -191,20 +207,20 @@ test.describe("signed-in blog author", () => {
         new URL(response.url()).pathname === `/api/blog/${post.id}` &&
         response.request().method() === "PATCH",
     );
-    await page.getByRole("button", { name: /save|저장/i }).click();
+    await page.getByRole("button", { name: word("blog.save") }).click();
     const firstPublishedPost = (await (await firstPublish).json()) as {
       publishedAt: string;
     };
     await expect(page).toHaveURL(new RegExp(`/blog/${post.slug}$`));
 
-    await page.getByRole("link", { name: /edit|수정/i }).first().click();
+    await page.getByRole("link", { name: word("blog.edit") }).first().click();
     await visibility.click();
     const hidden = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === `/api/blog/${post.id}` &&
         response.request().method() === "PATCH",
     );
-    await page.getByRole("button", { name: /save|저장/i }).click();
+    await page.getByRole("button", { name: word("blog.save") }).click();
     expect((await (await hidden).json()).publishedAt).toBe(
       firstPublishedPost.publishedAt,
     );
@@ -217,7 +233,7 @@ test.describe("signed-in blog author", () => {
         new URL(response.url()).pathname === `/api/blog/${post.id}` &&
         response.request().method() === "PATCH",
     );
-    await page.getByRole("button", { name: /save|저장/i }).click();
+    await page.getByRole("button", { name: word("blog.save") }).click();
     expect((await (await republished).json()).publishedAt).toBe(
       firstPublishedPost.publishedAt,
     );
@@ -256,22 +272,22 @@ test.describe("signed-in blog author", () => {
     const edited = `Edited comment ${marker}`;
     await page.locator("textarea").first().fill(initial);
     await page
-      .getByRole("button", { name: /save|저장/i })
+      .getByRole("button", { name: word("blog.save") })
       .first()
       .click();
     await expect(page.getByText(initial, { exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: /edit|수정/i }).click();
+    await page.getByRole("button", { name: word("blog.edit") }).click();
     await page.locator("textarea").nth(1).fill(edited);
     await page
-      .getByRole("button", { name: /save|저장/i })
+      .getByRole("button", { name: word("blog.save") })
       .last()
       .click();
     await expect(page.getByText(edited, { exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: /delete|삭제/i }).click();
+    await page.getByRole("button", { name: word("blog.delete") }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: /delete|삭제/i }).click();
+    await dialog.getByRole("button", { name: word("blog.delete") }).click();
     await expect(page.getByText(edited, { exact: true })).toHaveCount(0);
 
     expect((await admin.delete(`/api/admin/blog/${post.id}`)).status()).toBe(

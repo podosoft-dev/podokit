@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readObjectBytes, type ObjectStore } from "@podosoft/podokit-runtime";
 import { AppException } from "../common/app-exception";
-import { StorageService } from "../storage/storage.service";
 
 const IMAGE_KEY_PREFIX = "blog-images/";
 const IMAGE_ID_PATTERN = /^[0-9a-f-]{36}\.(?:png|jpg|gif|webp|avif)$/;
@@ -11,7 +11,7 @@ interface DetectedImage {
 }
 
 export interface StoredBlogImage {
-  body: Buffer;
+  body: Uint8Array;
   contentType: string;
 }
 
@@ -51,7 +51,7 @@ function contentTypeFor(id: string): string {
 }
 
 export class BlogImageService {
-  constructor(private readonly storage: StorageService) {}
+  constructor(private readonly storage: ObjectStore) {}
 
   async upload(body: Buffer): Promise<{ id: string; url: string }> {
     const image = detectImage(body);
@@ -63,29 +63,21 @@ export class BlogImageService {
       );
     }
     const id = `${randomUUID()}.${image.extension}`;
-    await this.storage.put(`${IMAGE_KEY_PREFIX}${id}`, body, image.contentType);
+    await this.storage.put(`${IMAGE_KEY_PREFIX}${id}`, body, { contentType: image.contentType });
     return { id, url: `/api/blog/images/${id}` };
   }
 
   async get(id: string): Promise<StoredBlogImage> {
-    if (!IMAGE_ID_PATTERN.test(id)) {
+    const body = IMAGE_ID_PATTERN.test(id)
+      ? await readObjectBytes(this.storage, `${IMAGE_KEY_PREFIX}${id}`)
+      : null;
+    if (!body) {
       throw new AppException(
         "BLOG_IMAGE_NOT_FOUND",
         "Blog image not found.",
         404,
       );
     }
-    try {
-      return {
-        body: await this.storage.get(`${IMAGE_KEY_PREFIX}${id}`),
-        contentType: contentTypeFor(id),
-      };
-    } catch {
-      throw new AppException(
-        "BLOG_IMAGE_NOT_FOUND",
-        "Blog image not found.",
-        404,
-      );
-    }
+    return { body, contentType: contentTypeFor(id) };
   }
 }

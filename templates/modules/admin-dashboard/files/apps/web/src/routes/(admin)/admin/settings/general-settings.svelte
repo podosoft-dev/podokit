@@ -1,7 +1,8 @@
 <script lang="ts">
+  import InfoHint from "#lib/components/info-hint.svelte";
   import LabelIcon from "#lib/components/label-icon.svelte";
   import BrushIcon from "@lucide/svelte/icons/brush";
-  import InfoIcon from "@lucide/svelte/icons/info";
+  import FileTextIcon from "@lucide/svelte/icons/file-text";
   import WrenchIcon from "@lucide/svelte/icons/wrench";
   import UploadIcon from "@lucide/svelte/icons/upload";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -112,13 +113,14 @@
     <Card.Root>
     <Card.Header>
       <Card.Title class="flex items-center gap-2"><LabelIcon icon={BrushIcon} size="section" />{t.brandingTitle}</Card.Title>
-      <Card.Description>{t.brandingDesc}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       <div class="flex flex-col gap-1.5">
-        <Label for="site-name">{t.siteName}</Label>
-        <Input id="site-name" bind:value={form.name} placeholder={t.siteNamePlaceholder} />
-        <p class="text-muted-foreground text-xs">{t.siteNameHint}</p>
+        <div class="flex items-center gap-1">
+          <Label for="site-name">{t.siteName}</Label>
+          <InfoHint label={t.siteName} text={t.siteNameHint} descriptionId="site-name-help" />
+        </div>
+        <Input id="site-name" aria-describedby="site-name-help" bind:value={form.name} placeholder={t.siteNamePlaceholder} />
       </div>
 
       <div class="flex flex-col gap-1.5">
@@ -155,8 +157,11 @@
 
   <Card.Root class="lg:row-span-2">
     <Card.Header>
-      <Card.Title class="flex items-center gap-2"><LabelIcon icon={InfoIcon} size="section" />{t.infoTitle}</Card.Title>
-      <Card.Description>{t.infoDesc}</Card.Description>
+      <div class="flex min-w-0 items-center gap-1">
+        <Card.Title class="flex items-center gap-2"><LabelIcon icon={FileTextIcon} size="section" />{t.infoTitle}</Card.Title>
+        <InfoHint label={t.infoTitle} text={t.infoHelp} />
+      </div>
+      <Card.Description>{t.infoOptional}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       <div class="flex flex-col gap-1.5">

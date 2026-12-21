@@ -15,6 +15,8 @@ import {
   create,
   describeApiPaths,
   describeDeploymentTarget,
+  describeUnfinished,
+  describeUpdatePreview,
   diff,
   doctor,
   doctorAnyDeployment,
@@ -26,9 +28,8 @@ import {
   listAnyDeploymentProfiles,
   listModules,
   planAnyDeployment,
-  planUpdate,
+  previewUpdate,
   status,
-  summarize,
   TEMPLATES,
   verifyAnyDeployment,
 } from "@podosoft/podokit";
@@ -51,6 +52,13 @@ function inProject<T>(projectDir: string | undefined, body: (dir: string) => T):
   } catch (err) {
     return fail(`Failed: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+/** The result of reading a project, with the notice of the CLI when a command that was killed left a part of its changes. */
+function read(projectDir: string | undefined, result: string): ToolResult {
+  const notice = describeUnfinished(projectDir || process.cwd());
+  const { content } = text(result);
+  return { content: notice ? [...content, ...text(notice).content] : content };
 }
 
 async function inProjectAsync<T>(
@@ -134,7 +142,7 @@ server.registerTool(
   },
   async ({ projectDir }) => {
     const r = inProject(projectDir, (dir) => status(dir));
-    return "content" in r ? r : text(JSON.stringify(r, null, 2));
+    return "content" in r ? r : read(projectDir, JSON.stringify(r, null, 2));
   },
 );
 
@@ -148,7 +156,7 @@ server.registerTool(
     const r = inProject(projectDir, (dir) => diff(dir));
     return "content" in r
       ? r
-      : text(`edited: ${r.drifted.join(", ") || "(none)"}\nmissing: ${r.missing.join(", ") || "(none)"}`);
+      : read(projectDir, `edited: ${r.drifted.join(", ") || "(none)"}\nmissing: ${r.missing.join(", ") || "(none)"}`);
   },
 );
 
@@ -173,23 +181,14 @@ server.registerTool(
   "preview_update",
   {
     description:
-      "Preview what updating the project to this PodoKit version would change, without applying it (= `podo update` dry-run).",
+      "Preview what updating the project to this PodoKit version would change, without applying it (= `podo update` dry-run). Installs the project's earlier PodoKit version from npm into a temporary directory when it needs it to find the user's edits.",
     inputSchema: projectDirSchema,
   },
   async ({ projectDir }) => {
-    const r = inProject(projectDir, (dir) => {
-      const plan = planUpdate(dir, builtinTemplatesDir());
-      return { plan, counts: summarize(plan) };
-    });
-    if ("content" in r) return r;
-    const { plan, counts } = r;
-    const apiPaths = describeApiPaths(plan.apiPaths, "add");
-    return text(
-      `${plan.fromVersion} -> ${plan.toVersion} (template: ${plan.template})\n` +
-        `changes: ${JSON.stringify(counts)}\n` +
-        plan.changes.map((c) => `  ${c.action}\t${c.path}`).join("\n") +
-        (apiPaths.length ? `\nDirect API paths to add:\n${apiPaths.join("\n")}` : ""),
+    const r = inProject(projectDir, (dir) =>
+      describeUpdatePreview(dir, previewUpdate(dir, builtinTemplatesDir())),
     );
+    return typeof r === "string" ? read(projectDir, r) : r;
   },
 );
 
@@ -369,20 +368,27 @@ server.registerTool(
   "add_module",
   {
     description:
-      "Add a PodoKit feature module to the project — overlays files, merges dependencies, and wires it in (= `podo add <module>`). This edits files; run `list_modules` first.",
+      "Add a PodoKit feature module to the project — overlays files, merges dependencies, and wires it in (= `podo add <module>`). This edits files, and writes nothing when it cannot keep the application's own edits; run `list_modules` first.",
     inputSchema: {
       module: z.string().describe("Module name, e.g. auth, admin-dashboard, redis"),
       projectDir: z.string().optional(),
     },
   },
   async ({ module, projectDir }) => {
-    const r = inProject(projectDir, (dir) => addModule({ projectRoot: dir, module, modulesDir: builtinModulesDir() }));
-    if ("content" in r) return r;
+    const notices: string[] = [];
+    const notify = (notice: string): void => void notices.push(notice);
+    const withNotices = (result: ToolResult): ToolResult =>
+      ({ ...result, content: [...result.content, ...notices.flatMap((notice) => text(notice).content)] });
+    const r = inProject(projectDir, (dir) =>
+      addModule({ projectRoot: dir, module, modulesDir: builtinModulesDir(), notify }));
+    if ("content" in r) return withNotices(r);
     const apiPaths = describeApiPaths(r.apiPaths, "add");
-    return text(
+    return withNotices(text(
       `Added ${r.module}. Also added: ${r.added.join(", ") || "(none)"}. Run bun install.` +
+        (r.merged.length ? `\nEdited files merged with the module's version, to be checked: ${r.merged.join(", ")}` : "") +
+        (r.keptValues.length ? `\nKept as the application sets it: ${r.keptValues.join("; ")}` : "") +
         (apiPaths.length ? `\nDirect API paths:\n${apiPaths.join("\n")}` : ""),
-    );
+    ));
   },
 );
 

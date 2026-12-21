@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { parseProjectJson, writeProjectFile } from "./project-files";
 
 export type LocaleDirection = "ltr" | "rtl";
 
@@ -20,10 +21,12 @@ export interface LocaleCoverage {
 
 type JsonObject = Record<string, unknown>;
 
-const WEB_I18N = join("apps", "web", "src", "lib", "i18n");
+const WEB_I18N = "apps/web/src/lib/i18n";
+const DEFINITIONS = `${WEB_I18N}/locales`;
+const APP_CATALOG = `${WEB_I18N}/catalogs/app`;
 
 function definitionsDir(projectRoot: string): string {
-  return join(projectRoot, WEB_I18N, "locales");
+  return join(projectRoot, DEFINITIONS);
 }
 
 function catalogsDir(projectRoot: string): string {
@@ -31,7 +34,11 @@ function catalogsDir(projectRoot: string): string {
 }
 
 function appCatalogDir(projectRoot: string): string {
-  return join(catalogsDir(projectRoot), "app");
+  return join(projectRoot, APP_CATALOG);
+}
+
+function writeDefinition(projectRoot: string, definition: LocaleDefinition): void {
+  writeProjectFile(projectRoot, `${DEFINITIONS}/${definition.code}.json`, `${JSON.stringify(definition, null, 2)}\n`);
 }
 
 export function normalizeLocaleCode(value: string): string {
@@ -45,7 +52,7 @@ export function normalizeLocaleCode(value: string): string {
 }
 
 function readJson(path: string): JsonObject {
-  const value = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  const value = parseProjectJson<unknown>(path, readFileSync(path));
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`Expected a JSON object: ${path}`);
   }
@@ -127,9 +134,23 @@ function flatten(value: unknown, prefix = "", out = new Map<string, unknown>()):
   return out;
 }
 
+// A count in ICU's plural form, `{count, plural, =1 {# team} other {# teams}}`, as the
+// admin-dashboard's `fmt()` reads it.
+const PLURAL = /\{(\w+),\s*plural,((?:\s*(?:=\d+|[a-z]+)\s*\{(?:[^{}]|\{\w+\})*\})+)\s*\}/g;
+const PLURAL_TEXT = /(?:=\d+|[a-z]+)\s*\{((?:[^{}]|\{\w+\})*)\}/g;
+
+/**
+ * The values a message shows, each once. A translation may use the plural form where
+ * English does not, or the other way round: both show the same `count`.
+ */
 function placeholders(value: unknown): string[] {
   if (typeof value !== "string") return [];
-  return [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? "").sort();
+  const names: string[] = [];
+  const rest = value.replace(PLURAL, (_match, name: string, texts: string) => {
+    names.push(name);
+    return texts.replace(PLURAL_TEXT, "$1");
+  });
+  return [...new Set([...names, ...[...rest.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? "")])].sort();
 }
 
 export function validateLocale(projectRoot: string, rawCode: string): LocaleCoverage {
@@ -189,10 +210,8 @@ export function addLocale(
     direction: options.direction ?? "ltr",
     enabled: false,
   };
-  mkdirSync(definitionsDir(projectRoot), { recursive: true });
-  mkdirSync(appCatalogDir(projectRoot), { recursive: true });
-  writeFileSync(definitionPath, `${JSON.stringify(definition, null, 2)}\n`);
-  writeFileSync(catalogPath, "{}\n");
+  writeDefinition(projectRoot, definition);
+  writeProjectFile(projectRoot, `${APP_CATALOG}/${code}.json`, "{}\n");
   return definition;
 }
 
@@ -200,9 +219,6 @@ export function setLocaleEnabled(projectRoot: string, rawCode: string, enabled: 
   const coverage = validateLocale(projectRoot, rawCode);
   if (!enabled && coverage.definition.code === "en") throw new Error("The PodoKit English fallback cannot be deactivated.");
   const definition = { ...coverage.definition, enabled };
-  writeFileSync(
-    join(definitionsDir(projectRoot), `${definition.code}.json`),
-    `${JSON.stringify(definition, null, 2)}\n`,
-  );
+  writeDefinition(projectRoot, definition);
   return { ...coverage, definition };
 }
