@@ -1,5 +1,11 @@
 # @podosoft/podokit-template-engine
 
+## 0.4.3
+
+### Patch Changes
+
+- [#380](https://github.com/podosoft-dev/podokit/pull/380) [`353c463`](https://github.com/podosoft-dev/podokit/commit/353c4632eeedd7d7c12ca72737d77c3fb1b375f9) Thanks [@korone00](https://github.com/korone00)! - `podo remove` gives `.env.example` and `AGENTS.md` back exactly as they were before `podo add`, with your own text around the module's. It left a blank line in each of them for every module. `podo add` also no longer adds a final newline to an `.env.example` that had none.
+
 ## 0.4.2
 
 ### Patch Changes

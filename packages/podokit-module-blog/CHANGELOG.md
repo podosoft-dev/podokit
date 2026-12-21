@@ -1,5 +1,21 @@
 # @podosoft/podokit-module-blog
 
+## 1.2.3
+
+### Patch Changes
+
+- [#380](https://github.com/podosoft-dev/podokit/pull/380) [`353c463`](https://github.com/podosoft-dev/podokit/commit/353c4632eeedd7d7c12ca72737d77c3fb1b375f9) Thanks [@korone00](https://github.com/korone00)! - The blog works with every object storage provider. It imported files that only the `object-storage-s3` module has, so in a project with `object-storage` set to `local` the API did not type-check or start after `podo add blog`. Its images now go through the project's selected provider, under the same keys, so images that are in S3 already stay where they are.
+  
+  An image that the storage cannot deliver at the moment is now answered as a server error instead of 404, which only a missing image gets.
+
+- [#380](https://github.com/podosoft-dev/podokit/pull/380) [`353c463`](https://github.com/podosoft-dev/podokit/commit/353c4632eeedd7d7c12ca72737d77c3fb1b375f9) Thanks [@korone00](https://github.com/korone00)! - The count under the list of posts reads "Posts: 1" instead of "1 posts" in English.
+
+- [#380](https://github.com/podosoft-dev/podokit/pull/380) [`353c463`](https://github.com/podosoft-dev/podokit/commit/353c4632eeedd7d7c12ca72737d77c3fb1b375f9) Thanks [@korone00](https://github.com/korone00)! - A module can say which providers it works with: `supportedProviders` in `module.manifest.json`, such as `{ "database": ["postgres"] }`. `podo add` refuses the module in a project with another one, also when a module you add requires it, and `podo provider set` refuses to switch to one that an installed module does not support. Both stop before anything is written, and say what to do.
+  
+  The blog and analytics modules declare PostgreSQL. Their migrations use PostgreSQL's types and functions, so on SQLite `podo add blog` succeeded and `migrate:all` failed afterwards.
+
+- [#380](https://github.com/podosoft-dev/podokit/pull/380) [`353c463`](https://github.com/podosoft-dev/podokit/commit/353c4632eeedd7d7c12ca72737d77c3fb1b375f9) Thanks [@korone00](https://github.com/korone00)! - The managed browser specs no longer find a tab, a button, or a message by its Korean name. An app that keeps Korean out of its public code failed its own check on them. They use the value of the tab, or read the words from the app's message catalogs with the new `tests/helpers/words.ts`, so they also hold for an app that changed a translation or added a language. Korean is left only in the specs that are about it: languages, dates, and names without Latin letters.
+
 ## 1.2.2
 
 ### Patch Changes
