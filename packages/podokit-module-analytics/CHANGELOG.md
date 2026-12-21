@@ -1,5 +1,13 @@
 # @podosoft/podokit-module-analytics
 
+## 1.2.2
+
+### Patch Changes
+
+- [#380](https://github.com/podosoft-dev/podokit/pull/380) [`353c463`](https://github.com/podosoft-dev/podokit/commit/353c4632eeedd7d7c12ca72737d77c3fb1b375f9) Thanks [@korone00](https://github.com/korone00)! - A module can say which providers it works with: `supportedProviders` in `module.manifest.json`, such as `{ "database": ["postgres"] }`. `podo add` refuses the module in a project with another one, also when a module you add requires it, and `podo provider set` refuses to switch to one that an installed module does not support. Both stop before anything is written, and say what to do.
+  
+  The blog and analytics modules declare PostgreSQL. Their migrations use PostgreSQL's types and functions, so on SQLite `podo add blog` succeeded and `migrate:all` failed afterwards.
+
 ## 1.2.1
 
 ### Patch Changes
