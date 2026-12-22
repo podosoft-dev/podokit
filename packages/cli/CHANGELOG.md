@@ -1,5 +1,11 @@
 # @podosoft/podokit
 
+## 1.17.1
+
+### Patch Changes
+
+- [#382](https://github.com/podosoft-dev/podokit/pull/382) [`823f958`](https://github.com/podosoft-dev/podokit/commit/823f958cef858af9f6521e171df8b9660603c90f) Thanks [@korone00](https://github.com/korone00)! - Update the local and Redis job providers to cron-parser 5. Use BullMQ 6 with an explicit ioredis driver so the worker and API can keep scheduling jobs. Applications using BullMQ directly should move legacy repeatable jobs to Job Schedulers before upgrading.
+
 ## 1.17.0
 
 ### Minor Changes
