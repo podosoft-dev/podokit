@@ -184,7 +184,7 @@ describe("podo remove and the packages of the module", () => {
     });
     expect(kept(dir, "bullmq")).toEqual({
       [`${API} start:worker`]: 'it is "bun dist/main-worker.js --quiet", where the module has "bun dist/main-worker.js"',
-      [`${API} cron-parser`]: 'it is "^5.0.0", where the module has "^4.9.0"',
+      [`${API} cron-parser`]: 'it is "^5.0.0", where the module has "^5.10.7"',
     });
     expect(apiPackage(dir).dependencies["cron-parser"]).toBe("^5.0.0");
     expect(apiPackage(dir).scripts["dev:worker"]).toBeUndefined();
@@ -288,7 +288,7 @@ describe("podo remove and the packages of the module", () => {
       pkg.dependencies.zod = "^4.0.0";
     });
     const reasons = kept(dir, "bullmq");
-    expect(Object.keys(reasons)).toEqual([`${API} bullmq`, `${API} cron-parser`]);
+    expect(Object.keys(reasons)).toEqual([`${API} bullmq`, `${API} ioredis`, `${API} cron-parser`]);
     expect(reasons[`${API} bullmq`]).toContain("not known whether you had it before");
     expect(apiPackage(dir).scripts["start:worker"]).toBeUndefined();
 

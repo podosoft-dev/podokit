@@ -16,7 +16,7 @@
   ],
   "targetApp": "api",
   "dependencies": {
-    "cron-parser": "^4.9.0"
+    "cron-parser": "^5.10.7"
   },
   "env": [
     "LOCAL_JOBS_POLL_INTERVAL_MS=250"

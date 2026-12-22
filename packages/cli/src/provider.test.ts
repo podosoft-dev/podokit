@@ -89,6 +89,22 @@ describe("provider configuration", () => {
     expect(existsSync(join(root, "apps/api/src/cache-memory/cache-memory.module.ts"))).toBe(true);
   });
 
+  it("installs the scheduler and Redis driver when switching back from local jobs", () => {
+    const root = project();
+    const modulesDir = join(REPO_TEMPLATES, "modules");
+    const dependencies = (): Record<string, string> =>
+      JSON.parse(readFileSync(join(root, "apps/api/package.json"), "utf8")).dependencies;
+    applyProviderChange(root, "jobs", "local", { modulesDir });
+    const parser = dependencies()["cron-parser"];
+    expect(parser).toBe("^5.10.7");
+    applyProviderChange(root, "jobs", "bullmq", { modulesDir });
+    expect(dependencies()).toMatchObject({
+      "cron-parser": parser,
+      bullmq: expect.stringMatching(/^\^6\./),
+      ioredis: expect.any(String),
+    });
+  });
+
   it("keeps every installed provider module type-correct through each switch and back", () => {
     const root = project();
     const modulesDir = join(REPO_TEMPLATES, "modules");

@@ -21,8 +21,9 @@
   ],
   "targetApp": "api",
   "dependencies": {
-    "bullmq": "^5.57.0",
-    "cron-parser": "^4.9.0"
+    "bullmq": "^6.9.0",
+    "ioredis": "^5.11.1",
+    "cron-parser": "^5.10.7"
   },
   "scripts": {
     "start:worker": "bun dist/main-worker.js",
