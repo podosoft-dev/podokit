@@ -863,6 +863,11 @@ status endpoints on the API, and a **separate worker process** that consumes
 jobs (the standard production shape — workers scale independently of the API).
 Needs Redis and is active when the `jobs` capability selects `bullmq`.
 
+The module installs BullMQ 6 and its ioredis driver. If application code calls
+BullMQ directly, migrate legacy repeatable jobs to Job Schedulers before
+upgrading. The shared `JobQueue.schedule` API stays the same. Both providers
+use cron-parser 5 and default to UTC when no time zone is set.
+
 ```bash
 npx @podosoft/podokit add bullmq
 bun install
