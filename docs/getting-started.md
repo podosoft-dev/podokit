@@ -10,6 +10,10 @@ can be launched by Node or Bun, but the generated application is Bun-only.
   Silo-backed S3 storage; a host-process app with only local providers does not
   need Docker
 - Node.js 22 LTS only when running Playwright browser tests
+- Node.js is otherwise optional. The type checks of `bun run lint` (`tsc` for the
+  API, `svelte-check` for the web app) need much less memory on Node.js, so they
+  use the `node` on PATH when it is 22.17 or newer. Without it, or with an older
+  one, they run on Bun
 
 ## Choose a template and infrastructure
 
