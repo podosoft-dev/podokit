@@ -1,5 +1,11 @@
 # @podosoft/podokit
 
+## 1.17.2
+
+### Patch Changes
+
+- [#384](https://github.com/podosoft-dev/podokit/pull/384) [`3808608`](https://github.com/podosoft-dev/podokit/commit/38086084e2d671b8dce001b82efce91e363f059c) Thanks [@korone00](https://github.com/korone00)! - The type checks of a generated app (`tsc` for the API and `svelte-check` for the web app) now run on Node.js when the `node` on PATH is 22.17 or newer, so `bun run lint` needs far less memory in a large app. Without Node.js, or with an older one, they run on Bun as before. The choice is made by the new managed file `scripts/type-check.mjs`.
+
 ## 1.17.1
 
 ### Patch Changes
