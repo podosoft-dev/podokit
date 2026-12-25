@@ -100,8 +100,12 @@ Merge added module settings from `.env.example` into an existing `.env`.
   tagged tests run alone after the rest. Give each test its own mail and SMS recipients and
   never empty the shared Mailpit inbox or SMS sink. See `tests/README.md`.
 - Playwright officially runs on Node, so `bunx playwright` respects its Node
-  shebang. Node LTS is a test-tool dependency only; API, web, worker, migrations,
-  builds, and unit tests run on Bun.
+  shebang. API, web, worker, migrations, builds, and unit tests run on Bun.
+- The `lint` scripts run `tsc` and `svelte-check` through `scripts/type-check.mjs`:
+  on Node when the `node` on PATH is 22.17 or newer (far less memory in a large
+  app), otherwise on Bun. Do not replace it with a bare `bunx`, which would hand
+  the check to whatever old Node a machine has. Nothing else but Playwright needs
+  Node.
 
 **Always** verify a change by building the affected workspace (and `svelte-check`
 for web) before considering it done. UI changes need a Playwright test; API

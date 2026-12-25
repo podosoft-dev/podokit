@@ -149,7 +149,16 @@ describe("create (integration against templates)", () => {
           expect(invocation, `${workspace} ${name}`).toBe("bunx --bun");
         }
       }
+      // The type checkers go through the runner, which takes Node only when it is
+      // new enough: scripts/type-check-runner.test.mjs covers the choice.
+      expect(scripts.lint).toBe(
+        workspace === "web"
+          ? "bunx --bun svelte-kit sync && bun ../../scripts/type-check.mjs svelte-check --tsconfig ./tsconfig.json"
+          : "bun ../../scripts/type-check.mjs tsc -p tsconfig.json --noEmit",
+      );
     }
+    expect(existsSync(join(target, "scripts/type-check.mjs"))).toBe(true);
+    expect(readFilesLock(target)?.files["scripts/type-check.mjs"]?.tier).toBe("managed");
     const apiMain = readFileSync(join(target, "apps/api/src/main.ts"), "utf8");
     expect(apiMain).toContain("await serveApi(app, env, services);");
     const apiServe = readFileSync(join(target, "apps/api/src/core/serve.ts"), "utf8");

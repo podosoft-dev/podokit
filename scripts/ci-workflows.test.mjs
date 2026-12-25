@@ -108,3 +108,9 @@ test("type-checks the generated app again with the oldest @types/bun it allows",
   assert.ok(pin > firstLint);
   assert.match(ci.slice(pin), /^\s+bun install\n\s+bun run lint\n/m);
 });
+
+test("runs the type-check runner test where Bun is installed", () => {
+  const job = ci.slice(ci.indexOf("  generated-bun-app:"));
+  assert.ok(job.indexOf("oven-sh/setup-bun") >= 0);
+  assert.match(job, /run: node --test scripts\/type-check-runner\.test\.mjs/);
+});
