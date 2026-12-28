@@ -1,5 +1,13 @@
 # @podosoft/podokit
 
+## 1.17.3
+
+### Patch Changes
+
+- [#388](https://github.com/podosoft-dev/podokit/pull/388) [`dc73cb9`](https://github.com/podosoft-dev/podokit/commit/dc73cb9e2aa63ad81b4a090ec4e55c6b2fc1213e) Thanks [@dependabot](https://github.com/apps/dependabot)! - Require Better Auth 1.7.32 or newer in the API client and generated auth module, with matching API key, passkey, and OAuth provider integrations. The update no longer gives a request with an API key a session cookie that outlives the key, keeps a key's remaining quota when the rate limit rejects a request, and keeps the sessions of keys without an expiry for their full time.
+
+- [#386](https://github.com/podosoft-dev/podokit/pull/386) [`095217b`](https://github.com/podosoft-dev/podokit/commit/095217b1ee3611acc50dfa59f82d7d7e2100b8e6) Thanks [@korone00](https://github.com/korone00)! - The shipped table specs (`data-table.ui.spec.ts`, `data-table-phone.ui.spec.ts`) wait for a row of data before they count its cells. While a table loads it shows one cell that spans every column, so on a slow answer they counted one cell and failed.
+
 ## 1.17.2
 
 ### Patch Changes
