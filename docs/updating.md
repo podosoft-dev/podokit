@@ -571,12 +571,29 @@ customization moved from `message` and `errorMap` to `error`, and
 string formats such as `z.string().email()` are now top-level functions such as
 `z.email()` (the old forms still work but are deprecated).
 
-### Better Auth 1.7.30
+### Better Auth 1.7.32
 
-New authentication modules and the API client require Better Auth 1.7.30 or
+New authentication modules and the API client require Better Auth 1.7.32 or
 newer. For existing applications, update the Better Auth, API key, passkey, and
 OAuth provider dependencies together and regenerate the lockfile with
 `bun install`.
+
+The generated code needs no changes. Check the application's own code for the
+following:
+
+- `verifyEmail` with an email one-time code no longer signs in an account whose
+  email is already verified. Use `signIn.emailOtp` to sign in
+  ([1.7.32](https://github.com/better-auth/better-auth/releases/tag/v1.7.32)).
+- `adapter.delete` with an empty `where` no longer removes any row. Use
+  `deleteMany`
+  ([1.7.32](https://github.com/better-auth/better-auth/releases/tag/v1.7.32)).
+- With `enableSessionForAPIKeys`, a request with an API key no longer receives a
+  session cookie. Clients must send the key with every request
+  ([1.7.31](https://github.com/better-auth/better-auth/releases/tag/v1.7.31)).
+- New `RS256` and `PS256` JWT keys have 3072 bits instead of 2048
+  ([1.7.31](https://github.com/better-auth/better-auth/releases/tag/v1.7.31)).
+
+### Better Auth 1.7.30
 
 The generated code needs no changes. Check the application's own code for the
 following:
