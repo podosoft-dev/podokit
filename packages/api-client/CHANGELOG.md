@@ -1,5 +1,11 @@
 # @podosoft/podokit-api-client
 
+## 0.12.2
+
+### Patch Changes
+
+- [#388](https://github.com/podosoft-dev/podokit/pull/388) [`dc73cb9`](https://github.com/podosoft-dev/podokit/commit/dc73cb9e2aa63ad81b4a090ec4e55c6b2fc1213e) Thanks [@dependabot](https://github.com/apps/dependabot)! - Require Better Auth 1.7.32 or newer in the API client and generated auth module, with matching API key, passkey, and OAuth provider integrations. The update no longer gives a request with an API key a session cookie that outlives the key, keeps a key's remaining quota when the rate limit rejects a request, and keeps the sessions of keys without an expiry for their full time.
+
 ## 0.12.1
 
 ### Patch Changes
